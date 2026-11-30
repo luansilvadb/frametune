@@ -9,6 +9,19 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 
 ## [Não lançado]
 
+## [0.5.0] - 2026-11-30
+
+*Verificação de atualizações ao abrir*
+
+### Adicionado
+
+- O app verifica se há versão nova ao abrir, sem esperar a consulta periódica do serviço. Consultas seguidas respeitam um intervalo mínimo de um minuto e, após falha de rede, o prazo de nova tentativa.
+- A tela de abertura mostra a verificação, o download e a instalação. Se a instalação for adiada (por exemplo, com um jogo aberto), o app abre normalmente e o serviço continua em segundo plano.
+
+### Alterado
+
+- O código foi reorganizado por dentro, com menos leituras do driver ao capturar o perfil e sem mudança no uso.
+
 ### Corrigido
 
 - No **Início**, o aviso de que esta versão ainda não aplica todas as recomendações de uma vez não manda mais o usuário para a tela Avançado, que não existe mais.
@@ -167,7 +180,8 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 - **Interface em GPUI** com 6 telas em português e restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.4.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/luansilvadb/nv-tuner/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/luansilvadb/nv-tuner/compare/v0.3.0...v0.3.1
