@@ -184,9 +184,19 @@ impl Desfecho {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AberturaAtualizacao {
+    Verificando,
+    Baixando(String),
+    Instalando(String),
+    Carregando,
+    Reabrir,
+}
+
 /// Evento produzido pela thread de comunicação.
 #[derive(Debug, Clone)]
 pub enum Evento {
+    AberturaAtualizacao(Option<AberturaAtualizacao>),
     /// O serviço respondeu; dados completos.
     Servico(Dados),
     /// Diagnóstico e dados locais somente leitura (ou erro ao calculá-los).
@@ -211,6 +221,7 @@ pub enum Evento {
 /// Estado completo da interface.
 #[derive(Debug, Clone)]
 pub struct EstadoUi {
+    pub abertura_atualizacao: Option<AberturaAtualizacao>,
     pub conexao: Conexao,
     pub dados: Dados,
     /// Erro ao montar o modo de visualização local.
@@ -239,6 +250,7 @@ pub fn preferencias_padrao() -> Preferencias {
 impl EstadoUi {
     pub fn new() -> Self {
         Self {
+            abertura_atualizacao: None,
             conexao: Conexao::Conectando,
             dados: Dados::default(),
             erro_local: None,
@@ -394,6 +406,7 @@ impl EstadoUi {
 
     pub fn aplicar(&mut self, ev: Evento) {
         match ev {
+            Evento::AberturaAtualizacao(etapa) => self.abertura_atualizacao = etapa,
             Evento::Servico(d) => {
                 let rascunho_limpo = !self.rascunho_alterado();
                 self.conexao = Conexao::Servico;

@@ -13,6 +13,7 @@ use nvt_ipc::Requisicao;
 pub(crate) enum Rota {
     /// Cache da thread de saúde; não entra no ciclo DRS nem pega a trava.
     Saude,
+    Atualizacao,
     /// Partidas (só com `medicao-partidas`; sem a feature, `RecursoAusente`).
     Partidas,
     /// Coordenador de usuário (por identidade do pipe).
@@ -30,6 +31,7 @@ pub(crate) enum Rota {
 pub(crate) fn rota(req: &Requisicao) -> Rota {
     match req {
         Requisicao::ObterSaude | Requisicao::MarcarInicioVisto { .. } => Rota::Saude,
+        Requisicao::VerificarAtualizacoes | Requisicao::ObterEstadoAtualizacao => Rota::Atualizacao,
         Requisicao::ListarPartidas { .. }
         | Requisicao::ObterPartida { .. }
         | Requisicao::ApagarPartidas => Rota::Partidas,
@@ -52,10 +54,9 @@ pub(crate) fn rota(req: &Requisicao) -> Rota {
     }
 }
 
-/// A requisição pega a trava do ciclo DRS (`Exclusao::ciclo_drs`)? Só a saúde
-/// fica de fora: ela lê o cache da thread de saúde.
+/// A requisição pega a trava do ciclo DRS (`Exclusao::ciclo_drs`)?
 pub(crate) fn usa_trava_drs(req: &Requisicao) -> bool {
-    rota(req) != Rota::Saude
+    !matches!(rota(req), Rota::Saude | Rota::Atualizacao)
 }
 
 /// Grava no caminho **com driver**: em modo somente leitura o núcleo recusa
@@ -73,6 +74,8 @@ pub(crate) fn grava_com_driver(req: &Requisicao) -> bool {
         | Requisicao::TravarSetting { .. }
         | Requisicao::DestravarSetting { .. } => true,
         Requisicao::ObterEstado
+        | Requisicao::VerificarAtualizacoes
+        | Requisicao::ObterEstadoAtualizacao
         | Requisicao::ObterPlano
         | Requisicao::ListarHistorico { .. }
         | Requisicao::ReescanearJogos
@@ -100,6 +103,8 @@ pub(crate) fn grava_sem_driver(req: &Requisicao) -> bool {
         | Requisicao::TravarSetting { .. }
         | Requisicao::DestravarSetting { .. }
         | Requisicao::ObterEstado
+        | Requisicao::VerificarAtualizacoes
+        | Requisicao::ObterEstadoAtualizacao
         | Requisicao::ObterPlano
         | Requisicao::ListarHistorico { .. }
         | Requisicao::ReescanearJogos

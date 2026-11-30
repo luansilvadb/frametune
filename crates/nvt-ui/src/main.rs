@@ -91,9 +91,6 @@ fn main() {
             std::process::exit(2);
         }
     };
-    // Demonstração: canal simulado no lugar do serviço (nunca os dois).
-    let canal = Backend::escolher(opcoes.demonstracao).conectar(opcoes.pipe.clone());
-
     // Pacote Lucide completo: a navegação usa ícones fora do conjunto padrão.
     let app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
     app.run(move |cx| {
@@ -121,6 +118,7 @@ fn main() {
         let tela = opcoes.tela;
         let expandir = opcoes.expandir.clone();
         gpui_kit::open_window(opcoes_janela, cx, move |_, cx| {
+            let canal = Backend::escolher(opcoes.demonstracao).conectar(opcoes.pipe.clone());
             cx.new(|cx| ui::Janela::new(tela, expandir, canal, cx))
         })
         .expect("falha ao abrir a janela");

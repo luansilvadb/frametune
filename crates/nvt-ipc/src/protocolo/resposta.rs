@@ -16,6 +16,7 @@ use super::*;
 #[allow(clippy::large_enum_variant)]
 pub enum Resposta {
     Estado(Estado),
+    EstadoAtualizacao(EstadoAtualizacao),
     /// Resposta de `ObterPlano` e de `AplicarAgora`.
     Plano(Plano),
     Historico {

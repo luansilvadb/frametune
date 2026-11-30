@@ -19,7 +19,9 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             Rota::Partidas => {
                 return Resposta::erro(CodigoErro::RecursoAusente, "recurso ainda não disponível");
             }
-            Rota::Usuario | Rota::Recomendadas | Rota::Saude => return requer_coordenador(),
+            Rota::Usuario | Rota::Recomendadas | Rota::Saude | Rota::Atualizacao => {
+                return requer_coordenador();
+            }
         }
         let r = match req {
             Requisicao::ObterEstado => self.obter_estado(),

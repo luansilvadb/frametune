@@ -22,7 +22,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::modelo::{
-    Comando, EstadoUi, Evento, Fatos, TipoMensagem, Veredito, linha_estado_visivel, veredito,
+    AberturaAtualizacao, Comando, EstadoUi, Evento, Fatos, TipoMensagem, Veredito,
+    linha_estado_visivel, veredito,
 };
 use crate::servico::Canal;
 use crate::tema;
@@ -119,6 +120,9 @@ impl Janela {
             troca_secao: None,
             salvar_preferencias: None,
         };
+        if !crate::backend::Backend::atual().eh_demonstracao() {
+            janela.ui.abertura_atualizacao = Some(AberturaAtualizacao::Verificando);
+        }
         janela.atualizar_painel();
         janela
     }
@@ -371,6 +375,45 @@ impl Render for Janela {
                 .font_family(tema.font_family.clone())
                 .text_size(px(tema::TAM_CORPO))
         };
+        if let Some(etapa) = &self.ui.abertura_atualizacao {
+            use AberturaAtualizacao::*;
+            let texto = match etapa {
+                Verificando => "Verificando atualizações…".into(),
+                Baixando(v) => format!("Baixando a versão {v}…"),
+                Instalando(v) => format!("Instalando a versão {v}…"),
+                Carregando => "Abrindo o nv-tuner…".into(),
+                Reabrir => t::ATUALIZADO_REABRA.into(),
+            };
+            return base()
+                .flex()
+                .flex_col()
+                .child(TitleBar::new().h(px(tema::ALTURA_BARRA)))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(tema::ESP_4))
+                        .px(px(tema::ESP_6))
+                        .child(logo(tema::LOGO_BOAS_VINDAS))
+                        .child(
+                            div()
+                                .font_semibold()
+                                .text_size(px(tema::TAM_SUBTITULO))
+                                .child(t::TITULO_JANELA),
+                        )
+                        .when(*etapa != Reabrir && !cx.reduce_motion(), |v| {
+                            v.child(Spinner::new().with_size(px(tema::ESP_6)).color(tema.info))
+                        })
+                        .child(
+                            div()
+                                .text_center()
+                                .text_color(tema.muted_foreground)
+                                .child(texto),
+                        ),
+                )
+                .into_any_element();
+        }
         // Primeiro uso: as boas-vindas ocupam a janela inteira (R-UI-09).
         if self.secao == Secao::Inicio && super::inicio::boas_vindas_pendente(cx) {
             return base()

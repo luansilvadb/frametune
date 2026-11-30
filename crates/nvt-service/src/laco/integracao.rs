@@ -127,6 +127,19 @@ impl Integracao {
         forcar || mudou
     }
 
+    pub(super) fn atender_atualizacao(&self, req: &Requisicao) -> Resposta {
+        if matches!(req, Requisicao::ObterEstadoAtualizacao) {
+            return Resposta::EstadoAtualizacao(self.estado_atualizacao());
+        }
+        match &self.atualizacao {
+            Some(thread) if thread.solicitar_verificacao() => Resposta::Ok,
+            _ => Resposta::erro(
+                CodigoErro::RecursoAusente,
+                "verificação de atualizações indisponível",
+            ),
+        }
+    }
+
     pub(super) fn tratar(
         &mut self,
         identidade: IdentidadeCliente,
@@ -136,6 +149,9 @@ impl Integracao {
         driver: impl FnOnce(Requisicao) -> (Resposta, (u64, bool)),
     ) -> Resposta {
         let rota = crate::nucleo::rota(&req);
+        if rota == Rota::Atualizacao {
+            return self.atender_atualizacao(&req);
+        }
         if rota == Rota::Partidas
             && let Some(r) = self
                 .partidas

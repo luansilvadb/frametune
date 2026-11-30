@@ -52,6 +52,7 @@ const LIMITE_ESTADO: u64 = 64 * 1024;
 const SEGURAR_MSI: Duration = Duration::from_secs(30 * 60);
 /// Nova tentativa quando a própria gravação do estado falha.
 const ESPERA_ERRO_ESTADO: Duration = Duration::from_secs(30 * 60);
+const INTERVALO_PEDIDO: Duration = Duration::from_secs(60);
 
 /// Executor da atualização automática.
 pub(crate) struct Atualizador {
@@ -60,6 +61,7 @@ pub(crate) struct Atualizador {
     estado: EstadoPersistido,
     iniciado: bool,
     prazo_verificacao: Option<Instant>,
+    ultima_consulta: Option<Instant>,
     prazo_reavaliar: Option<Instant>,
     /// MSI verificado, com o handle protegido vivo.
     msi: Option<Box<dyn MsiPronto>>,
@@ -70,6 +72,7 @@ pub(crate) struct Atualizador {
     motivo_adiamento: Option<MotivoAdiamento>,
     status_http: u16,
     erro_estado: bool,
+    publicar_progresso: Option<Box<dyn Fn(EstadoAtualizacao) + Send>>,
     /// Texto do último registro de lançamento (U-34), o mesmo enviado ao log.
     #[cfg(test)]
     ultimo_lancamento: Option<String>,
@@ -105,6 +108,7 @@ impl Atualizador {
             estado,
             iniciado: false,
             prazo_verificacao: None,
+            ultima_consulta: None,
             prazo_reavaliar: None,
             msi: None,
             soltar_msi_em: None,
@@ -112,9 +116,17 @@ impl Atualizador {
             motivo_adiamento: None,
             status_http: 0,
             erro_estado: false,
+            publicar_progresso: None,
             #[cfg(test)]
             ultimo_lancamento: None,
         }
+    }
+
+    pub(crate) fn observar_progresso(
+        &mut self,
+        publicar: impl Fn(EstadoAtualizacao) + Send + 'static,
+    ) {
+        self.publicar_progresso = Some(Box::new(publicar));
     }
 
     /// Sessões com agente conectado agora (coordenador). São gravadas em
@@ -138,7 +150,12 @@ impl Atualizador {
 
     /// Executa o que venceu até `agora` (relógio monotônico) e devolve quanto falta
     /// para o próximo prazo (`None`: nada agendado).
+    #[cfg(test)]
     pub(crate) fn tick(&mut self, agora: Instant) -> Option<Duration> {
+        self.tick_com_pedido(agora, false)
+    }
+
+    pub(crate) fn tick_com_pedido(&mut self, agora: Instant, verificar: bool) -> Option<Duration> {
         if !self.iniciado {
             self.iniciado = true;
             let codigo_log = self.codigo_log();
@@ -159,9 +176,26 @@ impl Atualizador {
                 _ => {}
             }
         }
+        if verificar
+            && self.estado.fase == Fase::Ocioso
+            && !self.erro_estado
+            && self.estado.espera_rede_s == 0
+        {
+            let elegivel = self
+                .ultima_consulta
+                .map_or(agora, |t| (t + INTERVALO_PEDIDO).max(agora));
+            if self.prazo_verificacao.is_none_or(|t| elegivel < t) {
+                self.prazo_verificacao = Some(elegivel);
+                self.estado.proxima_verificacao_unix = Some(
+                    self.f.relogio.agora_unix()
+                        + elegivel.saturating_duration_since(agora).as_secs(),
+                );
+            }
+        }
         if self.prazo_verificacao.is_some_and(|t| agora >= t) {
             self.prazo_verificacao = None;
             if self.estado.fase == Fase::Ocioso {
+                self.ultima_consulta = Some(agora);
                 self.aplicar(Evento::PrazoVerificacao, agora);
             } else {
                 // Outra fase em curso: a própria fase agenda a próxima ao terminar.
@@ -346,6 +380,11 @@ impl Atualizador {
     ) -> Option<Evento> {
         let mut resultado = None;
         for ef in efeitos {
+            if matches!(&ef, Efeito::Baixar(_) | Efeito::Lancar(_))
+                && let Some(publicar) = &self.publicar_progresso
+            {
+                publicar(self.estado_ipc());
+            }
             match ef {
                 Efeito::Persistir => {
                     if let Err(e) = self.persistir() {

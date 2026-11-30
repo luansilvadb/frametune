@@ -36,6 +36,8 @@ fn consulta() -> Requisicao {
 fn todas_requisicoes() -> Vec<Requisicao> {
     let v = vec![
         Requisicao::ObterEstado,
+        Requisicao::VerificarAtualizacoes,
+        Requisicao::ObterEstadoAtualizacao,
         Requisicao::ObterPlano,
         Requisicao::AplicarAgora,
         Requisicao::RestaurarOriginal,
@@ -112,6 +114,8 @@ fn todas_requisicoes() -> Vec<Requisicao> {
     for r in &v {
         match r {
             Requisicao::ObterEstado
+            | Requisicao::VerificarAtualizacoes
+            | Requisicao::ObterEstadoAtualizacao
             | Requisicao::ObterPlano
             | Requisicao::AplicarAgora
             | Requisicao::RestaurarOriginal
@@ -475,12 +479,14 @@ fn todas_respostas() -> Vec<Resposta> {
         Resposta::Partida(crate::saude::testes::partida()),
         Resposta::erro(CodigoErro::RecursoAusente, "ainda não implementado"),
         Resposta::Encerrar,
+        Resposta::EstadoAtualizacao(Default::default()),
         Resposta::Ok,
         Resposta::erro(CodigoErro::SettingNaoPermitida, "setting fora da lista"),
     ];
     for r in &v {
         match r {
             Resposta::Estado(_)
+            | Resposta::EstadoAtualizacao(_)
             | Resposta::Plano(_)
             | Resposta::Historico { .. }
             | Resposta::Restauracao { .. }

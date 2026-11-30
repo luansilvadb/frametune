@@ -4,14 +4,26 @@ use super::*;
 
 /// O que a thread de atualização executa (o `Atualizador`; nos testes, um falso).
 pub(crate) trait Executor: Send + 'static {
-    fn tick(&mut self, agora: Instant) -> Option<Duration>;
+    fn observar_progresso(
+        &mut self,
+        _publicar: impl Fn(nvt_ipc::EstadoAtualizacao) + Send + 'static,
+    ) {
+    }
+    fn tick(&mut self, agora: Instant, verificar: bool) -> Option<Duration>;
     fn definir_sessoes_agente(&mut self, sessoes: Vec<nvt_atualizacao::SessaoAgente>);
     fn estado_ipc(&self) -> nvt_ipc::EstadoAtualizacao;
 }
 
 impl Executor for crate::atualizacao::Atualizador {
-    fn tick(&mut self, agora: Instant) -> Option<Duration> {
-        crate::atualizacao::Atualizador::tick(self, agora)
+    fn observar_progresso(
+        &mut self,
+        publicar: impl Fn(nvt_ipc::EstadoAtualizacao) + Send + 'static,
+    ) {
+        self.observar_progresso(publicar);
+    }
+
+    fn tick(&mut self, agora: Instant, verificar: bool) -> Option<Duration> {
+        self.tick_com_pedido(agora, verificar)
     }
 
     fn definir_sessoes_agente(&mut self, sessoes: Vec<nvt_atualizacao::SessaoAgente>) {
@@ -29,6 +41,7 @@ pub(super) const SONO_MAXIMO: Duration = Duration::from_secs(3600);
 #[derive(Default)]
 pub(super) struct Caixa {
     acordar: bool,
+    verificar: bool,
     sessoes: Option<Vec<nvt_atualizacao::SessaoAgente>>,
     estado: nvt_ipc::EstadoAtualizacao,
 }
@@ -63,6 +76,8 @@ impl ThreadAtualizacao {
     ) -> std::io::Result<Self> {
         let comp = Arc::new(Compartilhado::default());
         comp.caixa().estado = exec.estado_ipc();
+        let progresso = comp.clone();
+        exec.observar_progresso(move |estado| progresso.caixa().estado = estado);
         let (c, parar) = (comp.clone(), cancelar.clone());
         let h = thread::Builder::new()
             .name("nvt-atualizacao".into())
@@ -71,7 +86,8 @@ impl ThreadAtualizacao {
                     if let Some(s) = c.caixa().sessoes.take() {
                         exec.definir_sessoes_agente(s);
                     }
-                    let r = protegido("atualização", || exec.tick(Instant::now()));
+                    let verificar = std::mem::take(&mut c.caixa().verificar);
+                    let r = protegido("atualização", || exec.tick(Instant::now(), verificar));
                     // Reserva feita pelo portão neste tick: o lançamento já ocorreu.
                     exclusao.liberar_instalacao();
                     let Some(prazo) = r else {
@@ -106,6 +122,17 @@ impl ThreadAtualizacao {
     pub(crate) fn acordar(&self) {
         self.comp.caixa().acordar = true;
         self.comp.cv.notify_all();
+    }
+
+    pub(crate) fn solicitar_verificacao(&self) -> bool {
+        if self.h.as_ref().is_none_or(JoinHandle::is_finished) {
+            return false;
+        }
+        let mut caixa = self.comp.caixa();
+        caixa.verificar = true;
+        caixa.acordar = true;
+        self.comp.cv.notify_all();
+        true
     }
 
     /// Sessões com agente; aplicadas antes do próximo `tick`.

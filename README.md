@@ -92,8 +92,15 @@ releases** nem no MSI publicado, e não há opção para ligá-la.
 O serviço do nv-tuner mantém o app na última versão estável publicada aqui no
 GitHub, **sem você fazer nada** e sem opção de desligar:
 
-- **Verifica a cada ~6 h** (a primeira vez entre 5 e 15 min depois de o serviço
-  iniciar), baixando só um manifesto pequeno de `github.com`. O pedido não leva
+- **Verifica ao abrir o app**, na primeira conexão da janela com o serviço.
+  Se já consultou há menos de um minuto, o serviço espera completar esse
+  intervalo e verifica sozinho. Em caso de falha de rede, vale o prazo de
+  nova tentativa.
+  A tela de abertura mostra a verificação, o download e a instalação.
+  Se a instalação estiver adiada, o app abre e o serviço continua em segundo plano.
+- **Verifica em segundo plano a cada ~6 h**, com a primeira consulta agendada
+  entre 5 e 15 min depois de o serviço iniciar. A consulta baixa só um manifesto
+  pequeno de `github.com`. O pedido não leva
   dados pessoais, identificador nem cookies; não há telemetria.
 - **Só instala versão assinada e maior que a instalada.** O manifesto e o MSI
   são conferidos com a chave Minisign do projeto (embutida no app) e pelo SHA-256

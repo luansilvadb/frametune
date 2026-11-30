@@ -55,6 +55,10 @@ const VERSAO_MAX: usize = 64;
 pub enum Requisicao {
     /// Resumo do estado atual.
     ObterEstado,
+    /// Pede ao serviço que antecipe a consulta de uma nova versão.
+    VerificarAtualizacoes,
+    /// Lê o progresso do atualizador sem consultar o driver.
+    ObterEstadoAtualizacao,
     /// Plano que seria aplicado agora (sem aplicar).
     ObterPlano,
     /// Calcula e aplica o plano imediatamente.
@@ -203,6 +207,8 @@ impl Requisicao {
             | Self::ListarHistorico { .. }
             | Self::ListarPartidas { .. }
             | Self::ObterEstado
+            | Self::VerificarAtualizacoes
+            | Self::ObterEstadoAtualizacao
             | Self::ObterPlano
             | Self::AplicarAgora
             | Self::RestaurarOriginal

@@ -222,6 +222,65 @@ fn atualizador_e_send() {
 }
 
 #[test]
+fn pedido_antecipa_e_respeita_intervalo_minimo() {
+    let mut amb = Amb::novo();
+    amb.publicar("0.1.0");
+    amb.publicar("0.1.0");
+    let mut a = amb.atualizador("0.1.0");
+
+    a.tick_com_pedido(amb.agora(), true);
+    assert_eq!(amb.rede.pedidos().len(), 2);
+
+    amb.passar(&mut a, 59);
+    let p = a.tick_com_pedido(amb.agora(), true);
+    assert_eq!(segundos(p), 1);
+    assert_eq!(a.estado_ipc().proxima_verificacao_unix, Some(T0_UNIX + MIN));
+    assert_eq!(amb.rede.pedidos().len(), 2);
+
+    amb.proximo(&mut a, p);
+    assert_eq!(amb.rede.pedidos().len(), 4);
+}
+
+#[test]
+fn pedido_antecipa_download_e_preserva_adiamento_por_jogo() {
+    let amb = Amb::novo();
+    amb.publicar("0.2.0");
+    *amb.portao.adiar.lock().unwrap() = Some(MotivoAdiamento::JogoAberto);
+    let mut a = amb.atualizador("0.1.0");
+
+    a.tick_com_pedido(amb.agora(), true);
+
+    assert_eq!(amb.pedidos_msi(), 1);
+    assert_eq!(amb.lancamentos(), 0);
+    assert_eq!(
+        a.estado_ipc().pendente.unwrap().motivo,
+        MotivoPendente::JogoAberto
+    );
+}
+
+#[test]
+fn publica_progresso_durante_download_e_instalacao() {
+    let amb = Amb::novo();
+    amb.publicar("0.2.0");
+    let mut a = amb.atualizador("0.1.0");
+    let etapas = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recebidas = etapas.clone();
+    a.observar_progresso(move |estado| {
+        recebidas
+            .lock()
+            .unwrap()
+            .push(estado.pendente.unwrap().motivo);
+    });
+
+    a.tick_com_pedido(amb.agora(), true);
+
+    assert_eq!(
+        *etapas.lock().unwrap(),
+        [MotivoPendente::Baixando, MotivoPendente::Instalando]
+    );
+}
+
+#[test]
 fn fluxo_completo_versao_nova_lanca() {
     let mut amb = Amb::novo();
     amb.publicar("0.2.0");
@@ -710,6 +769,9 @@ fn retry_after_e_ratelimit_reset() {
             a.estado_ipc().erro_verificacao,
             Some(IpcErro::RecusadoHttp(429))
         );
+        let p = a.tick_com_pedido(amb.agora() + Duration::from_secs(MIN), true);
+        assert_eq!(segundos(p), esperado - MIN);
+        assert_eq!(amb.rede.pedidos().len(), 1);
     }
 }
 

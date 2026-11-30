@@ -1717,13 +1717,13 @@ mod atualizacao {
     struct Falso {
         portao: PortaoFn,
         registro: Registro,
-        no_tick: mpsc::Sender<()>,
+        no_tick: mpsc::Sender<bool>,
         sessoes: Arc<Mutex<Vec<Vec<SessaoAgente>>>>,
     }
 
     impl Executor for Falso {
-        fn tick(&mut self, _agora: Instant) -> Option<Duration> {
-            let _ = self.no_tick.send(());
+        fn tick(&mut self, _agora: Instant, verificar: bool) -> Option<Duration> {
+            let _ = self.no_tick.send(verificar);
             match (self.portao)() {
                 Ok(()) => anotar(&self.registro, "lançado"),
                 Err(m) => anotar(&self.registro, &format!("adiado {m:?}")),
@@ -1866,7 +1866,7 @@ mod atualizacao {
     }
 
     impl Executor for Baixando {
-        fn tick(&mut self, _agora: Instant) -> Option<Duration> {
+        fn tick(&mut self, _agora: Instant, _verificar: bool) -> Option<Duration> {
             let _ = self.no_tick.send(());
             let limite = Instant::now() + Duration::from_secs(600);
             while !self.cancelar.load(Ordering::Relaxed) && Instant::now() < limite {
@@ -1919,14 +1919,14 @@ mod atualizacao {
         )
         .unwrap();
         assert_eq!(t.estado().versao_instalada, "9.9.9");
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!rx.recv_timeout(Duration::from_secs(5)).unwrap());
         let s = vec![SessaoAgente {
             sessao: 2,
             sid: "S-1-5-21-1".into(),
         }];
         t.definir_sessoes(s.clone());
-        t.acordar();
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(t.solicitar_verificacao());
+        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap());
         assert_eq!(*sessoes.lock().unwrap(), [s]);
         let inicio = Instant::now();
         t.parar();

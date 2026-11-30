@@ -11,14 +11,15 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nvt_ipc::{ErroIpc, Requisicao, Resposta};
+use nvt_ipc::{ErroIpc, ErroVerificacao, EstadoAtualizacao, MotivoPendente, Requisicao, Resposta};
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_DOES_NOT_EXIST};
 use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 
 use crate::local;
 use crate::modelo::{
-    Comando, Conexao, Dados, Desfecho, Evento, grupos_do_plano, upgrade_detectado,
+    AberturaAtualizacao, Comando, Conexao, Dados, Desfecho, Evento, grupos_do_plano,
+    upgrade_detectado,
 };
 use crate::textos;
 
@@ -28,6 +29,9 @@ const JANELA_BOOT: Duration = Duration::from_secs(300);
 const PRAZO_INICIANDO: Duration = Duration::from_secs(60);
 /// Intervalo de atualização automática com o serviço conectado.
 const ATUALIZACAO: Duration = Duration::from_secs(15);
+const POLL_ABERTURA: Duration = Duration::from_millis(750);
+const PRAZO_VERIFICACAO_ABERTURA: Duration = Duration::from_secs(90);
+const PRAZO_ATUALIZACAO_ABERTURA: Duration = Duration::from_secs(300);
 /// Entradas do histórico pedidas ao serviço.
 const HISTORICO: u32 = 200;
 /// Validade da última resposta de `ObterSaude` (o serviço já guarda cache
@@ -243,6 +247,37 @@ fn proxima_espera(
     }
 }
 
+fn etapa_de_abertura(
+    estado: &EstadoAtualizacao,
+    ultima_verificacao: Option<u64>,
+    anterior: &AberturaAtualizacao,
+) -> Option<AberturaAtualizacao> {
+    use AberturaAtualizacao::*;
+    if let Some(pendente) = &estado.pendente {
+        return match pendente.motivo {
+            MotivoPendente::Baixando => Some(Baixando(pendente.versao.clone())),
+            MotivoPendente::Instalando => Some(Instalando(pendente.versao.clone())),
+            MotivoPendente::JogoAberto
+            | MotivoPendente::ListaIndisponivel
+            | MotivoPendente::OutraInstalacao => None,
+        };
+    }
+    if *anterior != Verificando
+        || matches!(
+            estado.erro_verificacao,
+            Some(
+                ErroVerificacao::SemConexao
+                    | ErroVerificacao::RecusadoHttp(_)
+                    | ErroVerificacao::Disco
+            )
+        )
+        || estado.ultima_verificacao_unix != ultima_verificacao
+    {
+        return None;
+    }
+    Some(Verificando)
+}
+
 struct Trabalhador {
     pipe: String,
     eventos: Sender<Evento>,
@@ -254,6 +289,7 @@ struct Trabalhador {
     ultimo_estado: Option<nvt_ipc::Estado>,
     /// O nv-tuner foi atualizado (U-42): não reconecta mais.
     encerrado: bool,
+    pediu_verificacao_ao_abrir: bool,
     /// Cache de `ObterSaude` e quando foi lido (`None` = ler de novo).
     saude: Option<nvt_ipc::Saude>,
     saude_lida: Option<Instant>,
@@ -270,6 +306,7 @@ impl Trabalhador {
             ultima_tentativa: None,
             ultimo_estado: None,
             encerrado: false,
+            pediu_verificacao_ao_abrir: false,
             saude: None,
             saude_lida: None,
         }
@@ -281,7 +318,14 @@ impl Trabalhador {
     }
 
     fn executar(mut self, comandos: &Receiver<Comando>) {
-        self.atualizar(true);
+        self.verificar_na_abertura(comandos);
+        if !self.encerrado {
+            self.enviar(Evento::AberturaAtualizacao(Some(
+                AberturaAtualizacao::Carregando,
+            )));
+            self.atualizar(true);
+            self.enviar(Evento::AberturaAtualizacao(None));
+        }
         loop {
             let espera = match proxima_espera(
                 self.encerrado,
@@ -306,6 +350,71 @@ impl Trabalhador {
                 Ok(c) => self.tratar(c),
                 Err(RecvTimeoutError::Timeout) => self.atualizar(false),
                 Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    fn verificar_na_abertura(&mut self, comandos: &Receiver<Comando>) {
+        let Ok(Resposta::EstadoAtualizacao(inicial)) =
+            self.requisitar(&Requisicao::ObterEstadoAtualizacao)
+        else {
+            return;
+        };
+        let versao = env!("CARGO_PKG_VERSION");
+        if inicial.versao_instalada != versao
+            || !matches!(
+                self.requisitar(&Requisicao::VerificarAtualizacoes),
+                Ok(Resposta::Ok)
+            )
+        {
+            return;
+        }
+        self.pediu_verificacao_ao_abrir = true;
+        let inicio = Instant::now();
+        let mut anterior = AberturaAtualizacao::Verificando;
+        let mut prazo = inicio + PRAZO_VERIFICACAO_ABERTURA;
+        loop {
+            let etapa = match self.requisitar(&Requisicao::ObterEstadoAtualizacao) {
+                Ok(Resposta::EstadoAtualizacao(estado)) if estado.versao_instalada != versao => {
+                    Some(AberturaAtualizacao::Reabrir)
+                }
+                Ok(Resposta::EstadoAtualizacao(estado)) => {
+                    etapa_de_abertura(&estado, inicial.ultima_verificacao_unix, &anterior)
+                }
+                Err(Falha::Ipc(ErroIpc::VersaoIncompativel { .. }))
+                    if matches!(anterior, AberturaAtualizacao::Instalando(_)) =>
+                {
+                    Some(AberturaAtualizacao::Reabrir)
+                }
+                Err(Falha::Ipc(_)) if matches!(anterior, AberturaAtualizacao::Instalando(_)) => {
+                    // O MSI pode parar o serviço antes de iniciar a versão nova.
+                    Some(anterior.clone())
+                }
+                _ => None,
+            };
+            let Some(etapa) = etapa else { return };
+            if etapa != anterior {
+                self.enviar(Evento::AberturaAtualizacao(Some(etapa.clone())));
+            }
+            if etapa == AberturaAtualizacao::Reabrir {
+                self.encerrado = true;
+                return;
+            }
+            if matches!(
+                etapa,
+                AberturaAtualizacao::Baixando(_) | AberturaAtualizacao::Instalando(_)
+            ) {
+                prazo = inicio + PRAZO_ATUALIZACAO_ABERTURA;
+            }
+            anterior = etapa;
+            let restante = prazo.saturating_duration_since(Instant::now());
+            if restante.is_zero()
+                || matches!(
+                    comandos.recv_timeout(restante.min(POLL_ABERTURA)),
+                    Err(RecvTimeoutError::Disconnected)
+                )
+            {
+                return;
             }
         }
     }
@@ -428,6 +537,10 @@ impl Trabalhador {
                 self.servico = true;
                 self.ultimo_estado = d.estado.clone();
                 self.enviar(Evento::Servico(d));
+                if !self.pediu_verificacao_ao_abrir {
+                    self.pediu_verificacao_ao_abrir = true;
+                    let _ = self.requisitar(&Requisicao::VerificarAtualizacoes);
+                }
             }
             Err(falha) => {
                 let scm = match &falha {
@@ -687,6 +800,44 @@ pub fn requisitar(req: &Requisicao) -> Result<Resposta, FalhaInicio> {
 mod testes_inicio {
     use super::*;
     use nvt_ipc::CodigoErro;
+
+    #[test]
+    fn abertura_acompanha_atualizacao_e_libera_a_interface_quando_termina_ou_adia() {
+        use AberturaAtualizacao::*;
+        let mut estado = EstadoAtualizacao {
+            ultima_verificacao_unix: Some(100),
+            ..Default::default()
+        };
+        assert_eq!(
+            etapa_de_abertura(&estado, Some(100), &Verificando),
+            Some(Verificando)
+        );
+        assert_eq!(etapa_de_abertura(&estado, Some(99), &Verificando), None);
+
+        for (motivo, esperado) in [
+            (MotivoPendente::Baixando, Some(Baixando("0.5.0".into()))),
+            (MotivoPendente::Instalando, Some(Instalando("0.5.0".into()))),
+            (MotivoPendente::JogoAberto, None),
+        ] {
+            estado.pendente = Some(nvt_ipc::AtualizacaoPendente {
+                versao: "0.5.0".into(),
+                motivo,
+                desde_unix: 100,
+            });
+            assert_eq!(
+                etapa_de_abertura(&estado, Some(100), &Verificando),
+                esperado
+            );
+        }
+
+        estado.pendente = None;
+        assert_eq!(
+            etapa_de_abertura(&estado, Some(100), &Instalando("0.5.0".into())),
+            None
+        );
+        estado.erro_verificacao = Some(nvt_ipc::ErroVerificacao::SemConexao);
+        assert_eq!(etapa_de_abertura(&estado, Some(100), &Verificando), None);
+    }
 
     #[test]
     fn estado_terminal_bloqueia_sem_sondar() {
