@@ -11,12 +11,16 @@
 //! Conjunto vigiado = exes dos jogos detectados ([`Portao::vigiar_jogos`]) +
 //! exes e processos protegidos da base curada
 //! ([`nvt_core::BaseJogos::processos_vigiados`]) +
-//! [`nvt_detect::ANTICHEAT_SO_DURANTE_JOGO`]. Comparação sem diferenciar
+//! [`nvt_detect::ANTICHEAT_SO_DURANTE_JOGO`] + os exes que podem ser um jogo
+//! instalado ([`Portao::vigiar_candidatos`]). Comparação sem diferenciar
 //! maiúsculas. Falso positivo por nome só adia.
+//!
+//! Enquanto a pasta de um jogo não identificado não puder ser listada, a lista
+//! vigiada está incompleta: [`Portao::reter`] fecha o portão (P24).
 
 use std::fmt;
 use std::ops::Deref;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,23 +31,30 @@ use nvt_detect::{ANTICHEAT_SO_DURANTE_JOGO, FonteProcessos, ProcessosDoSistema};
 /// pôde ser lida (falha fechada; nenhum nome de processo é exposto).
 pub const LISTA_INDISPONIVEL: &str = "lista de processos indisponível";
 
+/// Como [`LISTA_INDISPONIVEL`], com o portão retido ([`Portao::reter`]).
+pub const JOGO_NAO_IDENTIFICADO: &str = "jogo instalado ainda não identificado";
+
 /// Gravação recusada pelo portão: há processo vigiado em execução ou a lista
 /// de processos não pôde ser lida.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Adiamento {
     /// Processos vigiados em execução (grafia da lista vigiada, sem
-    /// repetição) ou, com `lista_indisponivel`, só [`LISTA_INDISPONIVEL`].
+    /// repetição) ou, com `lista_indisponivel`, só [`LISTA_INDISPONIVEL`] ou
+    /// [`JOGO_NAO_IDENTIFICADO`].
     pub processos: Vec<String>,
     /// Desde quando (segundos Unix) o portão adia sem interrupção.
     pub desde_unix: u64,
-    /// A lista de processos não pôde ser lida: não se sabe o que está aberto.
+    /// A lista de processos não pôde ser lida ou a de jogos está incompleta:
+    /// não se sabe o que está aberto.
     pub lista_indisponivel: bool,
 }
 
 impl fmt::Display for Adiamento {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.lista_indisponivel {
-            return write!(f, "gravação adiada: {LISTA_INDISPONIVEL}");
+            let motivo = self.processos.first();
+            let motivo = motivo.map_or(LISTA_INDISPONIVEL, String::as_str);
+            return write!(f, "gravação adiada: {motivo}");
         }
         write!(
             f,
@@ -87,6 +98,9 @@ impl<S> Deref for Guardado<S> {
 struct Interno {
     fonte: Box<dyn FonteProcessos + Send + Sync>,
     exes_jogos: Mutex<Vec<String>>,
+    candidatos: Mutex<Vec<String>>,
+    retido: AtomicBool,
+    jogos_incompletos: AtomicBool,
     /// Início do adiamento atual (segundos Unix); 0 = nenhum.
     desde: AtomicU64,
 }
@@ -101,6 +115,7 @@ impl fmt::Debug for Portao {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Portao")
             .field("exes_jogos", &self.exes_jogos())
+            .field("retido", &self.retido())
             .field("desde", &self.0.desde.load(Ordering::Relaxed))
             .finish_non_exhaustive()
     }
@@ -126,6 +141,9 @@ impl Portao {
         Self(Arc::new(Interno {
             fonte: Box::new(fonte),
             exes_jogos: Mutex::new(Vec::new()),
+            candidatos: Mutex::new(Vec::new()),
+            retido: AtomicBool::new(false),
+            jogos_incompletos: AtomicBool::new(false),
             desde: AtomicU64::new(0),
         }))
     }
@@ -159,7 +177,50 @@ impl Portao {
             .clone()
     }
 
-    /// Conjunto vigiado: jogos detectados, `extras`, base curada e
+    /// Troca a lista de exes também vigiados por poderem ser um jogo instalado
+    /// (não entram em [`Portao::exes_jogos`]).
+    pub fn vigiar_candidatos<'a>(&self, exes: impl IntoIterator<Item = &'a str>) {
+        *self
+            .0
+            .candidatos
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
+            exes.into_iter().map(str::to_owned).collect();
+    }
+
+    /// Fecha (ou reabre) o portão enquanto há jogo não identificado cuja pasta
+    /// não foi listada: sem os nomes, a lista de processos não diz se está
+    /// aberto. Quem retém é quem solta.
+    pub fn reter(&self, sim: bool) {
+        self.0.retido.store(sim, Ordering::Release);
+    }
+
+    /// O portão está retido ([`Portao::reter`])?
+    pub fn retido(&self) -> bool {
+        self.0.retido.load(Ordering::Acquire)
+    }
+
+    /// Marca que a lista de jogos ainda vai mudar: há um não identificado, mesmo
+    /// que vigiado. Não fecha o portão.
+    pub fn marcar_jogos_incompletos(&self, sim: bool) {
+        self.0.jogos_incompletos.store(sim, Ordering::Release);
+    }
+
+    /// Ver [`Portao::marcar_jogos_incompletos`].
+    pub fn jogos_incompletos(&self) -> bool {
+        self.0.jogos_incompletos.load(Ordering::Acquire)
+    }
+
+    /// Há processo vigiado em execução, ou a lista não pôde ser lida? Não
+    /// depende de [`Portao::reter`].
+    pub fn jogo_aberto(&self, base: &BaseJogos) -> bool {
+        let vigiados = self.vigiados(base, &[]);
+        self.0.fonte.ler().map_or(true, |ps| {
+            !nvt_detect::em_execucao(&ps, &vigiados).is_empty()
+        })
+    }
+
+    /// Conjunto vigiado: jogos detectados, `extras`, candidatos, base curada e
     /// anticheats que só existem durante o jogo.
     pub fn vigiados(&self, base: &BaseJogos, extras: &[&str]) -> Vec<String> {
         let mut v = self.exes_jogos();
@@ -169,6 +230,14 @@ impl Portao {
             }
         };
         for e in extras {
+            somar(e);
+        }
+        let candidatos = self
+            .0
+            .candidatos
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for e in candidatos.iter() {
             somar(e);
         }
         for p in base.processos_vigiados() {
@@ -181,12 +250,17 @@ impl Portao {
     }
 
     /// Consulta a lista de processos agora. Livre: devolve a [`Licenca`].
-    /// Com processo vigiado em execução ou lista ilegível (falha fechada):
-    /// [`Adiamento`].
+    /// Com processo vigiado em execução, lista ilegível (falha fechada) ou
+    /// portão retido: [`Adiamento`].
     pub fn verificar(&self, base: &BaseJogos, extras: &[&str]) -> Result<Licenca, Adiamento> {
         let vigiados = self.vigiados(base, extras);
         let (rodando, lista_indisponivel) = match self.0.fonte.ler() {
-            Ok(ps) => (nvt_detect::em_execucao(&ps, &vigiados), false),
+            Ok(ps) => match nvt_detect::em_execucao(&ps, &vigiados) {
+                abertos if abertos.is_empty() && self.retido() => {
+                    (vec![JOGO_NAO_IDENTIFICADO.to_owned()], true)
+                }
+                abertos => (abertos, false),
+            },
             Err(_) => (vec![LISTA_INDISPONIVEL.to_owned()], true),
         };
         if rodando.is_empty() {
@@ -246,6 +320,31 @@ mod testes {
         assert_eq!(a.processos, [LISTA_INDISPONIVEL]);
         assert!(a.desde_unix > 0);
         assert!(a.to_string().contains(LISTA_INDISPONIVEL));
+    }
+
+    #[test]
+    fn retido_adia_sem_processo_e_o_candidato_aberto_vence() {
+        let base = BaseJogos::embutida().unwrap();
+        let p = Portao::new(ProcessosFalsos::com_nomes(&["Indie.exe"]));
+        p.reter(true);
+        let a = p.verificar(&base, &[]).unwrap_err();
+        assert!(a.lista_indisponivel);
+        assert_eq!(a.processos, [JOGO_NAO_IDENTIFICADO]);
+        assert!(a.to_string().contains(JOGO_NAO_IDENTIFICADO));
+        assert!(!p.jogo_aberto(&base), "retido não é jogo aberto");
+        p.vigiar_candidatos(["indie.exe"]);
+        assert!(p.jogo_aberto(&base));
+        let a = p.clone().verificar(&base, &[]).unwrap_err();
+        assert_eq!(a.processos, ["indie.exe"]);
+        assert!(!a.lista_indisponivel);
+        p.reter(false);
+        assert!(
+            p.verificar(&base, &[]).is_err(),
+            "o candidato segue vigiado"
+        );
+        assert!(p.exes_jogos().is_empty());
+        p.vigiar_candidatos([]);
+        assert!(p.verificar(&base, &[]).is_ok());
     }
 
     #[test]

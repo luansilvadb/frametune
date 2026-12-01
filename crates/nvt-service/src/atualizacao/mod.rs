@@ -260,7 +260,13 @@ impl Atualizador {
                 para, inicio_unix, ..
             } => Some(AtualizacaoPendente {
                 versao: para.to_string(),
-                motivo: MotivoPendente::Instalando,
+                // Já é esta versão, só falta o MSI confirmar: com `Instalando`, a UI
+                // esperaria por ela mesma e tomaria um rollback por atualização.
+                motivo: if *para == self.instalada {
+                    MotivoPendente::OutraInstalacao
+                } else {
+                    MotivoPendente::Instalando
+                },
                 desde_unix: *inicio_unix,
             }),
             Fase::Ocioso if e.ultimo_resultado == Some(UltimoResultado::AdiadaMsiOcupado) => e
@@ -331,6 +337,15 @@ impl Atualizador {
             agora_unix: self.f.relogio.agora_unix(),
             instalada: self.instalada,
             aleatorio: self.f.aleatorio.sortear(),
+            // Só importa ao serviço novo, que o MSI inicia antes de confirmar. O
+            // msiexec lançado espera a transação terminar: morto, o mutex é de outro
+            // MSI. Sem PID gravado, vale só o mutex (limite na transição).
+            msi_em_andamento: match &self.estado.fase {
+                Fase::Instalando { para, pid, .. } if *para == self.instalada => {
+                    self.f.portao.msi_ocupado() && pid.is_none_or(|p| self.f.portao.msiexec_vivo(p))
+                }
+                _ => false,
+            },
         }
     }
 

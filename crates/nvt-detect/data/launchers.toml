@@ -40,7 +40,7 @@ nao_jogo = [
     "ubisoft connect",
 ]
 
-steam_nao_jogos = ["228980", "1070560", "1391110", "1493710", "1628350"]
+steam_nao_jogos = ["228980", "1070560", "1391110", "1493710", "1628350", "993090", "431960", "250820"]
 
 [[publisher]]
 contem = "blizzard entertainment"

@@ -521,6 +521,260 @@ fn deteccao_local_mantem_adiamento_quando_nao_pode_verificar_processos() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// ── Vigilância dos jogos não identificados (P24) ────────────────────────────
+
+/// `(listado, exes vigiados)` com um único jogo não identificado.
+fn indefinido(det: &DetectorJogos) -> (bool, Vec<String>) {
+    let v = det.vigilancia();
+    let [i] = v.indefinidos.as_slice() else {
+        panic!("{v:?}");
+    };
+    (i.listado, v.exes.clone())
+}
+
+fn local(det: &mut DetectorJogos, jogos: &[DetectedGame], nomes: &[&str]) -> Vec<JogoEntrada> {
+    det.detectar_jogos_local(
+        jogos,
+        &[],
+        &ServicosSistema::default(),
+        &ProcessosFalsos::com_nomes(nomes),
+    )
+    .jogos
+}
+
+/// Cria os arquivos (vazios) e devolve a raiz.
+fn pasta_com(nome: &str, arquivos: &[&str]) -> PathBuf {
+    let dir = dir_teste(nome);
+    for a in arquivos {
+        let p = dir.join(a);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b"MZ").unwrap();
+    }
+    dir
+}
+
+#[test]
+fn jogo_aberto_tem_os_exes_da_pasta_vigiados_ate_ser_lido() {
+    let dir = preparar_pasta("vigilancia");
+    for auxiliar in ["crashpad_handler.exe", "EpicWebHelper.exe"] {
+        std::fs::write(dir.join(auxiliar), b"MZ").unwrap();
+    }
+    let jogos = [jogo_fora_da_base(&dir)];
+    let mut det = DetectorJogos::embutido();
+    // Fora da listagem (outro vigiado aberto): nada é sabido.
+    assert!(local(&mut det, &jogos, &["cs2.exe"]).is_empty());
+    assert_eq!(indefinido(&det), (false, vec![]));
+    // Aberto ou só com o auxiliar aberto, o que se vigia é o mesmo.
+    let vigiado = (true, vec!["indie.exe".to_owned()]);
+    for abertos in [
+        &["INDIE.EXE", "EpicWebHelper.exe"][..],
+        &["crashpad_handler.exe"],
+    ] {
+        assert!(local(&mut det, &jogos, abertos).is_empty());
+        assert_eq!(indefinido(&det), vigiado);
+        assert!(recolher_aberturas().is_empty());
+    }
+    // Já listado, não deixa de ser vigiado com outro aberto nem sem a lista.
+    local(&mut det, &jogos, &["cs2.exe"]);
+    assert_eq!(indefinido(&det), vigiado);
+    let sem_lista = ProcessosFalsos::falhando();
+    det.detectar_jogos_local(&jogos, &[], &ServicosSistema::default(), &sem_lista);
+    assert_eq!(indefinido(&det), vigiado);
+    assert!(det.vigilancia().lista_indisponivel);
+    assert_eq!(local(&mut det, &jogos, &[])[0].exe, "Indie.exe");
+    assert_eq!(*det.vigilancia(), Default::default());
+    // Conhecido, um exe qualquer da pasta aberto não é mais dúvida.
+    std::fs::write(dir.join("Menu.exe"), b"MZ").unwrap();
+    local(&mut det, &jogos, &["Menu.exe"]);
+    assert_eq!(*det.vigilancia(), Default::default());
+    // Trocado o exe, volta a ser.
+    std::fs::remove_file(dir.join("Indie.exe")).unwrap();
+    local(&mut det, &jogos, &["Menu.exe"]);
+    assert_eq!(indefinido(&det), (true, vec!["menu.exe".to_owned()]));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn biblioteca_tipica_e_identificada_na_primeira_varredura() {
+    let wardogs = pasta_com(
+        "wardogs",
+        &[
+            r"Wardogs\Binaries\Win64\WardogsClient-Win64-Shipping.exe",
+            "WardogsLauncher-Shipping.exe",
+            r"Engine\Binaries\Win64\EpicWebHelper.exe",
+            r"Engine\Binaries\Win64\CrashReportClient.exe",
+        ],
+    );
+    let lol = pasta_com(
+        "lol",
+        &[
+            r"Game\League of Legends.exe",
+            "LeagueClient.exe",
+            "LeagueClientUx.exe",
+        ],
+    );
+    // O TFT divide a pasta com o LoL.
+    let jogos = nvt_detect::deduplicar(vec![
+        DetectedGame::new(Launcher::Steam, "WARDOGS", &wardogs).with_app_id("999998"),
+        DetectedGame::new(Launcher::Riot, "League of Legends", &lol),
+        DetectedGame::new(Launcher::Riot, "Teamfight Tactics", &lol),
+    ]);
+    let exes = |js: &[JogoEntrada]| js.iter().map(|j| j.exe.clone()).collect::<Vec<_>>();
+    let mut det = DetectorJogos::embutido();
+    let vistos = exes(&local(&mut det, &jogos, &["explorer.exe", "steam.exe"]));
+    assert_eq!(vistos.len(), 2);
+    assert!(vistos.iter().any(|e| e.eq_ignore_ascii_case(EXE_WARDOGS)));
+    assert!(
+        vistos
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case("League of Legends.exe"))
+    );
+    assert_eq!(*det.vigilancia(), Default::default(), "nada em dúvida");
+
+    // Com o cliente da Riot aberto, a partida é vigiada e o cliente não; o
+    // WARDOGS não é afetado.
+    let mut det = DetectorJogos::embutido();
+    let vistos = exes(&local(&mut det, &jogos, &["LeagueClient.exe"]));
+    assert_eq!(vistos.len(), 1);
+    assert_eq!(
+        indefinido(&det),
+        (true, vec!["league of legends.exe".to_owned()])
+    );
+    std::fs::remove_dir_all(wardogs).unwrap();
+    std::fs::remove_dir_all(lol).unwrap();
+}
+
+#[test]
+fn nome_parecido_com_auxiliar_nao_tira_o_jogo_da_vigilancia() {
+    let crash4 = r"Crash\Binaries\Win64\CrashBandicoot4-Win64-Shipping.exe";
+    for (i, (exe, outro)) in [
+        ("CrashBandicootNSaneTrilogy.exe", "node.exe"),
+        (crash4, "Setup.exe"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = pasta_com(&format!("crash{i}"), &[exe, outro]);
+        let jogos = [jogo_fora_da_base(&dir)];
+        let nome = exe.rsplit('\\').next().unwrap();
+        for abertos in [&[nome][..], &[outro]] {
+            let mut det = DetectorJogos::embutido();
+            local(&mut det, &jogos, abertos);
+            assert_eq!(indefinido(&det), (true, vec![nome.to_lowercase()]));
+        }
+        // Lido sem exe principal, segue vigiado e não é mais dúvida.
+        let mut det = DetectorJogos::embutido();
+        let lidos = local(&mut det, &jogos, &[]);
+        let v = det.vigilancia();
+        assert!(v.indefinidos.is_empty());
+        assert!(lidos.len() == 1 || v.exes == [nome.to_lowercase()]);
+        local(&mut det, &jogos, &[nome]);
+        let v = det.vigilancia();
+        assert!(v.indefinidos.is_empty());
+        assert!(lidos.len() == 1 || v.exes == [nome.to_lowercase()]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn launcher_indicado_nao_esconde_o_jogo() {
+    let forte = r"Jogo\Binaries\Win64\Jogo-Win64-Shipping.exe";
+    for (i, (exe, vigiados)) in [
+        (forte, vec!["jogo-win64-shipping.exe", "Menu.exe"]),
+        ("Indie.exe", vec!["indie.exe", "menu.exe"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = pasta_com(
+            &format!("indicado{i}"),
+            &[exe, "Menu.exe", "EpicWebHelper.exe"],
+        );
+        let mut jogo = jogo_fora_da_base(&dir);
+        jogo.launcher = Launcher::Epic;
+        jogo.exe_indicado = Some(dir.join("Menu.exe"));
+        let jogos = [jogo];
+        let nome = exe.rsplit('\\').next().unwrap();
+        // Launcher aberto: a pasta não é tocada e ainda não se sabe o resto.
+        let mut det = DetectorJogos::embutido();
+        local(&mut det, &jogos, &["Menu.exe", nome]);
+        assert_eq!(indefinido(&det), (false, vec!["Menu.exe".to_owned()]));
+        // Só o jogo aberto, ou lida com tudo fechado.
+        local(&mut det, &jogos, &[nome]);
+        assert!(indefinido(&det).0);
+        assert_eq!(det.vigilancia().exes, vigiados);
+        assert_eq!(local(&mut det, &jogos, &[])[0].exe, "Menu.exe");
+        let v = det.vigilancia();
+        assert!(v.indefinidos.is_empty());
+        assert_eq!(v.exes, vigiados);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// O que nunca é o jogo, indicado pelo launcher, não vira o exe dele.
+#[test]
+fn indicado_que_nunca_e_jogo_e_ignorado() {
+    let dir = pasta_com("indicado-nao-jogo", &["Indie.exe", "EADesktop.exe"]);
+    let mut jogo = jogo_fora_da_base(&dir);
+    jogo.exe_indicado = Some(dir.join("EADesktop.exe"));
+    let jogos = [jogo];
+    let mut det = DetectorJogos::embutido();
+    assert!(local(&mut det, &jogos, &["EADesktop.exe"]).is_empty());
+    assert_eq!(indefinido(&det), (true, vec!["indie.exe".to_owned()]));
+    assert_eq!(local(&mut det, &jogos, &[])[0].exe, "Indie.exe");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn xbox_aberto_na_primeira_varredura_tem_o_exe_vigiado() {
+    let raiz = dir_teste("vigilancia-xbox");
+    preparar_xbox(&raiz, true);
+    let jogos = nvt_detect::launchers::xbox::varrer_dir(&raiz);
+    let mut det = DetectorJogos::embutido();
+    local(&mut det, &jogos, &["Xbox.exe"]);
+    assert_eq!(indefinido(&det), (true, vec!["xbox.exe".to_owned()]));
+    assert!(recolher_aberturas().is_empty());
+    std::fs::remove_dir_all(raiz).unwrap();
+}
+
+#[test]
+fn listagem_incompleta_aproveita_os_nomes_vistos() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = preparar_pasta("vigilancia-parcial");
+    // Antes de Indie.exe na ordem do disco.
+    let ilegivel = dir.join("ilegivel");
+    std::fs::create_dir(&ilegivel).unwrap();
+    let exclusivo = std::fs::OpenOptions::new()
+        .access_mode(1) // FILE_LIST_DIRECTORY
+        .share_mode(0)
+        .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+        .open(&ilegivel)
+        .unwrap();
+    let sumida = dir_teste("vigilancia-sumida");
+    std::fs::remove_dir_all(&sumida).unwrap();
+    let vazia = dir_teste("vigilancia-vazia");
+    let jogos = [
+        jogo_fora_da_base(&dir),
+        jogo_fora_da_base(&sumida),
+        jogo_fora_da_base(&vazia),
+    ];
+    let mut det = DetectorJogos::embutido();
+    for abertos in [&[][..], &["Indie.exe"], &["cs2.exe"]] {
+        if abertos == ["cs2.exe"] {
+            local(&mut det, &jogos[..1], abertos);
+        } else {
+            local(&mut det, &jogos, abertos);
+        }
+        assert_eq!(indefinido(&det), (false, vec!["indie.exe".to_owned()]));
+        assert!(recolher_aberturas().is_empty());
+    }
+    drop(exclusivo);
+    assert_eq!(local(&mut det, &jogos[..1], &[])[0].exe, "Indie.exe");
+    assert!(det.vigilancia().indefinidos.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(vazia).unwrap();
+}
+
 // ── A7 (§7.8 item 7) ────────────────────────────────────────────────────────
 
 #[test]
@@ -884,3 +1138,63 @@ fn f109_listagem_limita_total_de_diretorios() {
     assert!(listagem.truncada);
     assert_eq!(listagem.pastas.len(), ARQUIVOS_MAX);
 }
+
+// ── Exe principal dos jogos da base ─────────────────────────────────────────
+
+/// O mesmo principal que na v0.5.0+ (abe206f), com os auxiliares em volta.
+#[test]
+fn jogos_da_base_mantem_o_exe_principal() {
+    use nvt_detect::facts::arquivos::{Arquivo, Listagem};
+    let arquivo = |rel: String, tamanho| Arquivo {
+        caminho: Path::new(r"X:\J").join(&rel),
+        nome: rel.rsplit('\\').next().unwrap().to_lowercase(),
+        rel: rel.to_lowercase(),
+        tamanho,
+    };
+    let base = BaseJogos::embutida().unwrap();
+    let mut n = 0;
+    for j in base.jogos() {
+        for (i, exe) in j.executaveis.iter().enumerate() {
+            let pasta = if exe.ends_with("-Win64-Shipping.exe") {
+                r"Jogo\Binaries\Win64\"
+            } else {
+                r"bin\"
+            };
+            let mut arquivos = vec![arquivo(format!("{pasta}{exe}"), 50_000)];
+            let outros = (j.executaveis.iter().enumerate()).filter(|(o, _)| *o != i);
+            arquivos.extend(outros.map(|(_, e)| arquivo(format!(r"bin\{e}"), 40_000)));
+            for (k, aux) in AUXILIARES.iter().enumerate() {
+                arquivos.push(arquivo((*aux).to_owned(), 100 + k as u64));
+            }
+            let listagem = Listagem {
+                arquivos,
+                ..Default::default()
+            };
+            for indicado in [None, Some(Path::new(r"X:\J").join(format!("{pasta}{exe}")))] {
+                let c = nvt_detect::facts::exe::candidatos(&listagem, indicado.as_deref());
+                assert!(c[0].caminho.ends_with(exe), "{exe}: {:?}", c[0]);
+                assert!(!nvt_detect::facts::nao_e_jogo(exe), "{exe}");
+                n += 1;
+            }
+        }
+    }
+    assert!(n >= 28, "{n}");
+}
+
+const AUXILIARES: &[&str] = &[
+    "ffmpeg.exe",
+    "7z.exe",
+    "chrome.exe",
+    "Server.exe",
+    "Editor.exe",
+    "ModKit.exe",
+    "Launcher.exe",
+    r"jre\bin\javaw.exe",
+    r"jre\bin\java.exe",
+    "python.exe",
+    r"DOSBOX\dosbox.exe",
+    "Menu.exe",
+    "LeagueClient.exe",
+    "crashpad_handler.exe",
+    r"_CommonRedist\vc_redist.x64.exe",
+];

@@ -139,18 +139,16 @@ impl FonteProcessos for ProcessosFalsos {
 }
 
 /// Nomes de `vigiados` que estão em execução, na ordem e grafia de `vigiados`,
-/// sem repetição. Comparação sem diferenciar maiúsculas. Função pura.
+/// sem repetição. Comparação sem diferenciar maiúsculas, com acento ou não.
+/// Função pura.
 pub fn em_execucao<S: AsRef<str>>(processos: &[Processo], vigiados: &[S]) -> Vec<String> {
-    // Chave `to_ascii_lowercase`: mesma equivalência de `eq_ignore_ascii_case`.
-    let ativos: std::collections::HashSet<String> = processos
-        .iter()
-        .map(|p| p.nome.to_ascii_lowercase())
-        .collect();
+    let ativos: std::collections::HashSet<String> =
+        processos.iter().map(|p| p.nome.to_lowercase()).collect();
     let mut vistos = std::collections::HashSet::new();
     let mut out: Vec<String> = Vec::new();
     for v in vigiados {
         let v = v.as_ref();
-        let chave = v.to_ascii_lowercase();
+        let chave = v.to_lowercase();
         if ativos.contains(&chave) && vistos.insert(chave) {
             out.push(v.to_string());
         }

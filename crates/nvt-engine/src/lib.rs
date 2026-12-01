@@ -34,9 +34,10 @@ mod store;
 
 pub use aviso::{Aviso, CodigoAviso, NivelAviso};
 pub use deteccao::{
-    DetectorJogos, JogoEntrada, ResultadoDeteccao, capacidades, capacidades_com_exibicao,
-    casar_na_base, detectar_jogos_da_maquina, detectar_jogos_da_maquina_local, fatos_do_jogo,
-    jogo_de_traits, jogos_da_maquina,
+    DetectorJogos, JogoEntrada, JogoIndefinido, ResultadoDeteccao, Vigilancia, capacidades,
+    capacidades_com_exibicao, casar_na_base, detectar_jogos_da_maquina,
+    detectar_jogos_da_maquina_local, fatos_do_jogo, jogo_de_traits, jogos_da_maquina,
+    vigilancia_da_maquina,
 };
 pub use engine::{
     AcaoReversao, Aplicacao, ClasseDeriva, Deriva, Diff, Divergencia, Engine, FalhaRestauracao,
@@ -55,7 +56,7 @@ pub use falso::DriverFalso;
 pub use nvt_detect::{
     FonteProcessos, ListaIndisponivel, Processo, ProcessosDoSistema, ProcessosFalsos,
 };
-pub use portao::{Adiamento, LISTA_INDISPONIVEL, Licenca, Portao};
+pub use portao::{Adiamento, JOGO_NAO_IDENTIFICADO, LISTA_INDISPONIVEL, Licenca, Portao};
 pub use proveniencia::{
     ConferenciaLegado, EmCurso, EntradaProveniencia, Proveniencia, VERSAO_PROVENIENCIA,
     ValorOriginal,

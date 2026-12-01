@@ -43,6 +43,11 @@ fn steam_manifestos() {
         j.pasta,
         PathBuf::from(r"C:\Jogos\Steam\steamapps\common\JogoExemplo")
     );
+    // Lossless Scaling, Wallpaper Engine e SteamVR também, pelo AppID.
+    for appid in ["993090", "431960", "250820"] {
+        let acf = ler("steam/steamapps/appmanifest_1000.acf").replace("1000", appid);
+        assert!(steam::jogo_de_manifesto(&acf, lib).unwrap().is_none());
+    }
     // Redistribuível e instalação incompleta são filtrados.
     assert!(
         steam::jogo_de_manifesto(&ler("steam/steamapps/appmanifest_228980.acf"), lib)

@@ -224,7 +224,8 @@ impl<S: DriverStore> Atendimento<'_, '_, S> {
             usuario.atualizar_processos(self.nucleo.processos_vigiados());
         }
         let antes = restauracao(self.nucleo.servico());
-        self.integracao
+        let resposta = self
+            .integracao
             .tratar(identidade, req, agora, antes, |req| {
                 let plano = matches!(req, Requisicao::ObterPlano);
                 let mut resposta = self.nucleo.tratar(req, agora);
@@ -240,7 +241,16 @@ impl<S: DriverStore> Atendimento<'_, '_, S> {
                     resposta = plano_sem_driver();
                 }
                 (resposta, restauracao(self.nucleo.servico()))
-            })
+            });
+        // O agente só conhece a lista vigiada, ainda incompleta: sem plano ele
+        // não grava nada e consulta de novo em segundos (P24).
+        if matches!(resposta, Resposta::PlanoAgente(_)) && self.nucleo.portao_retido() {
+            return Resposta::erro(
+                CodigoErro::Ocupado,
+                "jogos instalados ainda em identificação; consulte de novo em instantes",
+            );
+        }
+        resposta
     }
 }
 

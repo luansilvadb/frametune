@@ -123,9 +123,9 @@ funcionalidades = [
 
 [[sozinho]]
 efeito = "grava"
-frase = "Procura jogos ao iniciar e a cada 6 h e pode reajustar o driver"
+frase = "Procura jogos ao iniciar, a cada 6 h e se faltar identificar; pode reajustar o driver"
 funcionalidades = [
-    "F-DET-01", "F-DET-02",
+    "F-DET-01", "F-DET-02", "F-DET-46",
 ]
 
 [[sozinho]]
@@ -4815,14 +4815,15 @@ estado = "ativa"
 id = "F-DET-01"
 revisado = false
 area = "deteccao"
-o_que_faz = "Procura os jogos instalados quando o serviço começa"
+o_que_faz = "Procura os jogos instalados quando o serviço começa, com segunda passada na mesma busca para os de executável desconhecido"
 ativacao = { tipo = "sozinha", texto = "no início do serviço" }
 efeito = [{ tipo = "grava", onde = "log do serviço" }]
 executor = ["servico"]
 desfaz = { como = "não se desfaz (registro)", nao_desfaz = "ficam até 14 arquivos, mesmo após desinstalar" }
 estado = "ativa"
-defeitos = [{ texto = "Jogo de executável desconhecido fica fora da vigilância até 6 h e o driver pode ser gravado com ele aberto", arquivo = "crates/nvt-engine/src/deteccao.rs" }]
+defeitos = [{ texto = "Programa vigiado aberto no início adia a identificação dos jogos de executável desconhecido até fechar", arquivo = "crates/nvt-engine/src/deteccao.rs" }]
 apelidos = ["F-DRV-58", "F-SRV-56"]
+ver = ["F-DET-46"]
 cobre = ["escrita:logs"]
 
 [[funcionalidade]]
@@ -4857,25 +4858,26 @@ cobre = ["escrita:logs"]
 id = "F-DET-05"
 revisado = false
 area = "deteccao"
-o_que_faz = "Procura os jogos ao usar os comandos de console"
+o_que_faz = "Procura os jogos ao usar os comandos de console, com segunda passada para os de executável desconhecido"
 ativacao = { tipo = "comando", texto = "status, dry-run, apply, restore-original" }
 efeito = [{ tipo = "grava", onde = "log (apply e restore-original locais)" }]
 executor = ["administrador"]
 desfaz = { como = "não se desfaz (registro)", nao_desfaz = "ficam até 14 arquivos, mesmo após desinstalar" }
 estado = "ativa"
-defeitos = [{ texto = "Jogo de executável desconhecido sempre fica adiado", arquivo = "crates/nvt-service/src/relatorio/mod.rs" }]
+defeitos = [{ texto = "Busca uma vez só: sem o serviço, não espera a pasta que não pôde ser listada por inteiro", arquivo = "crates/nvt-service/src/nucleo/estado.rs" }]
 cobre = ["escrita:logs"]
 
 [[funcionalidade]]
 id = "F-DET-06"
 revisado = false
 area = "deteccao"
-o_que_faz = "Adia gravações enquanto um jogo encontrado estiver aberto"
+o_que_faz = "Adia gravações enquanto um jogo encontrado estiver aberto, ou um programa da pasta de jogo ainda sem executável identificado"
 ativacao = { tipo = "sozinha", texto = "em cada busca e gravação" }
 efeito = [{ tipo = "protege" }]
-executor = ["servico", "ui"]
+executor = ["servico", "agente", "ui"]
 desfaz = { como = "não se aplica" }
 estado = "ativa"
+defeitos = [{ texto = "Jogo com nome da lista de exclusão (nome exato) não é reconhecido pelo nome", arquivo = "crates/nvt-detect/src/facts/exe.rs" }, { texto = "Achado o executável principal, os outros da pasta em geral deixam de ser vigiados", arquivo = "crates/nvt-engine/src/deteccao.rs" }]
 cobre = ["processo:jogos-detectados"]
 
 [[funcionalidade]]
@@ -4914,7 +4916,7 @@ efeito = [{ tipo = "protege" }]
 executor = ["servico", "agente", "ui"]
 desfaz = { como = "não se aplica" }
 estado = "ativa"
-defeitos = [{ texto = "Programa de mesmo nome também bloqueia", arquivo = "crates/nvt-engine/src/portao.rs" }]
+defeitos = [{ texto = "Programa de mesmo nome também bloqueia, inclusive o da pasta de jogo não identificado, salvo os excluídos por nome, trecho ou pasta", arquivo = "crates/nvt-engine/src/portao.rs" }]
 
 [[funcionalidade]]
 id = "F-DET-10"
@@ -4933,14 +4935,15 @@ apelidos = ["F-DRV-58"]
 id = "F-DET-11"
 revisado = false
 area = "deteccao"
-o_que_faz = "Adia a leitura de jogo cujo executável ainda não é conhecido"
-ativacao = { tipo = "sozinha", texto = "em cada busca" }
+o_que_faz = "Adia para a segunda passada da mesma busca a leitura de jogo cujo executável ainda não é conhecido"
+ativacao = { tipo = "sozinha", texto = "na primeira busca" }
 efeito = [{ tipo = "protege" }]
 executor = ["servico", "ui"]
 desfaz = { como = "não se aplica" }
 estado = "ativa"
-defeitos = [{ texto = "Jogo fica fora da lista vigiada até 6 h ou clique", arquivo = "crates/nvt-engine/src/deteccao.rs" }]
+defeitos = [{ texto = "Com programa vigiado aberto, a pasta não é listada até ele fechar", arquivo = "crates/nvt-engine/src/deteccao.rs" }, { texto = "Enquanto não identificado, pode vigiar vários programas da pasta", arquivo = "crates/nvt-detect/src/facts/exe.rs" }]
 apelidos = ["F-DRV-58"]
+ver = ["F-DET-06", "F-DET-46"]
 
 [[funcionalidade]]
 id = "F-DET-12"
@@ -5341,6 +5344,20 @@ estado = "so_desenvolvedor"
 defeitos = [{ texto = "Testes reais dependem da máquina; não executados (incerto)", arquivo = "crates/nvt-detect/src/processos.rs" }]
 apelidos = ["F-ATU-80"]
 
+[[funcionalidade]]
+id = "F-DET-46"
+revisado = false
+area = "deteccao"
+o_que_faz = "Refaz a busca enquanto houver jogo não identificado e segura as gravações se a pasta dele não pôde ser listada por inteiro"
+ativacao = { tipo = "sozinha", texto = "5 a 80 s entre buscas, até 155 s segurando; depois mais espaçada, até 6 h" }
+efeito = [{ tipo = "grava", onde = "log do serviço; driver, se o ciclo seguinte achar diferença" }, { tipo = "protege" }]
+executor = ["servico"]
+desfaz = { como = "Desfazer tudo (no que gravar no driver)", nao_desfaz = "o registro fica" }
+estado = "ativa"
+defeitos = [{ texto = "Depois de 155 s sem listar, grava só com os nomes já vistos vigiados", arquivo = "crates/nvt-service/src/nucleo/ciclo.rs" }, { texto = "Sem ler a lista de processos, a espera não tem limite", arquivo = "crates/nvt-service/src/nucleo/ciclo.rs" }]
+ver = ["F-DET-01", "F-DET-11"]
+cobre = ["escrita:driver", "escrita:logs"]
+
 # ── Atualização, instalação e ferramentas ───────────────────────────────────
 
 [[funcionalidade]]
@@ -5400,13 +5417,14 @@ cobre = ["escrita:atualizacao/downloads", "rede:github/msi"]
 id = "F-ATU-05"
 revisado = false
 area = "atualizacao"
-o_que_faz = "Instala a versão nova em silêncio, sem perguntar"
+o_que_faz = "Instala a versão nova em silêncio, sem perguntar, e só conclui quando o instalador termina; se falhar, reabre o agente e espera a verificação regular"
 ativacao = { tipo = "sozinha", texto = "sem jogo aberto" }
 efeito = [{ tipo = "executa", onde = "msiexec" }]
 executor = ["servico"]
-desfaz = { como = "não se desfaz", nao_desfaz = "não volta à versão anterior" }
+desfaz = { como = "não se desfaz", nao_desfaz = "concluída, não volta à versão anterior" }
 estado = "ativa"
-defeitos = [{ texto = "Não pede aceite nem pode ser desligado; falha no meio deixa sem o app", arquivo = "instalador/nv-tuner.wxs" }]
+defeitos = [{ texto = "Não pede aceite nem pode ser desligado", arquivo = "crates/nvt-atualizacao/src/estado.rs" }, { texto = "Depois de 15 min conclui mesmo com o instalador ainda aberto", arquivo = "crates/nvt-atualizacao/src/politica.rs" }, { texto = "Volta após falha não provada em instalação real", arquivo = "instalador/nv-tuner.wxs" }]
+ver = ["F-ATU-06", "F-ATU-14", "F-ATU-20"]
 cobre = ["executa:msiexec.exe"]
 
 [[funcionalidade]]
@@ -5576,13 +5594,13 @@ cobre = ["escrita:instalacao"]
 id = "F-ATU-20"
 revisado = false
 area = "atualizacao"
-o_que_faz = "Troca a versão antiga pela nova ao instalar por cima"
+o_que_faz = "Troca a versão antiga pela nova ao instalar por cima; se falhar no meio, o Windows Installer traz a antiga de volta"
 ativacao = { tipo = "instalacao", texto = "instalação por cima; também na atualização automática" }
 efeito = [{ tipo = "grava", onde = "arquivos e serviço" }]
 executor = ["instalador"]
-desfaz = { como = "não se desfaz", nao_desfaz = "não volta à versão anterior" }
+desfaz = { como = "não se desfaz", nao_desfaz = "concluída, não volta à versão anterior" }
 estado = "ativa"
-defeitos = [{ texto = "Falha no meio deixa o PC sem nenhuma versão e sem aviso", arquivo = "instalador/nv-tuner.wxs" }]
+defeitos = [{ texto = "Sem volta se a política DisableRollback desligar o rollback", arquivo = "instalador/nv-tuner.wxs" }, { texto = "Queda de energia no meio só é desfeita quando o Windows Installer voltar a rodar", arquivo = "instalador/nv-tuner.wxs" }, { texto = "Com services.msc aberto, o erro 1072 pode fazer a troca falhar (incerto)", arquivo = "instalador/nv-tuner.wxs" }, { texto = "Na volta, a recuperação em falha do serviço pode ficar no padrão do Windows", arquivo = "instalador/nv-tuner.wxs" }, { texto = "Volta após falha não provada em instalação real", arquivo = "instalador/nv-tuner.wxs" }]
 cobre = ["escrita:instalacao"]
 
 [[funcionalidade]]

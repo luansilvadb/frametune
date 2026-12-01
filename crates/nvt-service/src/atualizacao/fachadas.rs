@@ -53,8 +53,11 @@ pub(crate) trait Disco: Send {
 pub(crate) trait PortaoAtualizacao: Send {
     /// Mesmo `Portao::verificar(&base, &extras)` das gravações DRS.
     fn consultar(&self) -> Result<(), MotivoAdiamento>;
-    /// `OpenMutexW(SYNCHRONIZE, FALSE, "Global\\_MSIExecute")` bem-sucedido.
+    /// `Global\_MSIExecute` existe (aberto ou com acesso negado).
     fn msi_ocupado(&self) -> bool;
+    /// O processo `pid` ainda roda e se chama msiexec.exe (PID reaproveitado por outro
+    /// programa não conta). Lista de processos indisponível conta como vivo.
+    fn msiexec_vivo(&self, pid: u32) -> bool;
 }
 
 /// Relógio de parede (só para registro e prazos persistidos; os prazos correm no
@@ -165,7 +168,15 @@ where
     }
 
     fn msi_ocupado(&self) -> bool {
-        real::msi_ocupado()
+        real::msi_ocupado_em("Global\\_MSIExecute")
+    }
+
+    fn msiexec_vivo(&self, pid: u32) -> bool {
+        real::imagem_viva(
+            &nvt_engine::ProcessosDoSistema,
+            pid,
+            super::lancador::MSIEXEC,
+        )
     }
 }
 
@@ -225,14 +236,33 @@ mod real {
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     const SYNCHRONIZE: u32 = 0x0010_0000;
 
-    pub(super) fn msi_ocupado() -> bool {
-        use windows_sys::Win32::Foundation::CloseHandle;
+    /// `pid` está na lista com o nome `imagem` (sem abrir handle para o processo). Na
+    /// dúvida (lista indisponível) conta como vivo.
+    pub(super) fn imagem_viva(
+        fonte: &impl nvt_engine::FonteProcessos,
+        pid: u32,
+        imagem: &str,
+    ) -> bool {
+        match fonte.ler() {
+            Ok(lista) => lista
+                .iter()
+                .any(|p| p.pid == pid && p.nome.eq_ignore_ascii_case(imagem)),
+            Err(e) => {
+                tracing::warn!("atualização: {e}; msiexec (PID {pid}) considerado vivo");
+                true
+            }
+        }
+    }
+
+    pub(super) fn msi_ocupado_em(nome: &str) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError};
         use windows_sys::Win32::System::Threading::OpenMutexW;
-        let nome = crate::diretorio::utf16("Global\\_MSIExecute");
+        let nome = crate::diretorio::utf16(nome);
         // SAFETY: nome terminado em zero vivo durante a chamada.
         let h = unsafe { OpenMutexW(SYNCHRONIZE, 0, nome.as_ptr()) };
         if h.is_null() {
-            return false;
+            // SAFETY: sem pré-condições. Existe, mas nega acesso: ocupado.
+            return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
         }
         // SAFETY: handle próprio, fechado uma vez.
         unsafe { CloseHandle(h) };
@@ -706,6 +736,8 @@ pub(crate) mod falsas {
     pub(crate) struct PortaoFalso {
         pub adiar: Arc<Mutex<Option<MotivoAdiamento>>>,
         pub ocupado: Arc<Mutex<bool>>,
+        /// O msiexec lançado já terminou (o mutex, se existir, é de outro MSI).
+        pub msiexec_morto: Arc<Mutex<bool>>,
         pub consultas: Arc<Mutex<u32>>,
     }
 
@@ -720,6 +752,10 @@ pub(crate) mod falsas {
 
         fn msi_ocupado(&self) -> bool {
             *self.ocupado.lock().unwrap()
+        }
+
+        fn msiexec_vivo(&self, _pid: u32) -> bool {
+            !*self.msiexec_morto.lock().unwrap()
         }
     }
 
@@ -804,6 +840,91 @@ pub(crate) mod falsas {
         ) -> Vec<(u32, Result<u32, super::super::lancador::ErroLancador>)> {
             self.0.relancar_agente(sessoes)
         }
+    }
+}
+
+#[cfg(test)]
+mod testes_msi {
+    use super::real::{imagem_viva, msi_ocupado_em};
+    use crate::atualizacao::lancador::MSIEXEC;
+    use nvt_engine::{Processo, ProcessosDoSistema, ProcessosFalsos};
+
+    /// Como em nvt-manutencao: mutex que existe mas nega acesso é MSI em andamento.
+    #[test]
+    fn mutex_com_acesso_negado_conta_como_ocupado() {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::Security::{
+            InitializeSecurityDescriptor, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+            SetSecurityDescriptorDacl,
+        };
+        use windows_sys::Win32::System::Threading::CreateMutexW;
+
+        let nome = format!("Local\\nvt-atualizacao-teste-{}", std::process::id());
+        assert!(!msi_ocupado_em(&nome), "inexistente");
+        // DACL vazia: ninguém abre.
+        let mut acl = [0u32; 2];
+        acl[0] = 2 | (8 << 16); // ACL_REVISION, AclSize = 8
+        // SAFETY: POD; zero é válido.
+        let mut sd: SECURITY_DESCRIPTOR = unsafe { std::mem::zeroed() };
+        let psd = (&raw mut sd).cast();
+        // SAFETY: descritor e ACL vivos até a criação do mutex.
+        unsafe {
+            assert_ne!(InitializeSecurityDescriptor(psd, 1), 0);
+            assert_ne!(SetSecurityDescriptorDacl(psd, 1, acl.as_ptr().cast(), 0), 0);
+        }
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: psd,
+            bInheritHandle: 0,
+        };
+        let largo = crate::diretorio::utf16(&nome);
+        // SAFETY: nome e atributos vivos durante a chamada.
+        let h = unsafe { CreateMutexW(&sa, 0, largo.as_ptr()) };
+        assert!(!h.is_null());
+        // SAFETY: handle próprio, fechado uma vez.
+        let h = unsafe { OwnedHandle::from_raw_handle(h) };
+        assert!(msi_ocupado_em(&nome), "acesso negado");
+        drop(h);
+        assert!(!msi_ocupado_em(&nome), "fechado");
+    }
+
+    #[test]
+    fn msiexec_vivo_confere_a_imagem_e_o_fim() {
+        let fonte = ProcessosDoSistema;
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe.file_name().unwrap().to_str().unwrap();
+        let pid = std::process::id();
+        assert!(imagem_viva(&fonte, pid, &exe.to_uppercase()));
+        assert!(!imagem_viva(&fonte, pid, MSIEXEC));
+        let mut filho = std::process::Command::new("cmd")
+            .args(["/c", "exit 0"])
+            .spawn()
+            .unwrap();
+        filho.wait().unwrap();
+        // O `Child` ainda segura o handle: terminado, mas o PID existe.
+        assert!(!imagem_viva(&fonte, filho.id(), "cmd.exe"));
+        // PIDs são múltiplos de 4 bem abaixo disto: não existe.
+        assert!(!imagem_viva(&fonte, u32::MAX - 3, "cmd.exe"));
+    }
+
+    #[test]
+    fn msiexec_vivo_exige_pid_e_nome() {
+        let fonte = ProcessosFalsos {
+            lista: vec![
+                Processo::new("MsiExec.EXE", 40, 4),
+                Processo::new("notepad.exe", 44, 4),
+            ],
+            falha: false,
+        };
+        assert!(imagem_viva(&fonte, 40, MSIEXEC), "caixa ignorada");
+        assert!(!imagem_viva(&fonte, 44, MSIEXEC), "PID reciclado");
+        assert!(!imagem_viva(&fonte, 48, MSIEXEC), "morto, outro msiexec");
+    }
+
+    /// Na dúvida espera (o teto de 15 min é da transição).
+    #[test]
+    fn lista_indisponivel_conta_como_msiexec_vivo() {
+        assert!(imagem_viva(&ProcessosFalsos::falhando(), 40, MSIEXEC));
     }
 }
 

@@ -32,6 +32,14 @@
 //! ([`MotivoPausa::EstadoPerdido`]). Um estado da v0.5.0 sem `servico.json` não
 //! é perda: ela só o criava ao aplicar, pausar ou adiar o Desfazer.
 //!
+//! Jogo instalado que a detecção ainda não identificou (aberto quando o serviço
+//! iniciou, por exemplo) tem os exes da pasta vigiados pelo portão, que abre e
+//! fecha com eles; a varredura é refeita quando nenhum está aberto, com espera
+//! crescente a partir de [`ESPERA_CONFIRMACAO`]. Só quando a pasta não pôde ser
+//! listada o portão fica retido: até a listagem ou, se ela falhar
+//! [`TENTATIVAS_CONFIRMACAO`] vezes, com o que já se conhece. Sem a lista de
+//! processos, nenhuma tentativa é gasta e nada é liberado (P24).
+//!
 //! O tempo é sempre passado por quem chama (`agora`), para os testes
 //! controlarem o relógio.
 
@@ -47,7 +55,7 @@ use nvt_drs::ProfileRef;
 use nvt_engine::{
     AcaoReversao, Adiamento, Aplicacao, Armazem, ClasseDeriva, CodigoAviso, Deriva, Diff,
     Divergencia, DriverStore, Engine, ErroEngine, Esperado, JogoEntrada, MAX_TRAVADAS, MotivoReset,
-    OrigemRegistro, Portao, Resultado, casar_na_base, mesmo_alvo, mesmo_nome_perfil,
+    OrigemRegistro, Portao, Resultado, Vigilancia, casar_na_base, mesmo_alvo, mesmo_nome_perfil,
 };
 use nvt_ipc::{
     AcaoHistorico, Aviso, Capacidades, CodigoErro, EntradaHistorico, FalhaRestauracao, MotivoPausa,
@@ -65,6 +73,8 @@ mod ipc;
 mod mapa;
 mod requisicoes;
 mod rota;
+#[cfg(test)]
+mod testes_confirmacao;
 
 use estado::*;
 pub use ipc::*;
@@ -75,6 +85,8 @@ pub(crate) use rota::*;
 pub type Fabrica<'a, S> = Box<dyn FnMut() -> Resultado<S> + 'a>;
 /// Varre os jogos instalados.
 pub type Varredor<'a> = Box<dyn FnMut() -> Vec<JogoEntrada> + 'a>;
+/// O que vigiar além dos jogos da última varredura.
+pub type LeitorVigilancia<'a> = Box<dyn FnMut() -> Vigilancia + 'a>;
 /// Assinatura do diretório do DRS (nome, tamanho, data de modificação).
 pub type Assinatura = Vec<(String, u64, u128)>;
 /// Calcula a [`Assinatura`] atual (`None` se indisponível).
@@ -93,6 +105,12 @@ const ALERTAS_MAX: usize = 100;
 /// pendente ser descartada; a restauração, em vez disso, passa ao intervalo
 /// de verificação.
 pub const TENTATIVAS_PENDENTE: u32 = 3;
+/// Espera até a primeira varredura de confirmação com jogo não identificado;
+/// dobra a cada uma.
+pub const ESPERA_CONFIRMACAO: Duration = Duration::from_secs(5);
+/// Varreduras de confirmação antes de soltar o portão sem a pasta listada por
+/// inteiro (5 + 10 + 20 + 40 + 80 = 155 s).
+pub const TENTATIVAS_CONFIRMACAO: u32 = 5;
 
 /// Intervalos do laço.
 #[derive(Debug, Clone, Copy)]
@@ -498,6 +516,7 @@ pub struct Nucleo<'a, S: DriverStore> {
     limites_jogo: BTreeMap<nvt_core::IdJogo, String>,
     fabrica: Fabrica<'a, S>,
     varredor: Varredor<'a>,
+    leitor_vigilancia: LeitorVigilancia<'a>,
     assinador: Assinador<'a>,
     cfg: Config,
     dir: Option<PathBuf>,
@@ -505,6 +524,14 @@ pub struct Nucleo<'a, S: DriverStore> {
     jogos: Vec<JogoEntrada>,
     /// Quando `jogos` veio de uma varredura.
     varrido_unix: Option<u64>,
+    /// A da última varredura (P24).
+    vigilancia: Vigilancia,
+    /// Comando de console: varre uma vez só, sem confirmação a esperar.
+    uma_varredura: bool,
+    /// Varreduras de confirmação feitas para os jogos não identificados.
+    confirmacoes: u32,
+    /// Próxima varredura de confirmação (`None` = nenhuma ou a marcar).
+    proxima_confirmacao: Option<Instant>,
     /// Quando o driver foi lido pela última vez (só para exibir).
     lido_unix: u64,
     /// Última falha de cada (perfil, setting) ao gravar, até dar certo (só para

@@ -32,7 +32,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use nvt_drs::NvApi;
-use nvt_engine::{DriverStore, DrsReal, jogos_da_maquina};
+use nvt_engine::{DriverStore, DrsReal};
 use nvt_ipc::pipe::{ConfigServidor, IdentidadeCliente, Parada, Servidor};
 use nvt_ipc::{CodigoErro, Requisicao, Resposta};
 use tracing::{error, info, warn};
@@ -255,6 +255,29 @@ mod testes {
         assert!(!motor.join().unwrap());
         parada.parar();
         ipc.join().unwrap();
+    }
+
+    #[test]
+    fn sem_driver_o_portao_nao_fica_retido() {
+        let (_tx, rx) = mpsc::channel();
+        let op = Opcoes {
+            pipe: String::new(),
+            estado_dir: crate::teste_util::DirTemp::novo("sem-driver-retido")
+                .0
+                .clone(),
+            vigiar: None,
+            config: Config::default(),
+        };
+        let mut integracao = Integracao::default();
+        integracao.portao.reter(true);
+        assert!(esperar_sem_driver(
+            &mut integracao,
+            &op,
+            &rx,
+            Duration::ZERO,
+            "teste"
+        ));
+        assert!(!integracao.portao.retido());
     }
 
     fn identidade_teste() -> IdentidadeCliente {

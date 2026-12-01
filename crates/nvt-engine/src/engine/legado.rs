@@ -32,7 +32,9 @@ impl<S: DriverStore> Engine<S> {
     }
 
     /// Conclui a conferência com o plano dos jogos instalados. O que não puder
-    /// ser lido a deixa para a próxima vez. Só mexe no estado do app.
+    /// ser lido a deixa para a próxima vez, e a lista de jogos incompleta
+    /// ([`Portao::jogos_incompletos`]) também: o que já se conhece é reconhecido,
+    /// sem concluir. Só mexe no estado do app.
     pub fn conferir_legado(&mut self, diff: &Diff) {
         let Some(c) = self.armazem.proveniencia.a_conferir else {
             return;
@@ -68,7 +70,8 @@ impl<S: DriverStore> Engine<S> {
                 exe: j.entrada.exe.clone(),
             })
             .collect();
-        if !self.conferir_candidatas(c, &todas, &criados).is_empty() {
+        let erros = self.conferir_candidatas(c, &todas, &criados);
+        if !erros.is_empty() || self.portao.jogos_incompletos() {
             return;
         }
         if c.preferencias_incertas && !c.duvidosa && self.limite_sem_dono() {

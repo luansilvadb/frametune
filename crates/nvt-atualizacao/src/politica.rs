@@ -88,6 +88,11 @@ pub const ESPERA_LIMITE_MAX_S: u64 = 24 * HORA;
 pub const REAVALIAR_PORTAO: Duration = Duration::from_secs(60);
 pub const REAVALIAR_MSI_OCUPADO: Duration = Duration::from_secs(30 * MINUTO);
 pub const RELER_LOG: Duration = Duration::from_secs(60);
+/// Serviço novo esperando a transação do MSI terminar para concluir.
+pub const CONFIRMAR_INSTALACAO: Duration = Duration::from_secs(10);
+/// Teto dessa espera desde o lançamento: a instalação leva segundos, e um MSI alheio
+/// (ou um msiexec preso) não pode segurar a conclusão nem o agente por mais que isto.
+pub const CONFIRMAR_MAX_S: u64 = 15 * MINUTO;
 pub const PRONTA_MAX_S: u64 = 24 * HORA;
 pub const INSTALANDO_MAX_S: u64 = 2 * HORA;
 /// `proxima_verificacao_unix` persistida mais longe que isso é descartada.

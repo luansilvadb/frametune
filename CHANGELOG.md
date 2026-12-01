@@ -27,6 +27,10 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 - O agente não fica mais preso ao desfazer ajustes do Windows e de arquivos de jogo ao mesmo tempo.
 - Uma queda no meio da gravação não faz mais o app esquecer o que mudou no driver.
 - Se o arquivo que guarda a pausa se perder, os ajustes ficam pausados até você religar, em vez de voltarem sozinhos.
+- Uma atualização que falha no meio não deve mais deixar o PC sem o nv-tuner: o Windows Installer traz a versão anterior de volta, salvo se o rollback estiver desligado no Windows. Ainda não testado numa instalação real.
+- Depois de uma atualização que falhou, o agente volta a abrir e a nova tentativa espera a próxima verificação regular.
+- Um jogo já aberto quando o serviço inicia é levado em conta antes de gravar no driver, mesmo que o app ainda não o conheça. Se a pasta de um jogo não puder ser listada por inteiro, o app espera até cerca de dois minutos e meio.
+- Quando não dá para confirmar que não há jogo aberto, os comandos dizem só isso, em vez de culpar a lista de processos.
 
 ## [0.5.0] - 2026-11-30
 

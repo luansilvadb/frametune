@@ -10,10 +10,10 @@ use std::sync::Mutex;
 use nvt_core::{
     Api, Arquitetura, BaseJogos, Capabilities, EstadoVrr, GameFacts, IdJogo, JogoCurado, Versao,
 };
-use nvt_detect::facts::AnaliseAdiada;
+use nvt_detect::facts::{AnaliseAdiada, ExesDaPasta};
 use nvt_detect::{
     ANTICHEAT_SO_DURANTE_JOGO, AnaliseJogo, ApiGrafica, Confianca, DetectedGame, FalhaScanner,
-    FonteProcessos, GameTraits, ProcessosDoSistema, ServicosSistema,
+    FonteProcessos, GameTraits, Launcher, MotivoExe, ProcessosDoSistema, ServicosSistema,
 };
 use nvt_drs::InfoExibicao;
 
@@ -185,6 +185,43 @@ pub fn jogo_de_traits(j: &DetectedGame, t: &GameTraits) -> Option<JogoEntrada> {
     Some(e)
 }
 
+/// Jogo instalado que a detecção ainda não identificou (P24).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JogoIndefinido {
+    /// Identifica o jogo entre varreduras.
+    pub chave: String,
+    pub nome: String,
+    /// A pasta foi listada por inteiro: o que pode ser o jogo está em
+    /// [`Vigilancia::exes`].
+    pub listado: bool,
+}
+
+/// O que o portão precisa vigiar além dos jogos detectados (P24).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Vigilancia {
+    /// Exes que podem ser um jogo instalado, abertos ou não.
+    pub exes: Vec<String>,
+    pub indefinidos: Vec<JogoIndefinido>,
+    /// A lista de processos não pôde ser lida nesta varredura.
+    pub lista_indisponivel: bool,
+}
+
+/// O que a enumeração da pasta de um jogo revelou.
+#[derive(Debug, Clone, Default)]
+struct PastaListada {
+    /// Exes a vigiar além do principal.
+    exes: Vec<String>,
+    completa: bool,
+    /// Os arquivos também foram lidos: o jogo está identificado.
+    lida: bool,
+}
+
+/// Pasta que não existe não tem jogo aberto.
+fn pasta_sumiu(j: &DetectedGame) -> bool {
+    std::fs::symlink_metadata(j.pasta_instalacao())
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Resultado de uma detecção ([`DetectorJogos::detectar`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResultadoDeteccao {
@@ -220,6 +257,9 @@ pub struct DetectorJogos {
     /// Última entrada de cada jogo, pela chave de [`chave_cache`].
     anteriores: BTreeMap<String, JogoEntrada>,
     avisos_adiamento: BTreeSet<(String, MotivoAdiamento)>,
+    /// Pasta de cada jogo já enumerada, pela chave de [`chave_cache`].
+    pastas: BTreeMap<String, PastaListada>,
+    vigilancia: Vigilancia,
     /// Já houve varredura com a lista de processos lida. Antes dela (ex.:
     /// serviço recém-iniciado) a pasta de jogo de exe desconhecido não é lida.
     ja_varreu: bool,
@@ -235,10 +275,12 @@ fn chave_cache(j: &DetectedGame) -> String {
     )
 }
 
-/// Nome do arquivo do exe indicado pelo launcher (sem tocar no disco).
+/// Nome do arquivo do exe indicado pelo launcher, se puder ser o jogo (sem tocar
+/// no disco).
 fn exe_indicado(j: &DetectedGame) -> Option<String> {
     j.exe_indicado
         .as_deref()
+        .filter(|p| !nvt_detect::facts::indicado_nao_e_jogo(p))
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())
 }
@@ -281,8 +323,16 @@ impl DetectorJogos {
             base,
             anteriores: BTreeMap::new(),
             avisos_adiamento: BTreeSet::new(),
+            pastas: BTreeMap::new(),
+            vigilancia: Vigilancia::default(),
             ja_varreu: false,
         }
+    }
+
+    /// O que vigiar além dos jogos da última varredura, e os que ela não
+    /// identificou (pasta que sumiu ou lida sem exe principal não conta).
+    pub fn vigilancia(&self) -> &Vigilancia {
+        &self.vigilancia
     }
 
     /// Detector sobre a base embutida (vazia se a base embutida for inválida,
@@ -296,15 +346,8 @@ impl DetectorJogos {
         &self.base
     }
 
-    /// Varre as bibliotecas desta máquina e analisa cada jogo, sem ler a pasta
-    /// dos que estão em execução segundo `processos`.
-    pub fn detectar<P: FonteProcessos + ?Sized>(&mut self, processos: &P) -> ResultadoDeteccao {
-        let rel = nvt_detect::varrer_bibliotecas();
-        let servicos = ServicosSistema::ler();
-        self.detectar_jogos(&rel.jogos, &rel.falhas, &servicos, processos)
-    }
-
-    /// Como [`DetectorJogos::detectar`], sobre uma varredura já feita.
+    /// Analisa cada jogo de uma varredura já feita, sem ler a pasta dos que
+    /// estão em execução segundo `processos`.
     pub fn detectar_jogos<P: FonteProcessos + ?Sized>(
         &mut self,
         jogos: &[DetectedGame],
@@ -315,8 +358,8 @@ impl DetectorJogos {
         self.detectar_passada(jogos, falhas, servicos, processos, false)
     }
 
-    /// Detecção local com uma nova passada quando o único motivo do
-    /// adiamento foi a primeira leitura da lista de processos.
+    /// Como [`DetectorJogos::detectar_jogos`], com uma nova passada para os
+    /// jogos adiados só por ser a primeira leitura da lista de processos.
     pub fn detectar_jogos_local<P: FonteProcessos + ?Sized>(
         &mut self,
         jogos: &[DetectedGame],
@@ -356,10 +399,12 @@ impl DetectorJogos {
             vigiados.adicionar(p);
         }
         for j in jogos {
-            if let Some(n) = j.exe_indicado.as_deref().and_then(|p| p.file_name()) {
-                vigiados.adicionar(&n.to_string_lossy());
+            if let Some(n) = exe_indicado(j) {
+                vigiados.adicionar(&n);
             }
         }
+        let mut pastas = std::mem::take(&mut self.pastas);
+        let mut sumidas = BTreeSet::new();
         let mut avisos_adiamento = BTreeSet::new();
         let mut avisar_adiamento = |avisos: &mut Vec<String>, chave: &str, motivo, mensagem| {
             let aviso = (chave.to_owned(), motivo);
@@ -400,6 +445,7 @@ impl DetectorJogos {
                 let j = &jogos[indice];
                 let (chave, exes) = &conhecidos[indice];
                 let exe_desconhecido = exes.is_empty() && exe_indicado(j).is_none();
+                let mut pasta = None;
                 let analise = match &lista {
                     Some(ps)
                         if j.launcher == nvt_detect::Launcher::Xbox
@@ -407,7 +453,7 @@ impl DetectorJogos {
                             || le_desconhecidos =>
                     {
                         Some(nvt_detect::facts::analisar_com_lista_de_processos(
-                            j, servicos, exes, ps, processos,
+                            j, servicos, exes, ps, processos, &mut pasta,
                         ))
                     }
                     Some(_) if rodando.is_empty() && !self.ja_varreu => {
@@ -416,6 +462,16 @@ impl DetectorJogos {
                     }
                     _ => None,
                 };
+                if let Some(p) = pasta {
+                    let lida = match &analise {
+                        Some(Ok((AnaliseJogo::Analisado(t), m))) => Some((t.as_ref(), m.as_ref())),
+                        _ => None,
+                    };
+                    let nova = self.pasta_listada(j, chave, &p, lida, pastas.get(chave));
+                    if let Some(nova) = nova {
+                        pastas.insert(chave.clone(), nova);
+                    }
+                }
                 let entrada = match analise {
                     Some(Ok((AnaliseJogo::Analisado(t), metadados))) => {
                         let Some(e) = jogo_de_traits(metadados.as_ref().unwrap_or(j), &t) else {
@@ -457,6 +513,9 @@ impl DetectorJogos {
                             ),
                         );
                         let Some(mut entrada) = self.anteriores.get(chave).cloned() else {
+                            if pasta_sumiu(j) {
+                                sumidas.insert(indice);
+                            }
                             continue;
                         };
                         entrada.em_execucao = false;
@@ -494,11 +553,7 @@ impl DetectorJogos {
                 saida.push((indice, entrada));
             }
             self.ja_varreu |= lista.is_some();
-            if !local
-                || adiadas.is_empty()
-                || !encontrados.itens.is_empty()
-                || lista_processos_indisponivel
-            {
+            if !local || adiadas.is_empty() || lista_processos_indisponivel {
                 break;
             }
             for (_, entrada) in &saida {
@@ -517,6 +572,34 @@ impl DetectorJogos {
             );
         }
         self.avisos_adiamento = avisos_adiamento;
+        pastas.retain(|c, _| conhecidos.iter().any(|(chave, _)| chave == c));
+        let indefinidos = (conhecidos.iter().enumerate())
+            .filter(|(i, (chave, _))| {
+                !pastas.get(chave).is_some_and(|p| p.lida)
+                    && !sumidas.contains(i)
+                    && !self.curado(&jogos[*i])
+            })
+            .map(|(i, (chave, _))| JogoIndefinido {
+                chave: chave.clone(),
+                nome: jogos[i].nome.clone(),
+                listado: pastas.get(chave).is_some_and(|p| p.completa),
+            })
+            .collect();
+        let mut exes = SemRepetir::default();
+        let indicados = jogos.iter().filter_map(exe_indicado);
+        for e in pastas
+            .values()
+            .flat_map(|p| p.exes.clone())
+            .chain(indicados)
+        {
+            exes.adicionar(&e);
+        }
+        self.vigilancia = Vigilancia {
+            exes: exes.itens,
+            indefinidos,
+            lista_indisponivel: lista_processos_indisponivel,
+        };
+        self.pastas = pastas;
         self.anteriores = novos;
         // O Xbox só descobre a pasta efetiva ao ler o manifesto protegido.
         saida.sort_by_key(|(indice, _)| jogos[*indice].launcher.prioridade());
@@ -539,6 +622,58 @@ impl DetectorJogos {
             processos_em_execucao: encontrados.itens,
             lista_processos_indisponivel,
         }
+    }
+
+    /// O jogo tem o exe na base curada, que o portão sempre vigia.
+    fn curado(&self, j: &DetectedGame) -> bool {
+        let appid = j.steam_appid();
+        appid.is_some_and(|a| self.base.jogos_por_appid(a).next().is_some())
+            || exe_indicado(j).is_some_and(|e| self.base.casar(&e, appid).is_some())
+    }
+
+    /// O que guardar da pasta enumerada agora (`None` = o que já se sabia vale
+    /// mais). `lida` = os fatos e os metadados, se os arquivos foram lidos.
+    fn pasta_listada(
+        &self,
+        j: &DetectedGame,
+        chave: &str,
+        p: &ExesDaPasta,
+        lida: Option<(&GameTraits, Option<&DetectedGame>)>,
+        antes: Option<&PastaListada>,
+    ) -> Option<PastaListada> {
+        let exe_anterior = self.anteriores.get(chave).map(|a| a.exe.as_str());
+        if lida.is_none()
+            && let Some(antes) = antes
+            && ((antes.completa && !p.completa)
+                || (antes.lida && exe_anterior.is_some_and(|e| p.contem(e))))
+        {
+            return None;
+        }
+        let appid = j.steam_appid();
+        let indicado =
+            exe_indicado(j).filter(|_| matches!(j.launcher, Launcher::Epic | Launcher::Gog));
+        let mut exes = p.a_vigiar(indicado.as_deref(), |n| self.base.casar(n, appid).is_some());
+        let basta = |t: &GameTraits| {
+            let nome = t.exe_principal.as_deref().and_then(|e| e.file_name());
+            nome.is_some_and(|n| !nvt_detect::facts::roda_outro(&n.to_string_lossy()))
+                && (t.candidatos_exe.first()).is_some_and(|c| c.motivo != MotivoExe::Launcher)
+        };
+        match lida {
+            // O principal basta, se não for só o que o launcher abre.
+            Some((t, _)) if basta(t) => {
+                exes.clear();
+            }
+            Some((_, metadados)) => exes.extend(metadados.and_then(exe_indicado)),
+            None if !p.completa => exes.extend(antes.into_iter().flat_map(|a| a.exes.clone())),
+            None => {}
+        }
+        Some(PastaListada {
+            exes,
+            completa: p.completa,
+            // Lida e sem exe principal: continua sem o que identificar.
+            lida: lida.is_some()
+                || (p.completa && exe_anterior.is_none() && antes.is_some_and(|a| a.lida)),
+        })
     }
 
     /// Entrada de um jogo cuja pasta não foi lida sem se saber se está
@@ -638,20 +773,20 @@ impl DetectorJogos {
 static DETECTOR: Mutex<Option<DetectorJogos>> = Mutex::new(None);
 
 /// Varre as bibliotecas desta máquina com os processos do sistema, usando o
-/// detector do processo (memória da varredura anterior, F1-09).
+/// detector do processo (memória da varredura anterior, F1-09), com a nova
+/// passada de [`DetectorJogos::detectar_jogos_local`].
 pub fn detectar_jogos_da_maquina() -> ResultadoDeteccao {
-    let mut guarda = DETECTOR
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    guarda
-        .get_or_insert_with(DetectorJogos::embutido)
-        .detectar(&ProcessosDoSistema)
+    detectar_local(&DETECTOR)
 }
 
 /// Varre as bibliotecas no modo local, com nova passada quando o detector
 /// ainda não tinha uma lista legível de processos.
 pub fn detectar_jogos_da_maquina_local() -> ResultadoDeteccao {
-    let mut guarda = DETECTOR_LOCAL
+    detectar_local(&DETECTOR_LOCAL)
+}
+
+fn detectar_local(detector: &Mutex<Option<DetectorJogos>>) -> ResultadoDeteccao {
+    let mut guarda = detector
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let rel = nvt_detect::varrer_bibliotecas();
@@ -665,11 +800,22 @@ pub fn detectar_jogos_da_maquina_local() -> ResultadoDeteccao {
         )
 }
 
+/// A [`DetectorJogos::vigilancia`] da última varredura de
+/// [`detectar_jogos_da_maquina`] ou [`jogos_da_maquina`].
+pub fn vigilancia_da_maquina() -> Vigilancia {
+    DETECTOR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map_or_else(Vigilancia::default, |d| d.vigilancia.clone())
+}
+
 static DETECTOR_LOCAL: Mutex<Option<DetectorJogos>> = Mutex::new(None);
 
-/// Varre as bibliotecas desta máquina (somente leitura). Devolve os jogos com
-/// exe principal e avisos (scanners que falharam, jogos sem exe). Jogos em
-/// execução não têm a pasta lida ([`detectar_jogos_da_maquina`]).
+/// Varre as bibliotecas desta máquina (somente leitura), como
+/// [`detectar_jogos_da_maquina`]. Devolve os jogos com exe principal e avisos
+/// (scanners que falharam, jogos sem exe). Jogos em execução não têm a pasta
+/// lida.
 pub fn jogos_da_maquina() -> (Vec<JogoEntrada>, Vec<String>) {
     let r = detectar_jogos_da_maquina();
     (r.jogos, r.avisos)

@@ -587,8 +587,9 @@ impl EstadoUi {
 /// A troca do serviço é uma atualização do nv-tuner (U-42)? `atual` é o
 /// estado recém-lido (`None` quando o pipe caiu depois de já ter conectado);
 /// `anterior`, o último estado lido. Com o pipe caído, só conta como
-/// atualização se o serviço estava baixando ou instalando uma versão; fora
-/// disso é serviço parado (modo de visualização).
+/// atualização se o serviço estava baixando ou instalando outra versão; fora
+/// disso (inclusive a própria, cujo MSI ainda não confirmou) é serviço parado
+/// (modo de visualização).
 pub fn upgrade_detectado(
     anterior: Option<&Estado>,
     atual: Option<&Estado>,
@@ -599,10 +600,11 @@ pub fn upgrade_detectado(
         None => anterior
             .and_then(|e| e.atualizacao.pendente.as_ref())
             .is_some_and(|p| {
-                matches!(
-                    p.motivo,
-                    MotivoPendente::Baixando | MotivoPendente::Instalando
-                )
+                p.versao != versao_ui
+                    && matches!(
+                        p.motivo,
+                        MotivoPendente::Baixando | MotivoPendente::Instalando
+                    )
             }),
     }
 }

@@ -9,6 +9,7 @@ fn ctx(agora: u64, instalada: &str) -> Contexto {
         agora_unix: agora,
         instalada: v(instalada),
         aleatorio: 0,
+        msi_em_andamento: false,
     }
 }
 
@@ -99,6 +100,117 @@ fn sucesso_presumido_sem_codigo_no_log() {
         &ctx(1100, "0.2.0"),
     );
     assert_eq!(e.ultima_atualizacao.unwrap().codigo, 0);
+}
+
+/// O MSI inicia o serviço novo antes de confirmar a transação: concluir ali apagaria a
+/// fase e o serviço antigo, trazido pelo rollback, tentaria de novo sem contar a falha.
+#[test]
+fn servico_novo_so_conclui_depois_da_transacao_e_rollback_conta_falha() {
+    let c = ctx(1000, "0.1.0");
+    let mut e = instalando("0.2.0", &c);
+    e.falhas.insert(v("0.2.0"), 1);
+    let aberta = Contexto {
+        msi_em_andamento: true,
+        ..ctx(1100, "0.2.0")
+    };
+    // 0 é o código da remoção da versão antiga (aninhada), no mesmo log.
+    for ev in [
+        Evento::Iniciado { codigo_log: None },
+        Evento::LogRelido {
+            codigo_log: Some(0),
+        },
+    ] {
+        let (n, ef) = passo(&e, ev, &aberta);
+        assert!(matches!(n.fase, Fase::Instalando { .. }));
+        assert_eq!(n.ultima_atualizacao, None);
+        assert_eq!(n.falhas, e.falhas);
+        assert!(
+            ef.iter()
+                .any(|x| matches!(x, Efeito::Reavaliar(d) if !d.is_zero()))
+        );
+        assert!(!ef.iter().any(|x| matches!(
+            x,
+            Efeito::RelancarAgentes(_) | Efeito::AgendarVerificacao(_)
+        )));
+        e = n;
+    }
+    // Rollback: o serviço antigo volta com o msiexec ainda desfazendo (só o código 0 da
+    // remoção aninhada no log) e depois lê o final.
+    let (r, ef) = passo(
+        &e,
+        Evento::Iniciado {
+            codigo_log: Some(0),
+        },
+        &ctx(1200, "0.1.0"),
+    );
+    assert!(matches!(r.fase, Fase::Instalando { .. }));
+    assert!(ef.contains(&Efeito::Reavaliar(RELER_LOG)));
+    let (r, _) = passo(
+        &r,
+        Evento::LogRelido {
+            codigo_log: Some(1603),
+        },
+        &ctx(1260, "0.1.0"),
+    );
+    assert_eq!(r.fase, Fase::Ocioso);
+    assert_eq!(r.falhas[&v("0.2.0")], 2);
+    assert!(r.abandonadas.is_empty());
+
+    // Sem rollback: conclui quando a transação termina, com o código final.
+    let (f, ef) = passo(
+        &e,
+        Evento::LogRelido {
+            codigo_log: Some(3010),
+        },
+        &ctx(1200, "0.2.0"),
+    );
+    assert_eq!(f.fase, Fase::Ocioso);
+    assert_eq!(f.ultima_atualizacao.unwrap().codigo, 3010);
+    assert!(
+        ef.iter()
+            .any(|x| matches!(x, Efeito::RelancarAgentes(s) if s.len() == 1))
+    );
+
+    // Limite: outra instalação longa não segura a conclusão além de 15 min.
+    let tarde = Contexto {
+        agora_unix: 1000 + 15 * 60 + 1,
+        ..aberta
+    };
+    let (f, _) = passo(&e, Evento::LogRelido { codigo_log: None }, &tarde);
+    assert_eq!(f.fase, Fase::Ocioso);
+    assert!(f.ultima_atualizacao.is_some());
+}
+
+/// Falha (com rollback): o agente fechado pelo Restart Manager volta, e a próxima
+/// tentativa é a regular mesmo quando o serviço acabou de iniciar.
+#[test]
+fn falha_de_instalacao_relanca_agentes_e_espera_a_regular() {
+    let c = ctx(1000, "0.1.0");
+    let e = instalando("0.2.0", &c);
+    for (agora, codigo) in [
+        (1100, Some(1603)),
+        (1100, Some(1625)),
+        (1000 + INSTALANDO_MAX_S + 1, None),
+    ] {
+        for ev in [
+            Evento::Iniciado { codigo_log: codigo },
+            Evento::LogRelido { codigo_log: codigo },
+        ] {
+            let (n, ef) = passo(&e, ev.clone(), &ctx(agora, "0.1.0"));
+            assert_eq!(n.fase, Fase::Ocioso);
+            assert!(n.ultima_falha.is_some());
+            assert_eq!(ef[0], Efeito::Persistir);
+            assert!(
+                ef.iter()
+                    .any(|x| matches!(x, Efeito::RelancarAgentes(s) if s.len() == 1)),
+                "{ev:?}: {ef:?}"
+            );
+            assert!(
+                ef.contains(&Efeito::AgendarVerificacao(politica::intervalo_regular(0))),
+                "{ev:?}: {ef:?}"
+            );
+        }
+    }
 }
 
 #[test]

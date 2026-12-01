@@ -300,6 +300,11 @@ fn queda_durante_upgrade_vira_aviso_de_reabrir() {
     assert!(!upgrade_detectado(Some(&mesma), None, versao_ui));
     assert!(!upgrade_detectado(Some(&jogo), None, versao_ui));
     assert!(!upgrade_detectado(None, None, versao_ui));
+    // Pendência da própria versão (transação ainda aberta): a queda não é upgrade.
+    for motivo in [MotivoPendente::Instalando, MotivoPendente::Baixando] {
+        let propria = com("1.2.0", Some(motivo));
+        assert!(!upgrade_detectado(Some(&propria), None, "1.2.0"));
+    }
     // Serviço respondeu com outra versão.
     assert!(upgrade_detectado(
         None,

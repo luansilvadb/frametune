@@ -118,7 +118,9 @@ if (-not $Dotnet -or -not (Test-Path $Dotnet)) {
 }
 
 New-Item -ItemType Directory -Force $Dist, $Obj | Out-Null
-$Msi = Join-Path $Dist "nv-tuner-$VersaoMsi$SufixoNome-x64.msi"
+$MsiFinal = Join-Path $Dist "nv-tuner-$VersaoMsi$SufixoNome-x64.msi"
+# Gerado fora de $Dist e só movido depois de aprovado.
+$Msi = Join-Path $Obj (Split-Path -Leaf $MsiFinal)
 
 # 2. WiX (ferramenta local + extensões UI e Util, cacheadas em instalador\.wix\).
 Push-Location $Instalador
@@ -136,6 +138,10 @@ try {
         $argsExt += @('-ext', $ref)
     }
 
+    # Build reprovado não deixa em $Dist MSI desta versão nem .sha256 de um anterior.
+    foreach ($velho in $Msi, $MsiFinal, "$MsiFinal.sha256") {
+        if (Test-Path -LiteralPath $velho) { Remove-Item -LiteralPath $velho -Force }
+    }
     Write-Host "==> wix build -> $Msi"
     Invoke-Nativo $Dotnet (@(
         'wix', 'build', 'nv-tuner.wxs',
@@ -149,15 +155,21 @@ try {
         '-o', $Msi
     ))
 
-    # 3. Validação ICE (não instala nada).
+    # 3. Trava: a remoção da versão antiga precisa estar na transação do MSI novo.
+    Write-Host '==> conferência do rollback (MSI aberto só para leitura)'
+    & (Join-Path $Instalador 'conferir-msi.ps1') -Msi $Msi
+
+    # 4. Validação ICE (não instala nada).
     if (-not $SemValidar) {
         Write-Host '==> wix msi validate (ICE)'
         Invoke-Nativo $Dotnet @('wix', 'msi', 'validate', '-pdb', (Join-Path $Obj 'nv-tuner.wixpdb'), $Msi)
     }
 }
 finally { Pop-Location }
+Move-Item -LiteralPath $Msi -Destination $MsiFinal
+$Msi = $MsiFinal
 
-# 4. SHA256 no formato do sha256sum ("<hash>  <arquivo>").
+# 5. SHA256 no formato do sha256sum ("<hash>  <arquivo>").
 $hash = (Get-FileHash -Algorithm SHA256 $Msi).Hash.ToLowerInvariant()
 $nome = Split-Path -Leaf $Msi
 $arqHash = "$Msi.sha256"

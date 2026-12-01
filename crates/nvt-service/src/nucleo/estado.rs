@@ -4,7 +4,9 @@ use super::*;
 
 impl<'a, S: DriverStore> Nucleo<'a, S> {
     /// Abre o estado de `dir` (`None` = só em memória) e a primeira sessão do
-    /// DRS, com o portão sobre os processos do sistema.
+    /// DRS, com o portão e a detecção da máquina. Para os comandos de console,
+    /// que varrem uma vez só: sem varredura de confirmação a esperar, a pasta não
+    /// listada não retém o portão.
     pub fn novo(
         fabrica: Fabrica<'a, S>,
         varredor: Varredor<'a>,
@@ -13,7 +15,7 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         cfg: Config,
         agora: Instant,
     ) -> Resultado<Self> {
-        Self::novo_com_portao(
+        let n = Self::novo_com_portao(
             fabrica,
             varredor,
             assinador,
@@ -21,7 +23,16 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             cfg,
             agora,
             Portao::do_sistema(),
-        )
+        )?;
+        let mut n = n.com_vigilancia(Box::new(nvt_engine::vigilancia_da_maquina));
+        n.uma_varredura = true;
+        Ok(n)
+    }
+
+    /// De onde vem o que vigiar além dos jogos (padrão: nada).
+    pub fn com_vigilancia(mut self, leitor: LeitorVigilancia<'a>) -> Self {
+        self.leitor_vigilancia = leitor;
+        self
     }
 
     /// Como [`Nucleo::novo`], com o portão dado (fonte de processos injetável).
@@ -84,12 +95,17 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             engine,
             fabrica,
             varredor,
+            leitor_vigilancia: Box::new(Vigilancia::default),
             assinador,
             cfg,
             servico,
             dir,
             jogos: Vec::new(),
             varrido_unix: None,
+            vigilancia: Vigilancia::default(),
+            uma_varredura: false,
+            confirmacoes: 0,
+            proxima_confirmacao: None,
             lido_unix: agora_unix(),
             falhas: BTreeMap::new(),
             alertas: Vec::new(),

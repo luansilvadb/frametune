@@ -89,12 +89,11 @@ fn sair(r: Result<(), Erro>) -> ExitCode {
     ExitCode::from(codigo)
 }
 
-/// Por que o portão adiou: os processos vigiados ou a lista indisponível.
+/// Por que o portão adiou: os processos vigiados ou não se saber o que está
+/// aberto (lista de processos ilegível ou jogo ainda não identificado).
 fn motivo_adiamento(processos: &[String], lista_indisponivel: bool) -> String {
     if lista_indisponivel {
-        "não foi possível verificar se há jogo aberto (a lista de processos do sistema não pôde \
-         ser lida)"
-            .to_owned()
+        "ainda não foi possível confirmar que não há jogo aberto".to_owned()
     } else {
         format!("jogo aberto ({})", processos.join(", "))
     }
@@ -233,11 +232,9 @@ mod testes {
         let res = mostrar(&Resposta::Plano(p.clone()), false, true);
         assert_eq!(codigo_saida(&res), SAIDA_ADIADA);
         let texto = res.unwrap_err().to_string();
-        assert!(texto.contains("não foi possível verificar se há jogo aberto"));
-        assert!(
-            !texto.contains("lista de processos indisponível)"),
-            "{texto}"
-        );
+        assert!(texto.contains("ainda não foi possível confirmar que não há jogo aberto"));
+        // O motivo também pode ser o portão retido, com a lista lida.
+        assert!(!texto.contains("lista de processos"), "{texto}");
         // No próprio processo (sem serviço) também falha, com 1.
         let res = mostrar(&Resposta::Plano(p.clone()), false, false);
         assert_eq!(codigo_saida(&res), 1);

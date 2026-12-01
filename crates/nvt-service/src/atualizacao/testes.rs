@@ -852,6 +852,123 @@ fn conclusao_apos_upgrade() {
     }
 }
 
+/// Outro MSI longo não segura a conclusão: o mutex só vale enquanto o msiexec lançado
+/// estiver vivo e, mesmo assim, por até 15 min do lançamento.
+#[test]
+fn outro_msi_nao_segura_a_conclusao() {
+    for morto in [false, true] {
+        let mut amb = Amb::novo();
+        amb.por_estado(&EstadoPersistido {
+            fase: instalando("0.1.0", "0.2.0", T0_UNIX - MIN, vec![]),
+            ..EstadoPersistido::default()
+        });
+        amb.por_log("0.2.0", 0);
+        *amb.portao.ocupado.lock().unwrap() = true;
+        *amb.portao.msiexec_morto.lock().unwrap() = morto;
+        let mut a = amb.atualizador("0.2.0");
+        let mut p = amb.passar(&mut a, 0);
+        if !morto {
+            let pend = a.estado_ipc().pendente;
+            assert!(matches!(a.estado().fase, Fase::Instalando { .. }));
+            // A UI desta versão não espera por ela mesma nem toma a queda por upgrade.
+            assert_eq!(
+                pend.expect("pendente").motivo,
+                MotivoPendente::OutraInstalacao
+            );
+            while amb.relogio.agora_unix() <= T0_UNIX + 14 * MIN {
+                assert!(matches!(a.estado().fase, Fase::Instalando { .. }));
+                p = amb.proximo(&mut a, p);
+            }
+        }
+        assert_eq!(a.estado().fase, Fase::Ocioso, "morto={morto}");
+        assert!(amb.persistido().ultima_atualizacao.is_some());
+    }
+}
+
+/// Rollback com o log já final quando o serviço antigo volta: três falhas não cabem em
+/// menos de 1 h e o agente fechado pelo Restart Manager volta em cada uma.
+#[test]
+fn rollback_com_log_final_espera_a_verificacao_regular_e_relanca_o_agente() {
+    for com_agente in [false, true] {
+        let mut amb = Amb::novo();
+        *amb.sessoes.ativas.lock().unwrap() = vec![1];
+        let mut a = amb.atualizador("0.1.0");
+        a.definir_sessoes_agente(vec![sessao(1, "S-1")]);
+        let p = amb.passar(&mut a, 0);
+        ate_lancar(&mut amb, &mut a, "0.2.0", p);
+        amb.por_log("0.2.0", 1603);
+        let mut a = amb.atualizador("0.1.0");
+        if com_agente {
+            a.definir_sessoes_agente(vec![sessao(1, "S-1")]);
+        }
+        let p = amb.passar(&mut a, 0);
+        let e = amb.persistido();
+        assert_eq!(e.fase, Fase::Ocioso);
+        assert_eq!(e.falhas.get(&v("0.2.0")), Some(&1));
+        assert!(segundos(p) >= 5 * HORA + 30 * MIN, "{p:?}");
+        let esperado: Vec<(u32, String)> = if com_agente {
+            vec![]
+        } else {
+            vec![(1, "S-1".into())]
+        };
+        assert_eq!(amb.agentes(), esperado);
+        amb.passar(&mut a, MIN);
+        assert_eq!(amb.agentes(), esperado, "uma vez só");
+    }
+}
+
+/// Falha depois de o serviço novo iniciar: três rollbacks seguidos contam três falhas e
+/// abandonam a versão, sem laço e sem relançar o agente novo dentro da transação.
+#[test]
+fn rollback_depois_de_iniciar_o_servico_novo_conta_falha_e_abandona() {
+    let mut amb = Amb::novo();
+    *amb.sessoes.ativas.lock().unwrap() = vec![1];
+    let mut a = amb.atualizador("0.1.0");
+    a.definir_sessoes_agente(vec![sessao(1, "S-1")]);
+    let mut p = amb.passar(&mut a, 0);
+    for n in 1..=3 {
+        let relancados = amb.agentes().len();
+        ate_lancar(&mut amb, &mut a, "0.2.0", p);
+        // O MSI iniciou o serviço novo e a transação segue aberta.
+        *amb.portao.ocupado.lock().unwrap() = true;
+        amb.por_log("0.2.0", 0);
+        let mut novo = amb.atualizador("0.2.0");
+        let mut q = amb.passar(&mut novo, 0);
+        for _ in 0..3 {
+            assert!(segundos(q) > 0, "sem laço apertado");
+            q = amb.proximo(&mut novo, q);
+        }
+        assert!(matches!(amb.persistido().fase, Fase::Instalando { .. }));
+        assert_eq!(
+            amb.agentes().len(),
+            relancados,
+            "agente novo só após confirmar"
+        );
+        // Rollback: o antigo volta antes de o msiexec terminar.
+        a = amb.atualizador("0.1.0");
+        a.definir_sessoes_agente(vec![sessao(1, "S-1")]);
+        p = amb.passar(&mut a, 0);
+        assert_eq!(segundos(p), 60);
+        amb.por_log("0.2.0", 1603);
+        *amb.portao.ocupado.lock().unwrap() = false;
+        p = amb.proximo(&mut a, p);
+        let e = amb.persistido();
+        assert_eq!(e.fase, Fase::Ocioso);
+        assert_eq!(e.ultima_falha.unwrap().codigo, 1603);
+        assert_eq!(e.ultima_atualizacao, None);
+        if n < 3 {
+            assert_eq!(e.falhas.get(&v("0.2.0")), Some(&n));
+            assert!(e.abandonadas.is_empty());
+            assert!(segundos(p) >= 5 * HORA, "próxima tentativa só na regular");
+        } else {
+            assert_eq!(e.abandonadas, vec![v("0.2.0")]);
+        }
+    }
+    amb.publicar("0.2.0");
+    amb.proximo(&mut a, p);
+    assert_eq!(amb.lancamentos(), 3);
+}
+
 #[test]
 fn relanca_agente_so_nas_sessoes_certas_e_uma_vez() {
     let mut amb = Amb::com_lancador(LancadorFalso {

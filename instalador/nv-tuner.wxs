@@ -44,18 +44,43 @@
 
     <!--
       Atualização automática: o serviço roda
-      'msiexec /i <msi> /qn /norestart' como SYSTEM. Sem mudança de sequência:
-      MajorUpgrade (afterInstallValidate) remove a versão antiga antes de
-      instalar a nova; as restaurações ficam condicionadas a NOT
-      UPGRADINGPRODUCTCODE e o serviço só é removido na desinstalação; o estado
+      'msiexec /i <msi> /qn /norestart' como SYSTEM.
+
+      MajorUpgrade afterInstallInitialize: RemoveExistingProducts é a primeira
+      ação depois de InstallInitialize (antes de StopServices, InstallFiles,
+      InstallServices e StartServices). A remoção da versão antiga entra na
+      transação desta instalação: se algo falhar até o InstallFinalize, o
+      Windows Installer desfaz também a remoção (arquivos, serviço, registro,
+      atalho) e reinicia o serviço antigo. NÃO volte para afterInstallValidate:
+      ali a remoção é confirmada à parte e uma falha deixa o PC sem nenhuma
+      versão (conferir-msi.ps1 reprova o build).
+
+      O rollback depende de estar ligado na máquina (política DisableRollback)
+      e não devolve o que o MSI não registra: a recuperação em falha do serviço
+      (util:ServiceConfig) pode voltar no padrão do Windows até a próxima
+      instalação. Uma queda de energia só é desfeita quando o Windows Installer
+      voltar a rodar.
+
+      As restaurações ficam condicionadas a NOT UPGRADINGPRODUCTCODE. O estado
       em %ProgramData%\nv-tuner (inclusive a pasta atualizacao\, criada pelo
-      serviço com DACL própria) não é apagado. ServiceControl Wait="yes": se o
-      serviço novo não iniciar, o MSI falha e desfaz (rollback religa o antigo).
+      serviço com DACL própria) não é apagado: o MSI só remove a pasta vazia.
+      ServiceControl Wait="yes": se o serviço novo não iniciar, o MSI falha e
+      desfaz. O serviço novo só conclui a atualização depois que a transação
+      termina (nvt-atualizacao, msi_em_andamento); o antigo, de volta, conta a
+      falha.
       Restart Manager fecha agente e UI sem forçar (MSIRMSHUTDOWN=0); nunca
       reinicia o Windows (REBOOT=ReallySuppress). AllowSameVersionUpgrades fica
       "no": o cliente nunca tenta versão igual (U-17).
     -->
-    <MajorUpgrade Schedule="afterInstallValidate" AllowSameVersionUpgrades="no" DowngradeErrorMessage="Uma versão mais recente do [ProductName] já está instalada. A instalação será encerrada." />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="no" DowngradeErrorMessage="Uma versão mais recente do [ProductName] já está instalada. A instalação será encerrada." />
+    <!--
+      PROMPTROLLBACKCOST=F: se o custo estimado com rollback não couber no disco, o
+      Windows Installer trata como falta de espaço, em vez de perguntar (P) ou desligar
+      o rollback (D). Não garante rollback: vale sobre a estimativa de custo; em UI
+      básica ou /qn a documentação só diz que o instalador trata a falta de espaço
+      sozinho; e não cobre a política DisableRollback.
+    -->
+    <Property Id="PROMPTROLLBACKCOST" Value="F" />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- InstallValidate usa o Restart Manager para arquivos em uso, inclusive no upgrade. -->

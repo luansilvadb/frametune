@@ -53,6 +53,8 @@ pub(super) fn esperar_sem_driver(
     motivo: &str,
 ) -> bool {
     let fim = Instant::now() + d;
+    // Sem núcleo, ninguém varre para soltar o portão.
+    integracao.portao.reter(false);
     let mut estado = EstadoServico::carregar(Some(&op.estado_dir));
     while Instant::now() < fim {
         match rx.recv_timeout(PASSO) {
@@ -116,6 +118,8 @@ pub fn executar(
 
     if esperar_diretorio_seguro(op, &rx) {
         let mut integracao = Integracao::abrir(op);
+        // Até a primeira varredura não se sabe que jogo vigiar (P24).
+        integracao.portao.reter(true);
         if !op.config.somente_leitura {
             integracao.iniciar_atualizacao();
             integracao.iniciar_saude(op.estado_dir.clone());
@@ -208,22 +212,24 @@ pub(super) fn executar_com_driver(op: &Opcoes, rx: &Receiver<Evento>, integracao
         let mut nucleo = loop {
             let drs_dir = op.vigiar.clone();
             let portao = integracao.portao.clone();
+            portao.reter(true);
             let r = protegido("início do motor", || {
                 let nucleo = Nucleo::novo_com_portao(
                     Box::new(|| Ok(DrsReal::abrir(&api)?)),
                     Box::new(|| {
-                        let (jogos, avisos) = jogos_da_maquina();
-                        for a in avisos {
+                        let r = nvt_engine::detectar_jogos_da_maquina();
+                        for a in r.avisos {
                             warn!("varredura: {a}");
                         }
-                        jogos
+                        r.jogos
                     }),
                     Box::new(move || drs_dir.as_deref().and_then(vigia::assinatura)),
                     Some(op.estado_dir.clone()),
                     op.config,
                     Instant::now(),
                     portao,
-                )?;
+                )?
+                .com_vigilancia(Box::new(nvt_engine::vigilancia_da_maquina));
                 nucleo.engine().capacidades()?;
                 Ok::<_, nvt_engine::ErroEngine>(nucleo)
             });

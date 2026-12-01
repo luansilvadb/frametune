@@ -137,8 +137,10 @@ fn percorrer_diretorio(
             return Fim::Teto;
         }
         *restantes -= 1;
+        // Uma falha não encerra a busca: os nomes já vistos são aproveitados.
         let Ok(m) = e.metadata() else {
-            return Fim::Falha;
+            fim = Fim::Falha;
+            continue;
         };
         if ponto_de_reanalise(&m) {
             continue;
@@ -148,16 +150,18 @@ fn percorrer_diretorio(
             let subpasta = if profundidade > 1 {
                 let pasta = e.path();
                 let Ok(_guarda) = proteger_diretorio(&pasta, false) else {
-                    return Fim::Falha;
+                    fim = Fim::Falha;
+                    continue;
                 };
                 percorrer_diretorio(&pasta, profundidade - 1, restantes, visitar)
             } else {
                 Fim::Limite
             };
             match subpasta {
-                Fim::Falha | Fim::Teto => return subpasta,
-                Fim::Limite => fim = Fim::Limite,
-                Fim::Completo => {}
+                Fim::Teto => return subpasta,
+                Fim::Falha => fim = Fim::Falha,
+                Fim::Limite if fim == Fim::Completo => fim = Fim::Limite,
+                Fim::Limite | Fim::Completo => {}
             }
         }
     }

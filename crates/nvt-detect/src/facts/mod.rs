@@ -14,7 +14,7 @@ use crate::registro::ServicosSistema;
 use arquivos::{Arquivo, Listagem};
 
 pub use anticheat::FatoAnticheat;
-pub use exe::{CandidatoExe, MotivoExe};
+pub use exe::{CandidatoExe, ExesDaPasta, MotivoExe, indicado_nao_e_jogo, nao_e_jogo, roda_outro};
 pub use pe::ErroPe;
 
 /// Grau de confiança de um fato detectado.
@@ -297,7 +297,7 @@ pub enum AnaliseJogo {
 }
 
 /// Nomes de exe conhecidos de um jogo sem tocar na pasta dele: o nome de
-/// `exe_indicado` (vindo do launcher) mais `exes_conhecidos` (ex.: o exe
+/// `exe_indicado` (vindo do launcher, se puder ser o jogo) mais `exes_conhecidos` (ex.: o exe
 /// principal da varredura anterior). Caminhos são reduzidos ao nome do arquivo.
 pub fn exes_conhecidos_do_jogo<S: AsRef<str>>(
     jogo: &DetectedGame,
@@ -307,6 +307,7 @@ pub fn exes_conhecidos_do_jogo<S: AsRef<str>>(
     let indicado = jogo
         .exe_indicado
         .as_deref()
+        .filter(|p| !exe::indicado_nao_e_jogo(p))
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned());
     let nomes = indicado.into_iter().chain(exes_conhecidos.iter().map(|s| {
@@ -370,12 +371,16 @@ pub enum AnaliseAdiada {
 
 /// Usa a lista inicial para evitar tocar na pasta de um jogo conhecido em
 /// execução. Enumera metadados e renova a lista antes de abrir cada arquivo.
+///
+/// `pasta` recebe os exes enumerados, mesmo que a análise pare depois; fica como
+/// está se nada foi enumerado.
 pub fn analisar_com_lista_de_processos(
     jogo: &DetectedGame,
     servicos: &ServicosSistema,
     exes_conhecidos: &[String],
     processos: &[crate::Processo],
     fonte: &(impl crate::FonteProcessos + ?Sized),
+    pasta: &mut Option<ExesDaPasta>,
 ) -> Result<(AnaliseJogo, Option<DetectedGame>), AnaliseAdiada> {
     let nomes: Vec<_> = processos.iter().map(|p| p.nome.as_str()).collect();
     let exes = jogo_em_execucao(jogo, exes_conhecidos, &nomes);
@@ -406,21 +411,23 @@ pub fn analisar_com_lista_de_processos(
         }
     };
 
-    let analisar = || {
+    let mut analisar = || {
         let xbox = jogo.launcher == crate::Launcher::Xbox;
-        let listar = || {
+        let mut listar = || {
             let (listagem, falhou) = arquivos::listar_limitado(raiz, raiz);
-            let mut vigiados = conhecidos.clone();
-            vigiados.extend(
-                listagem
-                    .arquivos
-                    .iter()
-                    .filter(|a| a.nome.ends_with(".exe"))
-                    .map(|a| a.nome.clone()),
-            );
-            if falhou || (listagem.truncada && !arquivos::coletar_exes(raiz, xbox, &mut vigiados)) {
+            let mut vigiados: HashSet<String> = listagem
+                .arquivos
+                .iter()
+                .filter(|a| a.nome.ends_with(".exe"))
+                .map(|a| a.nome.clone())
+                .collect();
+            let completa = !falhou
+                && (!listagem.truncada || arquivos::coletar_exes(raiz, xbox, &mut vigiados));
+            *pasta = Some(ExesDaPasta::new(&listagem, &vigiados, completa));
+            if !completa {
                 return Err(listagem_incompleta());
             }
+            vigiados.extend(conhecidos.iter().cloned());
             Ok((listagem, vigiados))
         };
         let abrir = |caminho: &std::path::Path, vigiados: &HashSet<String>| {
@@ -585,7 +592,7 @@ fn analisar_listagem_verificada<E>(
     mut ler: impl FnMut(&std::path::Path) -> Result<Result<Vec<u8>, pe::ErroPe>, E>,
 ) -> Result<GameTraits, E> {
     let candidatos = exe::candidatos_com_chave(listagem, jogo.exe_indicado.as_deref(), chave);
-    let principal = candidatos.first();
+    let principal = exe::principal(&candidatos);
 
     let mut imports = Vec::new();
     let mut ofuscados = false;

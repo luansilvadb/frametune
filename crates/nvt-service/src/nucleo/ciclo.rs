@@ -57,9 +57,98 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
 
     fn atualizar_jogos(&mut self) {
         self.jogos = (self.varredor)();
+        let nova = (self.leitor_vigilancia)();
+        let antes = &self.vigilancia.indefinidos;
+        // Outro jogo não identificado recomeça a contagem.
+        if !(nova.indefinidos.iter()).all(|i| antes.iter().any(|a| a.chave == i.chave)) {
+            self.confirmacoes = 0;
+        }
+        self.vigilancia = nova;
         self.varrido_unix = Some(agora_unix());
         self.portao
             .vigiar_jogos(self.jogos.iter().map(|j| j.exe.as_str()));
+        self.portao
+            .vigiar_candidatos(self.vigilancia.exes.iter().map(String::as_str));
+        self.reter_portao();
+    }
+
+    /// Retém o portão enquanto a pasta de um jogo não identificado não foi
+    /// listada (ver [`TENTATIVAS_CONFIRMACAO`]). A conferência da migração espera
+    /// também os já listados, com o mesmo prazo.
+    fn reter_portao(&mut self) {
+        let v = &self.vigilancia;
+        let no_prazo = self.confirmacoes < TENTATIVAS_CONFIRMACAO;
+        let n = v.indefinidos.iter().filter(|i| !i.listado).count();
+        let retinha = self.portao.retido();
+        let retem = n > 0 && (v.lista_indisponivel || (no_prazo && !self.uma_varredura));
+        self.portao.reter(retem);
+        self.portao.marcar_jogos_incompletos(
+            !v.indefinidos.is_empty() && (no_prazo || self.uma_varredura || v.lista_indisponivel),
+        );
+        if retem && self.proxima_confirmacao.is_none() {
+            info!("{n} jogo(s) com a pasta ainda não listada: nada é gravado até nova varredura");
+        } else if n > 0 && retinha && !retem {
+            warn!(
+                "{n} jogo(s) com a pasta não listada por inteiro após {} varredura(s), nenhum exe \
+                 conhecido em execução: gravações liberadas",
+                self.confirmacoes
+            );
+        }
+    }
+
+    /// Marca a próxima varredura de confirmação, se houver o que confirmar. A
+    /// espera dobra a cada uma, até o intervalo da varredura periódica.
+    fn marcar_confirmacao(&mut self, agora: Instant) {
+        if self.vigilancia.indefinidos.is_empty() {
+            self.confirmacoes = 0;
+            self.proxima_confirmacao = None;
+            return;
+        }
+        let espera = ESPERA_CONFIRMACAO * 2u32.pow(self.confirmacoes.min(16));
+        self.proxima_confirmacao = Some(agora + espera.min(self.cfg.intervalo_varredura));
+    }
+
+    /// Varredura de confirmação (P24). Com processo vigiado aberto, ou sem a
+    /// lista deles, só espera: não varre nem conta tentativa.
+    fn confirmar_varredura(&mut self, agora: Instant) {
+        let antes = self.vigilancia.indefinidos.len();
+        if antes == 0 {
+            return;
+        }
+        let Some(quando) = self.proxima_confirmacao else {
+            self.marcar_confirmacao(agora);
+            return;
+        };
+        if agora < quando {
+            return;
+        }
+        if self.portao.jogo_aberto(self.engine.base_jogos()) {
+            self.proxima_confirmacao = Some(agora + self.cfg.intervalo_adiamento);
+            return;
+        }
+        let (retinha, feitas) = (self.portao.retido(), self.confirmacoes);
+        self.confirmacoes = feitas.saturating_add(1);
+        self.varrer(agora);
+        if self.vigilancia.lista_indisponivel {
+            self.confirmacoes = self.confirmacoes.min(feitas);
+            self.reter_portao();
+            self.marcar_confirmacao(agora);
+        }
+        let mudou = retinha || self.vigilancia.indefinidos.len() < antes;
+        if self.portao.retido() || !mudou {
+            return;
+        }
+        if self.pendente.is_some() {
+            self.reavaliar_pendente(agora);
+        } else {
+            self.ciclo(agora, "varredura de confirmação");
+        }
+    }
+
+    /// O portão está retido: a lista vigiada, que é o que o agente conhece, está
+    /// incompleta.
+    pub(crate) fn portao_retido(&self) -> bool {
+        self.portao.retido()
     }
 
     pub(super) fn salvar_servico(&self) {
@@ -104,6 +193,7 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
     pub fn varrer(&mut self, agora: Instant) {
         self.atualizar_jogos();
         self.proxima_varredura = agora + self.cfg.intervalo_varredura;
+        self.marcar_confirmacao(agora);
         info!(
             "varredura: {} jogo(s) com executável principal, {} em execução",
             self.jogos.len(),
@@ -648,10 +738,11 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         self.proxima_reavaliacao
     }
 
-    /// Temporizadores: ação pendente (jogo aberto), debounce do DRS,
-    /// verificação e varredura periódicas. Sem pendência, os processos só
-    /// são consultados quando há o que gravar.
+    /// Temporizadores: varredura de confirmação, ação pendente (jogo aberto),
+    /// debounce do DRS, verificação e varredura periódicas. Sem pendência nem
+    /// jogo a confirmar, os processos só são consultados quando há o que gravar.
     pub fn tick(&mut self, agora: Instant) {
+        self.confirmar_varredura(agora);
         if self.proxima_reavaliacao.is_some_and(|t| agora >= t) {
             self.reavaliar_pendente(agora);
         }

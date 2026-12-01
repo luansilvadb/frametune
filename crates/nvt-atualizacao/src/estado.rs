@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::manifesto::{ErroVerificacao, Manifesto, nome_log, url_msi};
 use crate::politica::{
-    self, Decisao, FALHAS_PARA_ABANDONAR, INSTALANDO_MAX_S, PRONTA_MAX_S, REAVALIAR_MSI_OCUPADO,
-    REAVALIAR_PORTAO, RELER_LOG, ResultadoMsi,
+    self, CONFIRMAR_MAX_S, Decisao, FALHAS_PARA_ABANDONAR, INSTALANDO_MAX_S, PRONTA_MAX_S,
+    REAVALIAR_MSI_OCUPADO, REAVALIAR_PORTAO, RELER_LOG, ResultadoMsi,
 };
 use crate::versao::Versao;
 
@@ -189,6 +189,9 @@ pub struct Contexto {
     pub instalada: Versao,
     /// Jitter do RNG do sistema.
     pub aleatorio: u64,
+    /// `Global\_MSIExecute` existe e o msiexec lançado ainda roda: a transação que
+    /// instalou este serviço pode ainda não ter sido confirmada (e pode ser desfeita).
+    pub msi_em_andamento: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -605,14 +608,30 @@ fn resolver(s: &mut Saida<'_>, fase: Fase, codigo: Option<i64>, ao_iniciar: bool
     else {
         return;
     };
-    let proxima = |s: &mut Saida<'_>| {
-        if ao_iniciar {
-            s.agendar(politica::atraso_inicial(s.ctx.aleatorio));
-        } else {
-            s.regular();
+    // Próxima tentativa só na verificação regular, mesmo ao iniciar (o rollback reinicia
+    // o serviço): 5–15 min abandonariam a versão em menos de 1 h. O agente fechado pelo
+    // Restart Manager volta; onde já roda, o lançador/agente não duplica.
+    let falhou = |s: &mut Saida<'_>, codigo: i64, abandonar: bool| {
+        s.e.fase = Fase::Ocioso;
+        s.ef.push(Efeito::Persistir);
+        s.falha(para, codigo, abandonar);
+        if !sessoes_agente.is_empty() {
+            s.ef.push(Efeito::RelancarAgentes(sessoes_agente.clone()));
         }
+        s.regular();
     };
+    let decorrido = s.ctx.agora_unix.saturating_sub(inicio_unix);
     if s.ctx.instalada == para {
+        // O MSI inicia este serviço antes de confirmar: se a transação for desfeita, o
+        // serviço antigo precisa achar `instalando` para contar a falha. Também evita
+        // relançar o agente novo no meio dela.
+        if s.ctx.msi_em_andamento && decorrido <= CONFIRMAR_MAX_S {
+            if ao_iniciar {
+                s.ef.push(Efeito::Persistir);
+            }
+            s.ef.push(Efeito::Reavaliar(politica::CONFIRMAR_INSTALACAO));
+            return;
+        }
         let codigo = codigo
             .filter(|c| {
                 matches!(
@@ -644,10 +663,13 @@ fn resolver(s: &mut Saida<'_>, fase: Fase, codigo: Option<i64>, ao_iniciar: bool
         if !sessoes_agente.is_empty() {
             s.ef.push(Efeito::RelancarAgentes(sessoes_agente));
         }
-        proxima(s);
+        if ao_iniciar {
+            s.agendar(politica::atraso_inicial(s.ctx.aleatorio));
+        } else {
+            s.regular();
+        }
         return;
     }
-    let decorrido = s.ctx.agora_unix.saturating_sub(inicio_unix);
     let resultado = codigo.map(politica::interpretar_codigo_msi);
     match (codigo, resultado) {
         (Some(_), Some(ResultadoMsi::Ocupado)) => {
@@ -656,18 +678,8 @@ fn resolver(s: &mut Saida<'_>, fase: Fase, codigo: Option<i64>, ao_iniciar: bool
             s.ef.push(Efeito::Persistir);
             s.agendar(REAVALIAR_MSI_OCUPADO);
         }
-        (Some(c), Some(ResultadoMsi::Politica)) => {
-            s.e.fase = Fase::Ocioso;
-            s.falha(para, c, true);
-            s.ef.insert(0, Efeito::Persistir);
-            proxima(s);
-        }
-        (Some(c), Some(ResultadoMsi::Falha)) => {
-            s.e.fase = Fase::Ocioso;
-            s.falha(para, c, false);
-            s.ef.insert(0, Efeito::Persistir);
-            proxima(s);
-        }
+        (Some(c), Some(ResultadoMsi::Politica)) => falhou(s, c, true),
+        (Some(c), Some(ResultadoMsi::Falha)) => falhou(s, c, false),
         // Sem código (ou sucesso ainda sem a versão nova): espera até 2 h.
         _ if decorrido <= INSTALANDO_MAX_S => {
             if ao_iniciar {
@@ -675,12 +687,7 @@ fn resolver(s: &mut Saida<'_>, fase: Fase, codigo: Option<i64>, ao_iniciar: bool
             }
             s.ef.push(Efeito::Reavaliar(RELER_LOG));
         }
-        _ => {
-            s.e.fase = Fase::Ocioso;
-            s.falha(para, -1, false);
-            s.ef.insert(0, Efeito::Persistir);
-            proxima(s);
-        }
+        _ => falhou(s, -1, false),
     }
 }
 
