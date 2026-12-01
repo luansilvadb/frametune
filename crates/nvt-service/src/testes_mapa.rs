@@ -25,6 +25,8 @@ const VSYNC_APP: u32 = 0x6092_5292;
 const VSYNC_OFF: u32 = 0x0841_6747;
 const VSYNC_ON: u32 = 0x4781_4940;
 const PRESET: u32 = 0x10E4_1DF3;
+const LL_CPL: u32 = 0x0005_F543;
+const LL_LIGADO: u32 = 0x1083_5000;
 const BASE: ProfileRef = ProfileRef::Base;
 const GSYNC_LIMITE: &str = "sincronismo-gsync-limite";
 const CAPTURA: &str = "windows-captura-historica-off";
@@ -277,6 +279,144 @@ fn travado_mostra_o_valor_da_pessoa_e_o_do_app() {
     assert_eq!(i.depois.as_deref(), Some("forçado desligado"));
     assert!(i.motivo.is_some());
     assert_eq!(p.cabecalho.estado.alertas_deriva.len(), 1);
+}
+
+/// O caso real: baixa latência travada e depois restaurada no painel (nada
+/// gravado no driver), V-Sync travado e ainda no valor da pessoa.
+pub(crate) fn travar_e_restaurar(d: &DriverFalso, n: &mut Nucleo<'_, DriverFalso>) {
+    let t = Instant::now();
+    n.iniciar(t);
+    for (id, v) in [(LL_CPL, 1), (LL_LIGADO, 0), (VSYNC, VSYNC_ON)] {
+        d.mudar_pelo_usuario(&BASE, id, v);
+    }
+    n.ciclo(t, "teste");
+    assert_eq!(n.engine().estado().travadas.len(), 3);
+    for id in [LL_CPL, LL_LIGADO] {
+        d.remover_pelo_usuario(&BASE, id);
+    }
+    n.ciclo(t, "teste");
+}
+
+#[test]
+fn travado_sem_valor_no_driver_fica_no_padrao_e_diz_a_trava() {
+    let c = Cena::nova();
+    let mut n = c.nucleo(Config::default());
+    travar_e_restaurar(&c.d, &mut n);
+    let p = mapa(&mut n, c.t);
+    for (setting, app, trava) in [
+        ("low_latency_cpl", "ultra", "ligado"),
+        ("low_latency_enabled", "ligado", "desligado"),
+    ] {
+        let i = item(&p, "baseline-baixa-latencia-ultra", "global", Some(setting));
+        assert_eq!(i.estado, E::Travado);
+        assert_eq!(i.antes.as_deref(), Some("padrão"), "{setting}");
+        assert_eq!(i.depois.as_deref(), Some(app));
+        let motivo = i.motivo.as_deref().unwrap();
+        let inicio = format!("a pessoa tinha travado em {trava}; ");
+        assert!(motivo.starts_with(&inicio), "{motivo}");
+    }
+    // Com padrão do driver conhecido também: ninguém gravou.
+    c.d.remover_pelo_usuario(&BASE, VSYNC);
+    n.ciclo(c.t, "teste");
+    let p = mapa(&mut n, c.t);
+    assert_eq!(vsync(&p).antes.as_deref(), Some("padrão"));
+    let motivo = vsync(&p).motivo.as_deref().unwrap();
+    assert!(
+        motivo.starts_with("a pessoa tinha travado em forçado ligado; "),
+        "{motivo}"
+    );
+}
+
+#[test]
+fn travado_no_valor_da_trava_nao_diz_nada_a_mais() {
+    let c = Cena::nova();
+    let mut n = c.nucleo(Config::default());
+    travar_e_restaurar(&c.d, &mut n);
+    let p = mapa(&mut n, c.t);
+    assert_eq!(vsync(&p).antes.as_deref(), Some("forçado ligado"));
+    let motivo = vsync(&p).motivo.as_deref().unwrap();
+    assert!(!motivo.contains("tinha travado"), "{motivo}");
+    assert!(!motivo.contains("sem conferir"), "{motivo}");
+    // Travado pela interface no padrão do driver: também é o valor da trava.
+    let req = Requisicao::DestravarSetting {
+        perfil: "global".into(),
+        setting: "low_latency_cpl".into(),
+    };
+    let _ = n.tratar(req, c.t);
+    c.d.remover_pelo_usuario(&BASE, LL_CPL);
+    let req = Requisicao::TravarSetting {
+        perfil: "global".into(),
+        setting: "low_latency_cpl".into(),
+    };
+    assert_eq!(n.tratar(req, c.t), Resposta::Ok);
+    let p = mapa(&mut n, c.t);
+    let i = item(
+        &p,
+        "baseline-baixa-latencia-ultra",
+        "global",
+        Some("low_latency_cpl"),
+    );
+    assert_eq!(i.antes.as_deref(), Some("padrão"));
+    let motivo = i.motivo.as_deref().unwrap();
+    assert!(!motivo.contains("tinha travado"), "{motivo}");
+}
+
+#[test]
+fn travado_em_outro_valor_mostra_o_lido_e_diz_a_trava() {
+    let c = Cena::nova();
+    let mut n = c.nucleo(Config::default());
+    travar_e_restaurar(&c.d, &mut n);
+    c.d.mudar_pelo_usuario(&BASE, VSYNC, VSYNC_APP);
+    n.ciclo(c.t, "teste");
+    let p = mapa(&mut n, c.t);
+    assert_eq!(vsync(&p).antes.as_deref(), Some("a cargo do jogo"));
+    let motivo = vsync(&p).motivo.as_deref().unwrap();
+    assert!(
+        motivo.starts_with("a pessoa tinha travado em forçado ligado; "),
+        "{motivo}"
+    );
+}
+
+/// Valor que não é do próprio perfil: de onde ele vem.
+#[test]
+fn travado_com_valor_herdado_diz_a_camada() {
+    let c = Cena::nova();
+    let mut n = c.iniciado();
+    let perfil = ProfileRef::Named("Wardogs".into());
+    c.d.mudar_pelo_usuario(&perfil, PRESET, 11);
+    n.ciclo(c.t, "teste");
+    c.d.remover_pelo_usuario(&perfil, PRESET);
+    c.d.mudar_pelo_usuario(&BASE, PRESET, 11);
+    n.ciclo(c.t, "teste");
+    let p = mapa(&mut n, c.t);
+    let i = preset(&p);
+    assert_eq!(i.estado, E::Travado);
+    assert_eq!(i.antes.as_deref(), Some("modelo K, do perfil global"));
+    let motivo = i.motivo.as_deref().unwrap();
+    assert!(!motivo.contains("tinha travado"), "{motivo}");
+}
+
+#[test]
+fn trava_fora_do_plano_diz_o_valor_de_agora_e_o_da_trava() {
+    let c = Cena::nova();
+    let mut n = travado_e_fora_do_plano(&c);
+    let perfil = ProfileRef::Named("Wardogs".into());
+    for (lido, texto) in [(Some(5), "modelo E"), (None, "padrão")] {
+        match lido {
+            Some(v) => c.d.mudar_pelo_usuario(&perfil, PRESET, v),
+            None => c.d.remover_pelo_usuario(&perfil, PRESET),
+        }
+        n.ciclo(c.t, "teste");
+        let p = mapa(&mut n, c.t);
+        let i = p.itens.iter().find(|i| i.estado == E::Travado).unwrap();
+        assert_eq!((i.antes.as_deref(), &i.depois), (Some(texto), &None));
+        let motivo = i.motivo.as_deref().unwrap();
+        assert!(
+            motivo.starts_with("a pessoa tinha travado em modelo K; ")
+                && motivo.ends_with("; fora do plano de agora"),
+            "{motivo}"
+        );
+    }
 }
 
 #[test]

@@ -14,7 +14,8 @@ use nvt_ipc::{
 use serde::Serialize;
 
 use crate::nucleo::{
-    EstadoServico, LeituraServico, agora_unix, mapa_sem_driver, texto_adiamento, texto_pausa,
+    EstadoServico, LeituraServico, TRAVADO_EM, agora_unix, mapa_sem_driver, texto_adiamento,
+    texto_pausa,
 };
 
 use super::registro::Funcionalidade;
@@ -588,6 +589,10 @@ pub fn transicoes<'a>(itens: impl Iterator<Item = &'a ItemMapa>) -> String {
                 (String::new(), format!("fica {a} (o app poria {d})"))
             }
             (EstadoMapa::Travado, Some(a), None) => (String::new(), format!("fica {a}")),
+            // Valor de agora desconhecido: o do app não pode parecer aplicado.
+            (EstadoMapa::Travado, None, Some(d)) => {
+                (String::new(), format!("fica como está (o app poria {d})"))
+            }
             (_, Some(a), Some(d)) => (format!("{a} -> "), d.clone()),
             (_, None, Some(d)) => ("-> ".to_owned(), d.clone()),
             _ => continue,
@@ -603,6 +608,22 @@ pub fn transicoes<'a>(itens: impl Iterator<Item = &'a ItemMapa>) -> String {
         .map(|(inicio, fins)| format!("{inicio}{}", fins.join(", ")))
         .collect();
     partes.join("; ")
+}
+
+/// O que a pessoa tinha travado, nos ajustes que agora têm outro valor.
+pub fn travado_em<'a>(itens: impl Iterator<Item = &'a ItemMapa>) -> Option<String> {
+    let mut valores: Vec<&str> = Vec::new();
+    for i in itens.filter(|i| i.estado == EstadoMapa::Travado) {
+        let motivo = i.motivo.as_deref().unwrap_or_default();
+        let Some(resto) = motivo.strip_prefix(TRAVADO_EM) else {
+            continue;
+        };
+        let valor = resto.split("; ").next().unwrap_or(resto);
+        if !valores.contains(&valor) {
+            valores.push(valor);
+        }
+    }
+    (!valores.is_empty()).then(|| format!("{TRAVADO_EM}{}", valores.join(", ")))
 }
 
 /// Estado de uma funcionalidade, com os alvos agregados:
@@ -650,6 +671,8 @@ pub fn agregar(itens: &[&ItemMapa]) -> String {
         let motivos: BTreeSet<&str> = destes.iter().filter_map(|i| i.motivo.as_deref()).collect();
         if let (1, Some(m)) = (motivos.len(), motivos.iter().next()) {
             s += &format!(" ({m})");
+        } else if let Some(t) = travado_em(destes.iter().copied()) {
+            s += &format!(" ({t}; veja --detalhe)");
         } else if motivos.len() > 1 {
             s += &format!(" ({} motivos; veja --detalhe)", motivos.len());
         }

@@ -8,6 +8,7 @@
 use super::*;
 
 use nvt_core::{Escopo, MotivoNaoAplicada, Rule, SettingChange, Status};
+use nvt_drs::{Setting, SettingLocation};
 use nvt_engine::{EntradaProveniencia, JogoResolvido, TratamentoDeriva, Travada, ValorOriginal};
 use nvt_ipc::{CamadaMapa, EstadoMapa, FalhaMapa, ItemMapa};
 
@@ -93,6 +94,26 @@ fn valor(def: Option<&DefSetting>, v: Option<u32>) -> Option<String> {
         n if n.chars().count() == 1 => format!("modelo {}", n.to_uppercase()),
         n => n.replace('_', " "),
     })
+}
+
+/// O valor lido e a camada de onde vem, quando não é gravado no próprio perfil.
+fn texto_atual(def: Option<&DefSetting>, lido: Option<&Setting>) -> String {
+    let Some(s) = lido.filter(|s| s.location != SettingLocation::Default) else {
+        return PADRAO.to_owned();
+    };
+    let v = match s.value.as_u32() {
+        Some(v) => valor(def, Some(v)).unwrap_or_default(),
+        None => "valor não numérico".to_owned(),
+    };
+    match s.location {
+        SettingLocation::Global | SettingLocation::Base => format!("{v}, do perfil global"),
+        _ if s.is_current_predefined => format!("{v}, predefinido da NVIDIA"),
+        _ => v,
+    }
+}
+
+fn texto_da_trava(def: Option<&DefSetting>, v: Option<u32>) -> String {
+    valor(def, v).unwrap_or_else(|| PADRAO.to_owned())
 }
 
 fn texto_original(def: Option<&DefSetting>, o: &ValorOriginal) -> Option<String> {
@@ -210,14 +231,10 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             let a = self.alvo_mapa(diff, &r.alvo);
             vistos.insert((a.chave().to_lowercase(), r.mudanca.id));
             let mut i = self.item_da_mudanca(&a, &r.mudanca, EstadoMapa::Travado, quem);
-            i.antes = self.valor_lido(&a.perfil, r.mudanca.id);
-            i.motivo = self
-                .engine
-                .estado()
-                .travadas
-                .iter()
-                .find(|t| t.setting == r.mudanca.setting && mesmo_alvo(&t.alvo, &r.alvo))
-                .map(|t| t.motivo.clone());
+            let mut travadas = self.engine.estado().travadas.iter();
+            let trava =
+                travadas.find(|t| t.setting == r.mudanca.setting && mesmo_alvo(&t.alvo, &r.alvo));
+            self.marcar_travado(&mut i, trava, &a.perfil, r.mudanca.id);
             v.push(i);
         }
         for s in &diff.plano.experimentais {
@@ -281,6 +298,35 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         let lido = self.engine.store().ler_setting(perfil, id).ok().flatten();
         let def = self.regras_drs.catalogo.por_id(id);
         valor(def, lido.and_then(|s| s.value.as_u32()))
+    }
+
+    /// O que um ajuste travado tem agora no driver e, se for outro, o que tinha
+    /// quando foi travado. Sem leitura, fica o da trava, com a ressalva.
+    fn marcar_travado(
+        &self,
+        i: &mut ItemMapa,
+        trava: Option<&Travada>,
+        perfil: &ProfileRef,
+        id: u32,
+    ) {
+        let def = self.regras_drs.catalogo.por_id(id);
+        let motivo = trava.map(|t| t.motivo.clone());
+        let partes = match self.engine.store().ler_setting(perfil, id) {
+            Ok(lido) => {
+                i.antes = Some(texto_atual(def, lido.as_ref()));
+                let lido = lido.and_then(|s| s.value.as_u32());
+                let mudou = trava.filter(|t| t.valor_usuario != lido);
+                let mudou =
+                    mudou.map(|t| format!("{TRAVADO_EM}{}", texto_da_trava(def, t.valor_usuario)));
+                [mudou, motivo]
+            }
+            Err(_) => {
+                i.antes = trava.map(|t| texto_da_trava(def, t.valor_usuario));
+                [motivo, Some(SEM_CONFERIR.to_owned())]
+            }
+        };
+        let partes: Vec<String> = partes.into_iter().flatten().collect();
+        i.motivo = (!partes.is_empty()).then(|| partes.join("; "));
     }
 
     /// Regra e preferência a mostrar. O limite desligado por um arquivo de jogo
@@ -511,11 +557,8 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             let mut i = item_travado(t, &a.nome, &self.regras_drs, SEM_CONFERIR);
             if let Some(def) = self.def(&t.setting) {
                 vistos.insert(chave_falha(&a.perfil, def.id));
-                if let Ok(lido) = self.engine.store().ler_setting(&a.perfil, def.id) {
-                    let lido = lido.and_then(|s| s.value.as_u32());
-                    i.antes = valor(Some(def), lido).or_else(|| Some(PADRAO.to_owned()));
-                    i.motivo = Some(format!("{}; fora do plano de agora", t.motivo));
-                }
+                self.marcar_travado(&mut i, Some(t), &a.perfil, def.id);
+                i.motivo = i.motivo.map(|m| format!("{m}; fora do plano de agora"));
             }
             v.push(i);
         }
@@ -778,6 +821,9 @@ fn erro_do_perfil(erros: &[String], perfil: &ProfileRef) -> String {
         .unwrap_or_else(|| "a gravação não foi confirmada".to_owned())
 }
 
+/// Começo do motivo de uma trava cujo ajuste tem agora outro valor.
+pub(crate) const TRAVADO_EM: &str = "a pessoa tinha travado em ";
+
 /// Motivo de uma trava cujo valor não pôde ser lido.
 const SEM_CONFERIR: &str = "segundo o registro do app, sem conferir agora";
 
@@ -802,7 +848,7 @@ fn item_travado(
     );
     i.setting = Some(t.setting.clone());
     i.nome_setting = def.map_or_else(|| t.setting.clone(), nomes::nome_setting);
-    i.antes = valor(def, t.valor_usuario).or_else(|| Some(PADRAO.to_owned()));
+    i.antes = Some(texto_da_trava(def, t.valor_usuario));
     i
 }
 

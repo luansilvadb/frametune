@@ -319,7 +319,13 @@ fn linha_de_estado(grupos: &[Grupo<'_>], registro: &Registro, e: EstadoMapa) -> 
         n => format!("{n} ajustes, como "),
     };
     let detalhe = match e {
-        EstadoMapa::Travado => Some(neste_pc::transicoes(itens.iter().copied())),
+        EstadoMapa::Travado => {
+            let mut valores = neste_pc::transicoes(itens.iter().copied());
+            if let Some(t) = neste_pc::travado_em(itens.iter().copied()) {
+                valores += &format!("; {t}");
+            }
+            Some(valores)
+        }
         _ => itens.iter().find_map(|i| i.motivo.clone()),
     };
     let detalhe = detalhe.filter(|d| !d.is_empty());

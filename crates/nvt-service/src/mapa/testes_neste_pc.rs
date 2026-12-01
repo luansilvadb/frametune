@@ -17,7 +17,7 @@ use super::*;
 use crate::laco::{self, Evento};
 use crate::nucleo::{Config, Nucleo};
 use crate::teste_util::{DirTemp, Memoria, coordenador, integracao};
-use crate::testes_mapa::{conteudo, driver, jogos};
+use crate::testes_mapa::{conteudo, driver, jogos, travar_e_restaurar};
 
 const VSYNC: u32 = 0x00A8_79CF;
 const VSYNC_ON: u32 = 0x4781_4940;
@@ -439,6 +439,75 @@ fn trava_fora_do_plano_conta_e_sem_driver_nao_se_diz_nada_travado() {
     let s = texto(&opcoes(&[]), &pc).unwrap();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(s.contains(&frase), "{frase}\n{s}");
+}
+
+#[test]
+fn travado_diz_o_valor_de_agora_e_o_que_o_app_poria() {
+    let t = Teste::novo("travados", jogos, travar_e_restaurar);
+    let pc = t.consultar();
+    let mut tudo = String::new();
+    for id in ["F-DRV-03", "F-DRV-19"] {
+        let s = texto(&opcoes(&["--detalhe", id]), &pc).unwrap();
+        println!("{s}");
+        tudo += &s;
+    }
+    let resumo = texto(&opcoes(&[]), &pc).unwrap();
+    println!("{resumo}");
+    confere_tamanho(&resumo);
+    let junto = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (tudo, resumo) = (junto(&tudo), junto(&resumo));
+    for trecho in [
+        "Neste PC travado: fica padrão (o app poria ultra), fica padrão (o app poria ligado) (a \
+         pessoa tinha travado em ligado, desligado; veja --detalhe)",
+        "- todos os jogos, Ultra Low Latency - CPL State: travado: fica padrão (o app poria ultra) \
+         (a pessoa tinha travado em ligado; mudança manual",
+        "- todos os jogos, Ultra Low Latency - Enabled: travado: fica padrão (o app poria ligado) \
+         (a pessoa tinha travado em desligado; mudança manual",
+        "- todos os jogos, Vertical Sync: travado: fica forçado ligado (o app poria forçado \
+         desligado) (mudança manual",
+    ] {
+        assert!(tudo.contains(trecho), "{trecho}\n{tudo}");
+    }
+    let trecho = "Travado 2 ajustes, como Liga o modo de baixa latência do driver para todos os \
+                  jogos: fica padrão (o app poria ultra), fica padrão (o app poria ligado); a \
+                  pessoa tinha travado em ligado, desligado";
+    assert!(resumo.contains(trecho), "{resumo}");
+    let json = texto(&opcoes(&["--json"]), &pc).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let itens: Vec<_> = v["funcionalidades"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|f| f["neste_pc"]["itens"].as_array().unwrap())
+        .filter(|i| i["estado"] == "travado")
+        .map(|i| (i["antes"].as_str(), i["depois"].as_str()))
+        .collect();
+    let (padrao, ligado) = (Some("padrão"), Some("ligado"));
+    assert_eq!(
+        itens,
+        [
+            (padrao, Some("ultra")),
+            (padrao, ligado),
+            (Some("forçado ligado"), Some("forçado desligado")),
+        ]
+    );
+}
+
+/// Sem o valor de agora (serviço antigo, leitura que falhou): nunca `-> Y`.
+#[test]
+fn travado_sem_valor_conhecido_nao_parece_aplicado() {
+    let mut i = crate::nucleo::item(
+        CamadaMapa::Driver,
+        Some("r"),
+        ("global", "todos os jogos"),
+        EstadoMapa::Travado,
+        None,
+    );
+    i.depois = Some("ultra".into());
+    assert_eq!(
+        agregar(&[&i]),
+        "travado: fica como está (o app poria ultra)"
+    );
 }
 
 #[test]
