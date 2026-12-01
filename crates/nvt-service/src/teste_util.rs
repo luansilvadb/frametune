@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -45,6 +45,56 @@ impl DirTemp {
     pub(crate) fn estado(&self) -> PathBuf {
         self.0.join(nvt_core::produto::PASTA_DADOS)
     }
+}
+
+/// Junção `link` → `alvo` por `FSCTL_SET_REPARSE_POINT` (sem processo externo).
+pub(crate) fn juncao(link: &Path, alvo: &Path) {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::{GENERIC_WRITE, HANDLE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    std::fs::create_dir(link).unwrap();
+    let d = OpenOptions::new()
+        .access_mode(GENERIC_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(link)
+        .unwrap();
+    let alvo: Vec<u16> = format!(r"\??\{}", alvo.display()).encode_utf16().collect();
+    let sub = (alvo.len() * 2) as u16;
+    let mut caminho = alvo.clone();
+    caminho.extend([0, 0]); // fim do nome substituto + nome de exibição vazio
+    let dados = 8 + (caminho.len() * 2) as u16;
+    let mut buf: Vec<u8> = Vec::new();
+    buf.extend(0xA000_0003u32.to_le_bytes()); // IO_REPARSE_TAG_MOUNT_POINT
+    buf.extend(dados.to_le_bytes());
+    buf.extend(0u16.to_le_bytes());
+    for x in [0u16, sub, sub + 2, 0] {
+        buf.extend(x.to_le_bytes());
+    }
+    for c in caminho {
+        buf.extend(c.to_le_bytes());
+    }
+    let mut n = 0u32;
+    // SAFETY: buffer REPARSE_DATA_BUFFER montado acima.
+    let ok = unsafe {
+        DeviceIoControl(
+            d.as_raw_handle() as HANDLE,
+            0x0009_00A4, // FSCTL_SET_REPARSE_POINT
+            buf.as_ptr().cast(),
+            buf.len() as u32,
+            null_mut(),
+            0,
+            &mut n,
+            null_mut(),
+        )
+    };
+    assert_ne!(ok, 0, "junção: {}", io::Error::last_os_error());
 }
 
 /// Pasta de atualização fixa dos testes (`C:\ProgramData\nv-tuner\atualizacao`),
@@ -107,4 +157,15 @@ pub(crate) fn cliente(sid: &str, sessao: u32) -> IdentidadeCliente {
         sid: sid.into(),
         sessao,
     }
+}
+
+/// Integração só com o coordenador e a sessão de console dados.
+pub(crate) fn integracao(
+    usuario: Option<Coordenador>,
+    console: Option<IdentidadeCliente>,
+) -> crate::laco::Integracao {
+    let mut i = crate::laco::Integracao::default();
+    i.usuario = usuario;
+    i.console = console;
+    i
 }

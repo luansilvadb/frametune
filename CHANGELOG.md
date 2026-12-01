@@ -9,6 +9,25 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 
 ## [Não lançado]
 
+### Adicionado
+
+- `nvt-service mapa` mostra tudo o que o app faz e o que está valendo neste PC, com o motivo de cada ajuste. Só lê, e funciona com o serviço parado.
+- Registro das funcionalidades em `regras/funcionalidades.toml`, com travas nos testes: o que entrar no código sem entrar no registro faz o `cargo test` falhar.
+
+### Alterado
+
+- Restaurar as configurações da NVIDIA fora do nv-tuner agora pausa os ajustes, em vez de eles voltarem sozinhos. Com versão nova do driver, continuam sendo recolocados.
+- Com os ajustes pausados por isso, o botão **Desfazer tudo** aparece ao lado do interruptor, sem precisar religar antes.
+
+### Corrigido
+
+- **Desfazer tudo** volta só o que o app gravou e ainda está com o valor dele; o que você mudou depois fica.
+- Um erro num perfil não impede mais o **Desfazer tudo** nos outros: a tela diz o que faltou, e o serviço continua tentando.
+- A mensagem de resultado de uma ação não some mais quase na hora.
+- O agente não fica mais preso ao desfazer ajustes do Windows e de arquivos de jogo ao mesmo tempo.
+- Uma queda no meio da gravação não faz mais o app esquecer o que mudou no driver.
+- Se o arquivo que guarda a pausa se perder, os ajustes ficam pausados até você religar, em vez de voltarem sozinhos.
+
 ## [0.5.0] - 2026-11-30
 
 *Verificação de atualizações ao abrir*

@@ -220,10 +220,11 @@ pub(super) fn status_interno(dir: &Path) -> Result<(), Erro> {
         est.esperado.len(),
         est.travadas.len(),
         est.historico.len(),
-        if n.servico().autonomia_pausada {
-            "pausada"
-        } else {
-            "ativa"
+        match n.servico().motivo_da_pausa() {
+            Some(nvt_ipc::MotivoPausa::Desfazer) => "pausada (Desfazer tudo)",
+            Some(nvt_ipc::MotivoPausa::ResetExterno) => "pausada (reset externo do driver)",
+            Some(nvt_ipc::MotivoPausa::EstadoPerdido) => "pausada (registro do serviço perdido)",
+            None => "ativa",
         }
     );
     if let Some(u) = &e.ultima_aplicacao {

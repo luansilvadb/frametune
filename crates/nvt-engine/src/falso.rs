@@ -48,9 +48,45 @@ struct Interno {
     gravacoes: usize,
     salvamentos: usize,
     exibicao: FonteFalsa,
+    /// Perfil em que toda leitura/gravação de setting falha (minúsculas;
+    /// vazio = perfil base).
+    perfil_com_erro: Option<String>,
+    /// Settings cuja gravação falha, em qualquer perfil.
+    ids_com_erro: Vec<u32>,
+    falhar_salvar: bool,
+    falhar_recarga: bool,
+    /// Base e perfis no começo da sessão não salva.
+    antes_da_sessao: Option<(PerfilFalso, Vec<PerfilFalso>)>,
+}
+
+/// Erro simulado da NVAPI.
+fn erro_simulado(funcao: &'static str) -> Error {
+    Error::Nvapi {
+        function: funcao,
+        status: Status::Error,
+        message: "falha simulada (falso)".into(),
+    }
 }
 
 impl Interno {
+    /// A setting deste perfil está com erro simulado?
+    fn conferir(&self, r: &ProfileRef, funcao: &'static str) -> Result<()> {
+        let nome = match r {
+            ProfileRef::Base => "",
+            ProfileRef::Named(n) => n.as_str(),
+        };
+        match &self.perfil_com_erro {
+            Some(p) if p.eq_ignore_ascii_case(nome) => Err(erro_simulado(funcao)),
+            _ => Ok(()),
+        }
+    }
+
+    fn comecar_sessao(&mut self) {
+        if self.antes_da_sessao.is_none() {
+            self.antes_da_sessao = Some((self.base.clone(), self.perfis.clone()));
+        }
+    }
+
     fn perfil(&self, r: &ProfileRef) -> Result<&PerfilFalso> {
         match r {
             ProfileRef::Base => Ok(&self.base),
@@ -159,6 +195,11 @@ impl DriverFalso {
             gravacoes: 0,
             salvamentos: 0,
             exibicao: FonteFalsa::sem_nvapi(),
+            perfil_com_erro: None,
+            ids_com_erro: Vec::new(),
+            falhar_salvar: false,
+            falhar_recarga: false,
+            antes_da_sessao: None,
         })))
     }
 
@@ -183,6 +224,46 @@ impl DriverFalso {
     /// funções de exibição (refresh e VRR desconhecidos).
     pub fn definir_exibicao(&self, fonte: FonteFalsa) {
         self.0.borrow_mut().exibicao = fonte;
+    }
+
+    /// Toda leitura ou gravação de setting deste perfil (`Some("")` = base)
+    /// passa a falhar; `None` volta ao normal.
+    pub fn falhar_perfil(&self, perfil: Option<&str>) {
+        self.0.borrow_mut().perfil_com_erro = perfil.map(str::to_owned);
+    }
+
+    /// Gravar ou remover estas settings passa a falhar, em qualquer perfil.
+    pub fn falhar_gravacao_de(&self, ids: &[u32]) {
+        self.0.borrow_mut().ids_com_erro = ids.to_vec();
+    }
+
+    /// [`DriverStore::salvar`] falha e descarta o que não foi salvo.
+    pub fn falhar_salvar(&self, falhar: bool) {
+        self.0.borrow_mut().falhar_salvar = falhar;
+    }
+
+    /// [`DriverStore::recarregar`] (releitura depois de salvar) falha.
+    pub fn falhar_recarga(&self, falhar: bool) {
+        self.0.borrow_mut().falhar_recarga = falhar;
+    }
+
+    /// Simula o usuário removendo a setting do perfil (voltar ao padrão).
+    pub fn remover_pelo_usuario(&self, perfil: &ProfileRef, id: u32) {
+        let mut i = self.0.borrow_mut();
+        let p = i.perfil_mut(perfil).expect("perfil inexistente no falso");
+        p.settings.remove(&id);
+    }
+
+    /// Simula o executável passando para outro perfil (driver novo).
+    pub fn mover_exe(&self, exe: &str, para: &str) {
+        let mut i = self.0.borrow_mut();
+        for p in &mut i.perfis {
+            p.apps.retain(|a| !a.eq_ignore_ascii_case(exe));
+        }
+        i.perfil_mut(&ProfileRef::Named(para.into()))
+            .expect("perfil inexistente no falso")
+            .apps
+            .push(exe.into());
     }
 
     /// Valor padrão do driver para a setting (o que se lê quando ninguém a gravou).
@@ -353,7 +434,9 @@ impl DriverStore for DriverFalso {
                 message: format!("perfil “{nome}” já existe (falso)"),
             });
         }
-        self.0.borrow_mut().perfis.push(PerfilFalso {
+        let mut i = self.0.borrow_mut();
+        i.comecar_sessao();
+        i.perfis.push(PerfilFalso {
             nome: nome.into(),
             ..PerfilFalso::default()
         });
@@ -369,6 +452,7 @@ impl DriverStore for DriverFalso {
                 message: format!("“{exe}” já pertence a um perfil (falso)"),
             });
         }
+        i.comecar_sessao();
         i.perfil_mut(&ProfileRef::Named(perfil.into()))?
             .apps
             .push(exe.into());
@@ -376,11 +460,17 @@ impl DriverStore for DriverFalso {
     }
 
     fn ler_setting(&self, perfil: &ProfileRef, id: u32) -> Result<Option<Setting>> {
+        self.0.borrow().conferir(perfil, "NvAPI_DRS_GetSetting")?;
         self.0.borrow().ler(perfil, id)
     }
 
     fn gravar_setting(&mut self, perfil: &ProfileRef, id: u32, valor: &SettingValue) -> Result<()> {
         let mut i = self.0.borrow_mut();
+        i.conferir(perfil, "NvAPI_DRS_SetSetting")?;
+        if i.ids_com_erro.contains(&id) {
+            return Err(erro_simulado("NvAPI_DRS_SetSetting"));
+        }
+        i.comecar_sessao();
         i.gravacoes += 1;
         let p = i.perfil_mut(perfil)?;
         let predefinido = p.settings.get(&id).and_then(|v| v.predefinido.clone());
@@ -401,6 +491,11 @@ impl DriverStore for DriverFalso {
         predefinido_valido: bool,
     ) -> Result<()> {
         let mut i = self.0.borrow_mut();
+        i.conferir(perfil, "NvAPI_DRS_SetSetting")?;
+        if i.ids_com_erro.contains(&id) {
+            return Err(erro_simulado("NvAPI_DRS_SetSetting"));
+        }
+        i.comecar_sessao();
         i.gravacoes += 1;
         let p = i.perfil_mut(perfil)?;
         match p.settings.get_mut(&id) {
@@ -416,6 +511,7 @@ impl DriverStore for DriverFalso {
 
     fn settings_do_perfil(&self, perfil: &ProfileRef) -> Result<Vec<Setting>> {
         let i = self.0.borrow();
+        i.conferir(perfil, "NvAPI_DRS_EnumSettings")?;
         let ids: Vec<u32> = i.perfil(perfil)?.settings.keys().copied().collect();
         Ok(ids
             .into_iter()
@@ -456,7 +552,23 @@ impl DriverStore for DriverFalso {
     }
 
     fn salvar(&mut self) -> Result<()> {
-        self.0.borrow_mut().salvamentos += 1;
+        let mut i = self.0.borrow_mut();
+        let antes = i.antes_da_sessao.take();
+        if i.falhar_salvar {
+            if let Some((base, perfis)) = antes {
+                i.base = base;
+                i.perfis = perfis;
+            }
+            return Err(erro_simulado("NvAPI_DRS_SaveSettings"));
+        }
+        i.salvamentos += 1;
+        Ok(())
+    }
+
+    fn recarregar(&mut self) -> Result<()> {
+        if self.0.borrow().falhar_recarga {
+            return Err(erro_simulado("NvAPI_DRS_LoadSettings"));
+        }
         Ok(())
     }
 }

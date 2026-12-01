@@ -138,6 +138,7 @@ mod testes {
     fn restauracao_adiada_pelo_servico_sai_com_codigo_proprio() {
         let r = Resposta::Restauracao {
             adiada: Some(adiamento(AcaoAdiada::RestaurarOriginal, false)),
+            falha: None,
         };
         let res = mostrar(&r, true, true);
         assert_eq!(codigo_saida(&res), SAIDA_ADIADA);
@@ -147,8 +148,53 @@ mod testes {
         assert!(texto.contains("feche os jogos e rode a desinstalação de novo"));
         assert!(texto.contains("“Restaurar original” antes de desinstalar"));
 
-        let feita = mostrar(&Resposta::Restauracao { adiada: None }, true, true);
-        assert_eq!(codigo_saida(&feita), 0);
+        let feita = Resposta::Restauracao {
+            adiada: None,
+            falha: None,
+        };
+        assert_eq!(codigo_saida(&mostrar(&feita, true, true)), 0);
+    }
+
+    /// Restauração parcial ou com erro: nunca sai com 0.
+    #[test]
+    fn restauracao_incompleta_nao_sai_com_zero() {
+        let r = Resposta::Restauracao {
+            adiada: None,
+            falha: Some(nvt_ipc::FalhaRestauracao {
+                desfeitos: 4,
+                falhas: 2,
+                motivo: "DRS: falha".into(),
+                tentativas: 1,
+                esgotada: false,
+                quando_unix: 1,
+            }),
+        };
+        let res = mostrar(&r, true, true);
+        assert_eq!(codigo_saida(&res), 1);
+        let texto = res.unwrap_err().to_string();
+        assert!(texto.contains("4 ajuste(s) desfeito(s), 2 com falha (DRS: falha)"));
+    }
+
+    /// A desinstalação remove o serviço: a falha não pode prometer que ele
+    /// continua tentando.
+    #[test]
+    fn restauracao_com_falha_nao_promete_o_servico() {
+        for (falhas, pelo_servico) in [(0, true), (2, true), (0, false), (2, false)] {
+            let r = Resposta::Restauracao {
+                adiada: None,
+                falha: Some(nvt_ipc::FalhaRestauracao {
+                    desfeitos: 1,
+                    falhas,
+                    motivo: "DRS: falha".into(),
+                    tentativas: 1,
+                    esgotada: false,
+                    quando_unix: 1,
+                }),
+            };
+            let texto = mostrar(&r, true, pelo_servico).unwrap_err().to_string();
+            assert!(!texto.contains("continua tentando"), "{texto}");
+            assert!(texto.contains("NÃO vai voltar"), "{texto}");
+        }
     }
 
     /// Pendência sem processos e sem lista indisponível não é jogo aberto:
@@ -161,6 +207,7 @@ mod testes {
             let res = mostrar(
                 &Resposta::Restauracao {
                     adiada: Some(a.clone()),
+                    falha: None,
                 },
                 true,
                 pelo_servico,

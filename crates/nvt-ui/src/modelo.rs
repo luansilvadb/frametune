@@ -3,6 +3,8 @@
 //! A thread de comunicação produz [`Evento`]s; [`EstadoUi::aplicar`] os
 //! incorpora. A renderização só lê o estado e emite [`Comando`]s.
 
+use std::time::Duration;
+
 use nvt_ipc::{
     Adiamento, Aviso, Camada, EntradaHistorico, Estado, EstadoAtualizacao, EstadoExperimental,
     ImpactoVisual, Jogo, JogoIgnorado, MotivoPendente, Plano, Preferencias, Qualidade, Resposta,
@@ -13,7 +15,7 @@ use crate::textos;
 
 pub mod painel;
 pub use painel::{
-    Fatos, LinhaEstado, MotivoIndisponivel, Saude, StatusJogo, TipoSinal, Veredito,
+    Desligado, Fatos, LinhaEstado, MotivoIndisponivel, Saude, StatusJogo, TipoSinal, Veredito,
     linha_estado_visivel, status_jogo, veredito,
 };
 
@@ -121,6 +123,11 @@ impl Comando {
         !matches!(self, Comando::Atualizar | Comando::Reescanear)
     }
 
+    /// Enviado sem um clique próprio (releitura ou salvamento automático)?
+    pub fn automatico(&self) -> bool {
+        matches!(self, Comando::Atualizar | Comando::DefinirPreferencias(_))
+    }
+
     /// Requisição que o serviço atende para o comando; `None` para
     /// `Atualizar`, que só relê os dados.
     pub fn requisicao(&self) -> Option<nvt_ipc::Requisicao> {
@@ -160,6 +167,17 @@ pub enum TipoMensagem {
     Erro,
 }
 
+impl TipoMensagem {
+    /// Tempo na tela: o erro fica mais, para dar tempo de ler.
+    pub fn duracao(self) -> Duration {
+        Duration::from_secs(match self {
+            TipoMensagem::Sucesso => 3,
+            TipoMensagem::Adiada => 6,
+            TipoMensagem::Erro => 12,
+        })
+    }
+}
+
 /// Desfecho de um comando aceito pelo serviço.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Desfecho {
@@ -176,7 +194,7 @@ impl Desfecho {
     pub fn da_resposta(r: &Resposta) -> Self {
         let adiada = match r {
             Resposta::Plano(p) => p.adiada.clone(),
-            Resposta::Restauracao { adiada } => adiada.clone(),
+            Resposta::Restauracao { adiada, .. } => adiada.clone(),
             Resposta::Adiada { adiamento } => Some(adiamento.clone()),
             _ => None,
         };
@@ -228,7 +246,14 @@ pub struct EstadoUi {
     pub erro_local: Option<String>,
     /// Serviço de outra versão do protocolo: instrução para atualizar.
     pub incompativel: Option<String>,
-    pub mensagem: Option<(TipoMensagem, String)>,
+    /// Resultado de uma ação do usuário. Só muda por
+    /// [`EstadoUi::definir_mensagem`], [`EstadoUi::limpar_mensagem`] e
+    /// [`EstadoUi::fechar_mensagem`].
+    mensagem: Option<(TipoMensagem, String)>,
+    /// Identifica a mensagem atual: o temporizador só fecha a sua.
+    id_mensagem: u64,
+    /// A mensagem atual é do salvamento automático das preferências.
+    mensagem_das_preferencias: bool,
     pub ocupado: Option<Comando>,
     /// Preferências em edição (ainda não enviadas).
     pub rascunho: Preferencias,
@@ -256,6 +281,8 @@ impl EstadoUi {
             erro_local: None,
             incompativel: None,
             mensagem: None,
+            id_mensagem: 0,
+            mensagem_das_preferencias: false,
             ocupado: None,
             rascunho: preferencias_padrao(),
             atualizado: false,
@@ -317,6 +344,63 @@ impl EstadoUi {
             !(*tipo == TipoMensagem::Adiada
                 && self.faixa_adiamento().as_deref() == Some(texto.as_str()))
         })
+    }
+
+    /// Operação a indicar no topo: a que a pessoa pediu aparece sempre (o
+    /// resultado de outra ação espera ela terminar); uma automática não
+    /// esconde a mensagem de resultado.
+    pub fn ocupado_visivel(&self) -> Option<&Comando> {
+        self.ocupado
+            .as_ref()
+            .filter(|c| !c.automatico() || self.mensagem_visivel().is_none())
+    }
+
+    /// A mensagem chegou durante uma ação da pessoa e ainda não apareceu.
+    fn mensagem_em_espera(&self) -> bool {
+        self.mensagem.is_some() && self.ocupado.as_ref().is_some_and(|c| !c.automatico())
+    }
+
+    /// Mostra o resultado de uma ação. Toda ação do usuário limpa a mensagem
+    /// ao começar; um erro ainda presente é, portanto, de outra ação em
+    /// paralelo e não é trocado por um resultado sem erro.
+    pub fn definir_mensagem(&mut self, tipo: TipoMensagem, texto: String) {
+        if tipo != TipoMensagem::Erro && matches!(self.mensagem, Some((TipoMensagem::Erro, _))) {
+            return;
+        }
+        self.mensagem = Some((tipo, texto));
+        self.id_mensagem += 1;
+        self.mensagem_das_preferencias = false;
+    }
+
+    /// Ação nova do usuário: o resultado anterior sai da tela.
+    pub fn limpar_mensagem(&mut self) {
+        self.mensagem = None;
+    }
+
+    /// O usuário pediu `c` (ainda não chegou à thread de comunicação).
+    pub fn iniciar_acao(&mut self, c: Comando) {
+        // O salvamento automático só substitui a mensagem dele mesmo.
+        if !c.automatico() || self.mensagem_das_preferencias {
+            self.limpar_mensagem();
+        }
+        self.ocupado = Some(c);
+    }
+
+    /// Identificador e tempo da mensagem atual, mesmo encoberta pela faixa de
+    /// adiamento (senão reapareceria sem prazo quando a faixa sair). Atrás de
+    /// uma ação da pessoa, o prazo só começa quando ela terminar.
+    pub fn prazo_mensagem(&self) -> Option<(u64, Duration)> {
+        self.mensagem
+            .as_ref()
+            .filter(|_| !self.mensagem_em_espera())
+            .map(|(tipo, _)| (self.id_mensagem, tipo.duracao()))
+    }
+
+    /// Fim do prazo da mensagem `id`; não fecha outra mais nova.
+    pub fn fechar_mensagem(&mut self, id: u64) {
+        if self.id_mensagem == id {
+            self.limpar_mensagem();
+        }
     }
 
     /// Aviso ao lado da escolha de sincronismo nas Preferências (F1-15),
@@ -443,14 +527,14 @@ impl EstadoUi {
                 self.ocupado = None;
                 self.incompativel = None;
             }
-            Evento::Ocupado(c) => {
-                self.ocupado = Some(c);
-                self.mensagem = None;
-            }
+            // Não mexe na mensagem: quem a limpa é a ação do usuário
+            // (`iniciar_acao`); aqui chegam também as releituras automáticas.
+            Evento::Ocupado(c) => self.ocupado = Some(c),
             Evento::Concluido { comando, resultado } => {
+                let em_espera = self.mensagem_em_espera();
                 self.ocupado = None;
                 let falhou = resultado.is_err();
-                self.mensagem = match resultado {
+                let mensagem = match resultado {
                     Ok(Desfecho::Feito)
                         if comando == Comando::RestaurarOriginal
                             && self.restauracao_usuario_pendente() =>
@@ -478,9 +562,22 @@ impl EstadoUi {
                 {
                     self.rascunho = self.preferencias_atuais();
                 }
-                if self.atualizado {
-                    // A faixa “foi atualizado” já explica; sem erro de transporte.
-                    self.mensagem = None;
+                // Com `atualizado`, a faixa “foi atualizado” já explica (sem
+                // erro de transporte). O resultado de uma releitura automática
+                // não substitui o de uma ação do usuário.
+                let automatica = comando.mensagem_sucesso().is_none();
+                if let Some((tipo, texto)) = mensagem
+                    && !self.atualizado
+                    && !(automatica && self.mensagem.is_some())
+                    // O que ainda não apareceu não some por um resultado bom.
+                    && !(em_espera && tipo != TipoMensagem::Erro)
+                {
+                    let anterior = self.id_mensagem;
+                    self.definir_mensagem(tipo, texto);
+                    if self.id_mensagem != anterior {
+                        self.mensagem_das_preferencias =
+                            matches!(comando, Comando::DefinirPreferencias(_));
+                    }
                 }
             }
         }

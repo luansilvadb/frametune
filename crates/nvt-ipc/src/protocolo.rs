@@ -147,6 +147,12 @@ pub enum Requisicao {
     },
     /// Apaga as partidas do SID chamador (v8).
     ApagarPartidas,
+    /// Estado real por regra e alvo para o SID e a sessão chamadores, sem mudar
+    /// nada (v9). Resposta [`Resposta::Mapa`], em páginas a partir de `inicio`.
+    ObterMapa {
+        #[serde(default)]
+        inicio: u32,
+    },
 }
 
 impl Requisicao {
@@ -201,6 +207,9 @@ impl Requisicao {
             Self::ListarPartidas { limite, .. } if !(1..=PARTIDAS_MAX).contains(limite) => {
                 Err(format!("limite deve estar entre 1 e {PARTIDAS_MAX}"))
             }
+            Self::ObterMapa { inicio } if *inicio > crate::INICIO_MAPA_MAX => {
+                Err(format!("inicio deve ser de 0 a {}", crate::INICIO_MAPA_MAX))
+            }
             // Sem validação de forma (ou guarda acima não acionada). Listadas
             // explicitamente para que uma variante nova exija decisão aqui.
             Self::DefinirPreferencias { .. }
@@ -216,7 +225,8 @@ impl Requisicao {
             | Self::AplicarRecomendadas
             | Self::ObterSaude
             | Self::ObterPartida { .. }
-            | Self::ApagarPartidas => Ok(()),
+            | Self::ApagarPartidas
+            | Self::ObterMapa { .. } => Ok(()),
         }
     }
 }

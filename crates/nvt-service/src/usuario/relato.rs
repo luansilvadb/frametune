@@ -61,6 +61,7 @@ impl Coordenador {
                 sid.historico.truncate(HISTORICO_POR_SID);
             })?;
             let tarefa = s.em_voo_jogo.take().expect("tarefa de jogo conferida");
+            registrar_geracao_jogo(s, &tarefa, resultados_jogo, catalogo);
             for (resultado, destino) in resultados_jogo.iter().zip(destinos) {
                 registrar_jogo(s, &tarefa, resultado, destino);
             }
@@ -76,10 +77,14 @@ impl Coordenador {
             .filter(|t| t.tarefa == referencia && s.revisao == referencia.revisao)
             .ok_or_else(desconhecida)?;
         validar_resultados(s, tarefa, resultados).map_err(invalida)?;
+        // Travada encerra: o valor divergente fica com a pessoa.
         let snapshot_concluido = tarefa.acoes == [AcaoUsuario::RestaurarSnapshot]
-            && resultados
-                .iter()
-                .all(|r| matches!(r.status, StatusMudanca::Aplicada | StatusMudanca::JaNoValor));
+            && resultados.iter().all(|r| {
+                matches!(
+                    r.status,
+                    StatusMudanca::Aplicada | StatusMudanca::JaNoValor | StatusMudanca::Travada
+                )
+            });
 
         let serial = &mut self.serial;
         transacao(&mut self.dados, &*self.armazenamento, |dados| {
@@ -100,6 +105,7 @@ impl Coordenador {
         })?;
         if snapshot_concluido {
             s.snapshot_confirmado = s.snapshot_ofertado;
+            s.limpar_windows();
         }
 
         for resultado in resultados {

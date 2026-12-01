@@ -14,6 +14,9 @@
 //!   app (gravada a cada [`Armazem::salvar`]). Sobrevive à perda de
 //!   `estado.json` e `estado.anterior.json`: na abertura, é unida à lista do
 //!   estado, para a restauração continuar encontrando esses perfis.
+//! - `proveniencia.json` — o que o app gravou em cada (perfil, setting) e o
+//!   valor de antes, gravado antes de o driver salvar (ver
+//!   [`crate::Proveniencia`]). Sobrevive à perda de `estado.json`.
 //! - `snapshot-perdido.json` — marcador gravado pelo serviço quando o
 //!   diretório de estado vai para a quarentena (ver
 //!   [`Armazem::marcar_snapshot_perdido`]). Enquanto existir, o snapshot
@@ -23,6 +26,7 @@
 //!
 //! Arquivo corrompido não prende o serviço (ver [`Armazem::abrir`]).
 
+use std::cell::Cell;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -34,6 +38,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::aviso::{Aviso, CodigoAviso, NivelAviso};
 use crate::erro::{ErroEngine, Resultado};
+use crate::proveniencia::{ConferenciaLegado, Proveniencia};
 
 /// Versão do formato de `estado.json`.
 pub const VERSAO_ESTADO: u32 = 1;
@@ -46,6 +51,7 @@ const ARQ_ESTADO_ANTERIOR: &str = "estado.anterior.json";
 const ARQ_SNAPSHOT: &str = "snapshot-original.json";
 const ARQ_PERFIS_CRIADOS: &str = "perfis-criados.json";
 const ARQ_SNAPSHOT_PERDIDO: &str = "snapshot-perdido.json";
+const ARQ_PROVENIENCIA: &str = "proveniencia.json";
 
 /// Máximo de escolhas travadas. Acima disso, travar pelo IPC é recusado com
 /// erro (o estado é relido e regravado a cada pedido).
@@ -115,7 +121,8 @@ pub enum OrigemRegistro {
     Reaplicacao { origem: Origem },
     /// Mudança manual detectada (vira escolha travada).
     Usuario,
-    /// Restauração do snapshot original.
+    /// "Desfazer tudo": volta ao valor de antes do app (na v0.5.0 e com a
+    /// proveniência desconhecida, o do snapshot original).
     Restauracao,
     /// Perfil ou aplicativo criado no DRS.
     CriacaoPerfil,
@@ -158,6 +165,42 @@ pub struct Estado {
     pub perfis_criados: Vec<PerfilCriado>,
     /// Estado original de perfis que passaram a ser geridos depois do snapshot.
     pub perfis_adicionais: Vec<ProfileSnapshot>,
+}
+
+/// [`Estado`] como vai para o disco.
+#[derive(Serialize)]
+struct EstadoGravado<'a> {
+    /// Ordem da gravação, comparável com a de `proveniencia.json`. No começo,
+    /// para aparecer também num conteúdo truncado.
+    sequencia: u64,
+    #[serde(flatten)]
+    estado: &'a Estado,
+}
+
+/// `s` (`estado.json` ou a cópia) tem a ordem da gravação? Os de antes dela
+/// (v0.5.0) não. Vale também para um conteúdo truncado; um nome de perfil igual
+/// não conta (não é chave).
+fn tem_sequencia(s: &str) -> bool {
+    s.contains("\"sequencia\":")
+}
+
+/// Alguma versão que mantém `proveniencia.json` já gravou estado em `dir`? Os
+/// arquivos da v0.5.0 não bastam. Só lê; o que não puder ser lido conta.
+pub fn gravado_no_formato_novo(dir: &Path) -> bool {
+    !matches!(ler_opcional(&dir.join(ARQ_PROVENIENCIA)), Ok(None))
+        || [ARQ_ESTADO, ARQ_ESTADO_ANTERIOR].iter().any(|a| {
+            ler_opcional(&dir.join(a)).map_or(true, |s| s.is_some_and(|s| tem_sequencia(&s)))
+        })
+}
+
+/// A ordem em que `estado.json` (conteúdo `s`) foi gravado; 0 nos antigos.
+fn sequencia_do_estado(s: &str) -> u64 {
+    #[derive(Deserialize)]
+    struct Ordem {
+        #[serde(default)]
+        sequencia: u64,
+    }
+    serde_json::from_str::<Ordem>(s).map_or(0, |o| o.sequencia)
 }
 
 impl Default for Estado {
@@ -296,6 +339,7 @@ impl Estado {
 pub struct Armazem {
     dir: Option<PathBuf>,
     pub estado: Estado,
+    pub(crate) proveniencia: Proveniencia,
     snapshot_original: Option<Snapshot>,
     /// Motivo, se `snapshot-original.json` existe mas não pôde ser lido.
     snapshot_indisponivel: Option<String>,
@@ -306,6 +350,12 @@ pub struct Armazem {
     limite_historico: usize,
     /// Detalhe do marcador `snapshot-perdido.json`, se existir.
     base_pos_quarentena: Option<String>,
+    /// A última gravação em disco falhou (ver [`Armazem::nao_gravado`]).
+    nao_gravado: Cell<bool>,
+    /// A maior ordem de gravação já usada.
+    sequencia: Cell<u64>,
+    /// `estado.json` ainda é o de uma versão sem `proveniencia.json` (v0.5.0).
+    legado: Cell<bool>,
 }
 
 impl Armazem {
@@ -322,12 +372,16 @@ impl Armazem {
         Self {
             dir: None,
             estado: Estado::default(),
+            proveniencia: Proveniencia::default(),
             snapshot_original: None,
             snapshot_indisponivel: None,
             avisos: Vec::new(),
             somente_leitura: false,
             limite_historico: LIMITE_HISTORICO_PADRAO,
             base_pos_quarentena: None,
+            nao_gravado: Cell::new(false),
+            sequencia: Cell::new(0),
+            legado: Cell::new(false),
         }
     }
 
@@ -346,12 +400,27 @@ impl Armazem {
     /// - `estado.json` ausente com `estado.anterior.json` válido (recuperação
     ///   interrompida, arquivo apagado): o estado vem da cópia, com aviso, e
     ///   é gravado na hora.
+    /// - Sem o `estado.json` em dia (ou mais antigo que a proveniência, cuja
+    ///   intenção é gravada antes) e com `proveniencia.json` válida, o estado
+    ///   esperado é reconstituído dela.
     /// - `perfis-criados.json` é unido à lista de perfis criados do estado
     ///   (sobrevive à perda das duas cópias do estado).
     /// - `snapshot-original.json` inválido: o snapshot fica **indisponível**
-    ///   ([`Armazem::snapshot_indisponivel`]), a restauração é recusada com aviso
-    ///   e o arquivo **não** é sobrescrito nem renomeado (é o único registro do
-    ///   estado original; só uma pessoa decide o que fazer com ele).
+    ///   ([`Armazem::snapshot_indisponivel`]), com aviso, e o arquivo **não** é
+    ///   sobrescrito nem renomeado (só uma pessoa decide o que fazer com ele).
+    ///   A restauração segue pela proveniência; com ela desconhecida, é
+    ///   recusada.
+    /// - `proveniencia.json` ausente (instalação de antes dele): o registro é
+    ///   semeado do estado, do snapshot e do histórico, só em memória; sem
+    ///   `estado.json` em dia de onde semear (a cópia é da gravação anterior),
+    ///   ou com ela inválida (guardada à parte), a proveniência fica
+    ///   desconhecida, com o aviso [`CodigoAviso::ProvenienciaDesconhecida`].
+    /// - `estado.json` de uma versão sem proveniência (v0.5.0) gravado depois
+    ///   de `proveniencia.json`: o estado vale, e o registro é atualizado por
+    ///   ele (`Proveniencia::migrar`) e gravado na hora.
+    /// - Migração de uma versão sem proveniência, ou `estado.json` perdido: o
+    ///   que ela pode ter gravado sem registrar é conferido com o driver (ver
+    ///   [`crate::Engine::conferir_legado`]).
     /// - `snapshot-perdido.json` presente: aviso
     ///   [`CodigoAviso::SnapshotOriginalPerdido`] (ver
     ///   [`Armazem::base_pos_quarentena`]).
@@ -396,9 +465,18 @@ impl Armazem {
         let caminho_anterior = dir.join(ARQ_ESTADO_ANTERIOR);
         // Gravar o estado já ao fim da abertura (recuperado/limpo/unido).
         let mut gravar_ja = false;
+        // O estado veio de `estado.json` (não recomeçou nem veio da cópia de
+        // segurança, que é a gravação anterior).
+        let mut estado_em_dia = true;
+        let mut sequencia_estado = 0;
+        // O estado usado é de uma versão sem proveniência (v0.5.0).
+        let mut legado = false;
+        let mut da_copia =
+            |s: String| interpretar_estado(&s).inspect(|_| legado = !tem_sequencia(&s));
         let mut estado = match ler_opcional(&caminho_estado)? {
-            None => match ler_opcional(&caminho_anterior)?.map(|s| interpretar_estado(&s)) {
+            None => match ler_opcional(&caminho_anterior)?.map(&mut da_copia) {
                 Some(Ok(e)) => {
+                    estado_em_dia = false;
                     avisos.push(Aviso::novo(
                         NivelAviso::Atencao,
                         CodigoAviso::EstadoRecuperado,
@@ -416,14 +494,22 @@ impl Armazem {
                     gravar_ja = true;
                     e
                 }
-                _ => Estado::default(),
+                _ => {
+                    estado_em_dia = false;
+                    Estado::default()
+                }
             },
             Some(s) => match interpretar_estado(&s) {
-                Ok(e) => e,
+                Ok(e) => {
+                    sequencia_estado = sequencia_do_estado(&s);
+                    legado = !tem_sequencia(&s);
+                    e
+                }
                 Err(motivo) => {
+                    estado_em_dia = false;
                     // Lida antes de renomear: se a cópia for recusada (E/S,
                     // reparse point), nada foi mexido no diretório.
-                    let anterior = ler_opcional(&caminho_anterior)?.map(|s| interpretar_estado(&s));
+                    let anterior = ler_opcional(&caminho_anterior)?.map(&mut da_copia);
                     if somente_leitura {
                         avisos.push(Aviso::novo(
                             NivelAviso::Atencao,
@@ -495,25 +581,12 @@ impl Armazem {
             gravar_ja = true;
         }
         estado.deduplicar_travadas();
-        let mut snapshot_indisponivel = None;
+        let mut snapshot_ilegivel = None;
         let snapshot_original = match ler_opcional(&dir.join(ARQ_SNAPSHOT))? {
             Some(s) => match Snapshot::from_json(&s) {
                 Ok(snap) => Some(snap),
                 Err(e) => {
-                    let motivo = format!(
-                        "{ARQ_SNAPSHOT} ilegível ({e}): snapshot original indisponível e \
-                         restauração desabilitada; o arquivo não é sobrescrito \
-                         automaticamente (confira-o ou remova-o manualmente)"
-                    );
-                    avisos.push(Aviso::novo(
-                        NivelAviso::Erro,
-                        CodigoAviso::SnapshotIndisponivel,
-                        "O snapshot original está ilegível, por isso a restauração está \
-                         desabilitada. O arquivo não é sobrescrito: confira-o ou remova-o \
-                         manualmente (a próxima aplicação captura um novo original).",
-                        Some(motivo.clone()),
-                    ));
-                    snapshot_indisponivel = Some(motivo);
+                    snapshot_ilegivel = Some(e.to_string());
                     None
                 }
             },
@@ -543,23 +616,163 @@ impl Armazem {
                 Some(format!("{ARQ_SNAPSHOT_PERDIDO}: {detalhe}")),
             ));
         }
+        let caminho_prov = dir.join(ARQ_PROVENIENCIA);
+        let lida = ler_opcional(&caminho_prov)?.map(|s| Proveniencia::interpretar(&s));
+        let mut migrada = false;
+        let sem_registro = lida.is_none();
+        let mut proveniencia = match lida {
+            // Uma versão sem este registro (v0.5.0) gravou depois dele.
+            Some(Ok(p)) if legado && estado_em_dia => {
+                migrada = true;
+                p.migrar(&estado, snapshot_original.as_ref())
+            }
+            Some(Ok(mut p)) => {
+                // Só em memória: até o próximo salvar, a fonte é ela mesma.
+                if !estado_em_dia || p.sequencia > sequencia_estado {
+                    p.reconstituir(&mut estado);
+                }
+                if legado {
+                    p.completar(&estado, snapshot_original.as_ref());
+                }
+                p
+            }
+            lida => {
+                let mut p = Proveniencia::semear(&estado, snapshot_original.as_ref());
+                // Instalação nova (nenhum arquivo) não tem o que desconhecer.
+                let ja_operou = snapshot_original.is_some()
+                    || snapshot_ilegivel.is_some()
+                    || !estado.perfis_criados.is_empty()
+                    || gravar_ja;
+                p.desconhecida |= lida.is_some()
+                    || base_pos_quarentena.is_some()
+                    || (!estado_em_dia && ja_operou);
+                // Semeada de um estado atrasado: conferida com o driver depois.
+                for e in &mut p.entradas {
+                    e.incerta = !estado_em_dia;
+                }
+                if lida.is_some() && !somente_leitura {
+                    guardar_corrompido(&caminho_prov)?;
+                    gravar_ja = true;
+                }
+                p
+            }
+        };
+        // Sem snapshot, nenhuma versão gravou no driver.
+        let gravou = snapshot_original.is_some() || snapshot_ilegivel.is_some();
+        if gravou && (legado || sem_registro || !estado_em_dia) {
+            let nova = ConferenciaLegado {
+                preferencias_incertas: !estado_em_dia,
+                duvidosa: !legado && !sem_registro,
+            };
+            let c = proveniencia.a_conferir.unwrap_or(nova);
+            proveniencia.a_conferir = Some(ConferenciaLegado {
+                preferencias_incertas: c.preferencias_incertas || nova.preferencias_incertas,
+                duvidosa: c.duvidosa && nova.duvidosa,
+            });
+        }
+        let mut snapshot_indisponivel = None;
+        if let Some(e) = snapshot_ilegivel {
+            // O registro diz o que desfazer; sem ele, só o snapshot diria.
+            let (nivel, efeito, mensagem) = if proveniencia.desconhecida {
+                (
+                    NivelAviso::Erro,
+                    " e restauração desabilitada",
+                    "O snapshot original está ilegível, por isso a restauração está \
+                     desabilitada. O arquivo não é sobrescrito: confira-o ou remova-o \
+                     manualmente (a próxima aplicação captura um novo original).",
+                )
+            } else {
+                (
+                    NivelAviso::Atencao,
+                    "",
+                    "O snapshot original está ilegível. “Desfazer tudo” continua funcionando \
+                     pelo registro do que o nv-tuner gravou. O arquivo não é sobrescrito: \
+                     confira-o ou remova-o manualmente (a próxima aplicação captura um novo \
+                     original).",
+                )
+            };
+            let motivo = format!(
+                "{ARQ_SNAPSHOT} ilegível ({e}): snapshot original indisponível{efeito}; o \
+                 arquivo não é sobrescrito automaticamente (confira-o ou remova-o manualmente)"
+            );
+            avisos.push(Aviso::novo(
+                nivel,
+                CodigoAviso::SnapshotIndisponivel,
+                mensagem,
+                Some(motivo.clone()),
+            ));
+            snapshot_indisponivel = Some(motivo);
+        }
+        // Com o snapshot ilegível, o aviso dele já diz que não há restauração.
+        if proveniencia.desconhecida && snapshot_indisponivel.is_none() {
+            avisos.push(Aviso::novo(
+                NivelAviso::Atencao,
+                CodigoAviso::ProvenienciaDesconhecida,
+                "Não se sabe ao certo quais ajustes do driver foram feitos pelo nv-tuner. \
+                 “Desfazer tudo” volta ao estado guardado na primeira aplicação e pode \
+                 incluir ajustes feitos por você depois dela.",
+                Some(format!(
+                    "{ARQ_PROVENIENCIA} incompleto: restauração pelo snapshot original"
+                )),
+            ));
+        }
+        let sequencia = Cell::new(sequencia_estado.max(proveniencia.sequencia));
         let mut a = Self {
             dir: Some(dir),
             estado,
+            proveniencia,
             snapshot_original,
             snapshot_indisponivel,
             avisos,
             somente_leitura,
             limite_historico: LIMITE_HISTORICO_PADRAO,
             base_pos_quarentena,
+            nao_gravado: Cell::new(false),
+            sequencia,
+            legado: Cell::new(legado && estado_em_dia && !migrada),
         };
         a.estado.podar_historico(a.limite_historico);
+        if a.proveniencia.duvida {
+            a.avisar_duvida();
+        }
         // Persiste já o recuperado: o `estado.json` inválido foi renomeado, e
         // sem isto a recuperação só existiria em memória.
-        if gravar_ja && !somente_leitura {
+        if (gravar_ja || migrada) && !somente_leitura {
+            // Antes do estado: "desconhecida" não pode se perder no meio, e uma
+            // queda no meio da migração a refaz sem achar nada novo.
+            if migrada {
+                a.salvar_proveniencia_com(a.estado.historico.last().cloned())?;
+            } else {
+                a.salvar_proveniencia()?;
+            }
             a.salvar()?;
         }
         Ok(a)
+    }
+
+    /// Há sinal de que a v0.5.0 rodou depois deste estado (ela religou e caiu
+    /// sem gravá-lo): o driver é conferido ao montar o motor. Só em memória.
+    pub fn marcar_legado(&mut self) {
+        if self.snapshot_original.is_some() || self.snapshot_indisponivel.is_some() {
+            let c = self.proveniencia.a_conferir.get_or_insert_default();
+            c.duvidosa = false;
+        }
+    }
+
+    /// Acrescenta o aviso de que a conferência do legado deixou dúvida.
+    pub(crate) fn avisar_duvida(&mut self) {
+        let codigo = CodigoAviso::ProvenienciaDesconhecida;
+        if self.avisos.iter().any(|a| a.codigo == codigo) {
+            return;
+        }
+        self.avisos.push(Aviso::novo(
+            NivelAviso::Atencao,
+            codigo,
+            "Uma versão anterior do nv-tuner foi interrompida, e não se sabe ao certo de quem é \
+             algum ajuste do driver. “Desfazer tudo” pode incluir um ajuste feito por você ou \
+             deixar um feito pelo nv-tuner: confira no Painel de Controle NVIDIA.",
+            Some("migração da v0.5.0: ajuste sem dono conhecido".into()),
+        ));
     }
 
     /// O snapshot original foi perdido numa quarentena do diretório de
@@ -572,6 +785,12 @@ impl Armazem {
     /// Aberto com [`Armazem::abrir_somente_leitura`]?
     pub fn somente_leitura(&self) -> bool {
         self.somente_leitura
+    }
+
+    /// A última gravação falhou: a memória sabe mais que o disco, e reabrir
+    /// dele esqueceria o que aconteceu no driver.
+    pub fn nao_gravado(&self) -> bool {
+        self.nao_gravado.get()
     }
 
     /// Diretório do estado (`None` em memória).
@@ -639,9 +858,29 @@ impl Armazem {
         Ok(true)
     }
 
-    /// Grava `estado.json` de forma atômica: temporário + `sync_all`, cópia de
-    /// segurança da versão anterior válida e `rename`.
-    pub fn salvar(&self) -> Resultado<()> {
+    /// Registro do que o app gravou no driver.
+    pub fn proveniencia(&self) -> &Proveniencia {
+        &self.proveniencia
+    }
+
+    /// Grava `proveniencia.json` de forma atômica, se mudou. Chamado antes de
+    /// o driver salvar (write-ahead): com erro aqui, o driver não é tocado.
+    pub(crate) fn salvar_proveniencia(&self) -> Resultado<()> {
+        // Um estado sem a ordem da gravação ao lado de `proveniencia.json` é
+        // sinal de ida e volta de versão: o de antes dela ganha a ordem já.
+        if self.legado.get() {
+            return self.salvar();
+        }
+        let gravada = self
+            .dir
+            .as_deref()
+            .and_then(|d| ler_opcional(&d.join(ARQ_PROVENIENCIA)).ok().flatten())
+            .and_then(|s| Proveniencia::interpretar(&s).ok());
+        self.salvar_proveniencia_com(gravada.and_then(|p| p.ultimo_historico))
+    }
+
+    /// `ultimo` = o último registro do histórico que já está em `estado.json`.
+    fn salvar_proveniencia_com(&self, ultimo: Option<RegistroHistorico>) -> Resultado<()> {
         let Some(dir) = &self.dir else {
             return Ok(());
         };
@@ -649,8 +888,61 @@ impl Armazem {
             return Err(ErroEngine::SomenteLeitura);
         }
         fs::create_dir_all(dir).map_err(io)?;
-        let json = serde_json::to_string_pretty(&self.estado)
-            .map_err(|e| ErroEngine::Json(e.to_string()))?;
+        let r = self.gravar_proveniencia(dir, self.sequencia.get() + 1, ultimo);
+        match &r {
+            Ok(()) => self.sequencia.set(self.sequencia.get() + 1),
+            Err(_) => self.nao_gravado.set(true),
+        }
+        r
+    }
+
+    fn gravar_proveniencia(
+        &self,
+        dir: &Path,
+        sequencia: u64,
+        ultimo: Option<RegistroHistorico>,
+    ) -> Resultado<()> {
+        let mut p = self.proveniencia.com_esperados(&self.estado);
+        p.ultimo_historico = ultimo;
+        // Só a ordem mudou: não regrava.
+        if let Ok(Some(s)) = ler_opcional(&dir.join(ARQ_PROVENIENCIA))
+            && let Ok(atual) = Proveniencia::interpretar(&s)
+        {
+            p.sequencia = atual.sequencia;
+            if p == atual {
+                return Ok(());
+            }
+        }
+        p.sequencia = sequencia;
+        let json = serde_json::to_string_pretty(&p).map_err(|e| ErroEngine::Json(e.to_string()))?;
+        gravar_se_mudou(dir, ARQ_PROVENIENCIA, &json)
+    }
+
+    /// Grava `estado.json` de forma atômica: temporário + `sync_all`, cópia de
+    /// segurança da versão anterior válida e `rename`. A proveniência vai
+    /// depois: as intenções já foram gravadas antes do driver, e uma entrada
+    /// só some depois que o estado esperado deixou de citá-la.
+    pub fn salvar(&self) -> Resultado<()> {
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        if self.somente_leitura {
+            return Err(ErroEngine::SomenteLeitura);
+        }
+        let r = self.gravar_tudo(dir);
+        self.nao_gravado.set(r.is_err());
+        r
+    }
+
+    fn gravar_tudo(&self, dir: &Path) -> Resultado<()> {
+        fs::create_dir_all(dir).map_err(io)?;
+        let sequencia = self.sequencia.get() + 1;
+        let estado = EstadoGravado {
+            sequencia,
+            estado: &self.estado,
+        };
+        let json =
+            serde_json::to_string_pretty(&estado).map_err(|e| ErroEngine::Json(e.to_string()))?;
         let tmp = dir.join(format!("{ARQ_ESTADO}.tmp"));
         gravar_duravel(&tmp, json.as_bytes())?;
         let destino = dir.join(ARQ_ESTADO);
@@ -662,19 +954,28 @@ impl Armazem {
             fs::rename(&anterior_tmp, dir.join(ARQ_ESTADO_ANTERIOR)).map_err(io)?;
         }
         fs::rename(&tmp, destino).map_err(io)?;
+        self.sequencia.set(sequencia);
+        self.legado.set(false);
         // Cópia redundante dos perfis criados (ver o módulo): só é regravada
         // quando muda. Nunca encolhe por causa de um estado perdido, porque a
         // abertura já uniu a cópia à lista do estado.
         let lista = serde_json::to_string_pretty(&self.estado.perfis_criados)
             .map_err(|e| ErroEngine::Json(e.to_string()))?;
-        let caminho = dir.join(ARQ_PERFIS_CRIADOS);
-        if ler_opcional(&caminho).ok().flatten().as_deref() != Some(lista.as_str()) {
-            let tmp = dir.join(format!("{ARQ_PERFIS_CRIADOS}.tmp"));
-            gravar_duravel(&tmp, lista.as_bytes())?;
-            fs::rename(&tmp, caminho).map_err(io)?;
-        }
-        Ok(())
+        gravar_se_mudou(dir, ARQ_PERFIS_CRIADOS, &lista)?;
+        self.gravar_proveniencia(dir, sequencia, self.estado.historico.last().cloned())
     }
+}
+
+/// Troca o arquivo `nome` de `dir` por `conteudo` (temporário durável e
+/// `rename`), se for outro.
+fn gravar_se_mudou(dir: &Path, nome: &str, conteudo: &str) -> Resultado<()> {
+    let caminho = dir.join(nome);
+    if ler_opcional(&caminho).ok().flatten().as_deref() == Some(conteudo) {
+        return Ok(());
+    }
+    let tmp = dir.join(format!("{nome}.tmp"));
+    gravar_duravel(&tmp, conteudo.as_bytes())?;
+    fs::rename(&tmp, caminho).map_err(io)
 }
 
 /// Grava e força para o disco antes de qualquer `rename`. O temporário é
@@ -810,5 +1111,28 @@ mod testes {
     fn iso_conhecida() {
         assert_eq!(iso8601_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso8601_utc(1_764_078_300), "2025-11-25T13:45:00Z");
+    }
+
+    #[test]
+    fn marca_do_formato_novo_e_so_a_chave() {
+        let estado = Estado {
+            perfis_criados: vec![PerfilCriado {
+                nome: "sequencia".into(),
+                exe: "x.exe".into(),
+            }],
+            ..Estado::default()
+        };
+        let v050 = serde_json::to_string_pretty(&estado).unwrap();
+        assert!(v050.contains("\"sequencia\"") && !tem_sequencia(&v050));
+        let gravado = EstadoGravado {
+            sequencia: 1,
+            estado: &estado,
+        };
+        for s in [
+            serde_json::to_string(&gravado).unwrap(),
+            serde_json::to_string_pretty(&gravado).unwrap(),
+        ] {
+            assert!(tem_sequencia(&s) && tem_sequencia(&s[..20]), "{s}");
+        }
     }
 }

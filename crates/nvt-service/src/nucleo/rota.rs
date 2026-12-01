@@ -22,6 +22,9 @@ pub(crate) enum Rota {
     /// (`crate::recomendadas::aplicar`); sem coordenador cai no núcleo, que
     /// recusa.
     Recomendadas,
+    /// Só leitura, por `&self` (`crate::laco::Integracao::mapa`): não pega a
+    /// trava, não renova o motor e não mexe em agendamentos.
+    Mapa,
     /// Núcleo com driver ([`super::Nucleo::tratar`]) ou o atendimento sem
     /// driver (`crate::laco::tratar_sem_driver`).
     Nucleo,
@@ -42,6 +45,7 @@ pub(crate) fn rota(req: &Requisicao) -> Rota {
         | Requisicao::ReverterConfigJogo { .. }
         | Requisicao::MarcarAtualizacaoVista { .. } => Rota::Usuario,
         Requisicao::AplicarRecomendadas => Rota::Recomendadas,
+        Requisicao::ObterMapa { .. } => Rota::Mapa,
         Requisicao::ObterEstado
         | Requisicao::ObterPlano
         | Requisicao::AplicarAgora
@@ -56,7 +60,7 @@ pub(crate) fn rota(req: &Requisicao) -> Rota {
 
 /// A requisição pega a trava do ciclo DRS (`Exclusao::ciclo_drs`)?
 pub(crate) fn usa_trava_drs(req: &Requisicao) -> bool {
-    !matches!(rota(req), Rota::Saude | Rota::Atualizacao)
+    !matches!(rota(req), Rota::Saude | Rota::Atualizacao | Rota::Mapa)
 }
 
 /// Grava no caminho **com driver**: em modo somente leitura o núcleo recusa
@@ -90,7 +94,8 @@ pub(crate) fn grava_com_driver(req: &Requisicao) -> bool {
         | Requisicao::MarcarInicioVisto { .. }
         | Requisicao::ListarPartidas { .. }
         | Requisicao::ObterPartida { .. }
-        | Requisicao::ApagarPartidas => false,
+        | Requisicao::ApagarPartidas
+        | Requisicao::ObterMapa { .. } => false,
     }
 }
 
@@ -119,6 +124,7 @@ pub(crate) fn grava_sem_driver(req: &Requisicao) -> bool {
         | Requisicao::MarcarInicioVisto { .. }
         | Requisicao::ListarPartidas { .. }
         | Requisicao::ObterPartida { .. }
-        | Requisicao::ApagarPartidas => false,
+        | Requisicao::ApagarPartidas
+        | Requisicao::ObterMapa { .. } => false,
     }
 }

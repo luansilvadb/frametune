@@ -131,6 +131,8 @@ fn estado(c: &Coordenador, id: &IdentidadeCliente, agora: Instant) -> EstadoAgen
         adiamento: None,
         atualizacao: Default::default(),
         autonomia_pausada: false,
+        motivo_pausa: None,
+        restauracao: None,
     });
     c.projetar(id, &mut r, 0, agora);
     let Resposta::Estado(e) = r else {
@@ -662,6 +664,8 @@ fn nao_vista_projetada(
         adiamento: None,
         atualizacao: e.clone(),
         autonomia_pausada: false,
+        motivo_pausa: None,
+        restauracao: None,
     });
     c.projetar(id, &mut r, 0, Instant::now());
     let Resposta::Estado(estado) = r else {
@@ -1692,3 +1696,6 @@ fn relato_so_de_saude_sem_tarefa_em_voo() {
     assert_eq!(c.tratar(&id, &req, agora, 12), Some(Resposta::Ok));
     assert_eq!(saude_de(&c, &id, &maquina, agora).inicializacao.len(), 1);
 }
+
+#[path = "usuario_mapa_testes.rs"]
+mod mapa;

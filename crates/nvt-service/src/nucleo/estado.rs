@@ -35,26 +35,46 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         portao: Portao,
     ) -> Resultado<Self> {
         let mut avisos_estado = Vec::new();
-        let armazem = match &dir {
+        // Antes do estado do motor: a marca do formato novo nunca fica sem ele.
+        let servico = match &dir {
+            Some(d) => abrir_servico(d, &cfg, None, &mut avisos_estado),
+            None => EstadoServico::default(),
+        };
+        let mut armazem = match &dir {
             Some(d) => abrir_armazem(d, &cfg, &mut avisos_estado)?,
             None => Armazem::em_memoria(),
         };
+        let da_v050 = dir.as_deref().filter(|d| servico_da_v050(d));
+        if da_v050.is_some() {
+            armazem.marcar_legado();
+        }
         let engine = Engine::new(fabrica()?, armazem)?.com_portao(portao.clone());
-        let servico = EstadoServico::carregar(dir.as_deref());
+        if let Some(d) = da_v050
+            && !cfg.somente_leitura
+        {
+            // O sinal só sai depois de a conferência estar garantida em disco.
+            let feito = engine.armazem().salvar();
+            if let Err(e) = feito.and_then(|()| servico.salvar(d).map_err(erro_io)) {
+                warn!("migração da v0.5.0 ainda não gravada: {e}");
+            }
+        }
         // Restauração adiada antes de o serviço parar: volta a ser a ação
         // pendente, reavaliada já (nunca em somente leitura).
         let pendente = servico
             .restauracao_pendente_desde_unix
             .filter(|_| !cfg.somente_leitura)
-            .map(|desde_unix| Pendente {
-                acao: AcaoPendente::RestaurarOriginal,
-                adiamento: Adiamento {
-                    processos: Vec::new(),
-                    desde_unix,
-                    lista_indisponivel: false,
-                },
-                tentativas: 0,
-                ultimo_erro: None,
+            .map(|desde_unix| {
+                let falha = servico.restauracao_falha.as_ref();
+                Pendente {
+                    acao: AcaoPendente::RestaurarOriginal,
+                    adiamento: Adiamento {
+                        processos: Vec::new(),
+                        desde_unix,
+                        lista_indisponivel: false,
+                    },
+                    tentativas: falha.map_or(0, |f| f.tentativas),
+                    ultimo_erro: falha.map(|f| f.motivo.clone()),
+                }
             });
         let proxima_reavaliacao = pendente.as_ref().map(|_| agora);
         Ok(Self {
@@ -69,6 +89,9 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             servico,
             dir,
             jogos: Vec::new(),
+            varrido_unix: None,
+            lido_unix: agora_unix(),
+            falhas: BTreeMap::new(),
             alertas: Vec::new(),
             avisos_estado,
             erros_aplicacao: Vec::new(),
@@ -106,6 +129,18 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         &self.alertas
     }
 
+    /// Tudo o que está marcado para depois.
+    #[cfg(test)]
+    pub(crate) fn agendamentos(&self) -> impl PartialEq + use<'a, S> {
+        (
+            self.proxima_verificacao,
+            self.proxima_varredura,
+            self.proxima_reavaliacao,
+            self.mudanca_pendente,
+            self.pendente.clone(),
+        )
+    }
+
     /// O serviço pode gravar (não está em modo somente leitura)?
     pub fn pode_gravar(&self) -> bool {
         !self.cfg.somente_leitura
@@ -116,8 +151,7 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         self.pode_gravar() && !self.servico.autonomia_pausada
     }
 
-    /// Relê o driver (sessão nova) e o estado em disco, que pode ter sido
-    /// alterado por `nvt-service apply`/`restore-original` em outro processo.
+    /// Regras experimentais do driver aceitas pela sessão de console.
     pub(crate) fn definir_aceites_drs(&mut self, aceites: BTreeSet<String>) {
         self.aceites_drs = aceites;
     }
@@ -131,6 +165,49 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
     pub(crate) fn preferencias(&self) -> Preferences {
         self.engine.estado().preferencias.clone()
     }
+}
+
+/// Abre o estado do serviço. Sem registro ainda, recuperado da cópia ou
+/// perdido: já sai gravado (nunca em somente leitura), para a próxima abertura
+/// não depender do que faltou. Ao iniciar (sem `memoria`), a cópia que outra
+/// versão deixou para trás é refeita. `memoria` = o que este processo já sabia:
+/// vale mais que o padrão ou o "perdido".
+pub(super) fn abrir_servico(
+    dir: &Path,
+    cfg: &Config,
+    memoria: Option<&EstadoServico>,
+    avisos: &mut Vec<Aviso>,
+) -> EstadoServico {
+    let (lido, leitura) = EstadoServico::ler(dir);
+    let servico = match (&leitura, memoria) {
+        (LeituraServico::EmDia, _) => {
+            if !cfg.somente_leitura && memoria.is_none() {
+                lido.sincronizar_copia(dir);
+            }
+            return lido;
+        }
+        (LeituraServico::Nova | LeituraServico::Perdido(_), Some(m)) => m.clone(),
+        _ => lido,
+    };
+    match &leitura {
+        LeituraServico::Perdido(motivo) if memoria.is_none() => {
+            error!("servico.json {motivo} e sem cópia: ajustes automáticos pausados");
+        }
+        LeituraServico::Copia(motivo) | LeituraServico::Perdido(motivo) => {
+            warn!("servico.json {motivo}: recuperado");
+            let a = Aviso::estado_servico_recuperado(motivo, agora_unix());
+            if !avisos.iter().any(|x| x.codigo == a.codigo) {
+                avisos.push(a);
+            }
+        }
+        LeituraServico::EmDia | LeituraServico::Nova => {}
+    }
+    if !cfg.somente_leitura
+        && let Err(e) = servico.salvar(dir)
+    {
+        error!("falha ao gravar servico.json: {e}");
+    }
+    servico
 }
 
 /// Abre o armazém e acumula os avisos novos em `acumulados` (registrando no
@@ -151,6 +228,12 @@ pub(super) fn abrir_armazem(
     } else {
         Armazem::abrir(dir)?
     };
+    acumular_avisos(&armazem, acumulados);
+    Ok(armazem)
+}
+
+/// Junta os avisos novos do armazém, registrando-os no log.
+pub(super) fn acumular_avisos(armazem: &Armazem, acumulados: &mut Vec<Aviso>) {
     let novos = avisos_do_armazem(
         armazem.avisos(),
         armazem.snapshot_indisponivel(),
@@ -178,5 +261,19 @@ pub(super) fn abrir_armazem(
     if estado_recuperado && !armazem.somente_leitura() {
         info!("estado recuperado gravado em estado.json");
     }
-    Ok(armazem)
+}
+
+/// `servico.json` foi gravado pela v0.5.0, que não tinha a causa da pausa?
+fn servico_da_v050(dir: &Path) -> bool {
+    let arq = crate::diretorio::abrir_sem_reparse(
+        &dir.join(ARQ_SERVICO),
+        fs::OpenOptions::new().read(true),
+    );
+    arq.ok()
+        .and_then(|f| serde_json::from_reader::<_, serde_json::Value>(f).ok())
+        .is_some_and(|v| v.is_object() && v.get("motivo_pausa").is_none())
+}
+
+fn erro_io(e: std::io::Error) -> ErroEngine {
+    ErroEngine::Io(e.to_string())
 }

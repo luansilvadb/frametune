@@ -55,6 +55,10 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# Par real agente + coordenador (usuario_par_testes.rs).
+nvt-agente = { path = "../nvt-agente" }
+nvt-detect.workspace = true
+nvt-jogocfg = { path = "../nvt-jogocfg" }
 minisign.workspace = true
 
 [build-dependencies]

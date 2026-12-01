@@ -100,6 +100,8 @@ pub(crate) struct Destino {
     pub antes_gestao: Option<ValorLido>,
     pub esperado: Option<ValorLido>,
     pub travado: bool,
+    /// Gravação interrompida com valor divergente (e a geração dela): nenhuma
+    /// restauração sobrescreve o valor, que só sai daqui se voltar ao snapshot.
     #[serde(default)]
     pub bloquear_snapshot_ate: Option<u64>,
     pub intencao: Option<Intencao>,

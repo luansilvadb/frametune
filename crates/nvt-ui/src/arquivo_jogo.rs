@@ -5,7 +5,7 @@
 
 use nvt_ipc::{
     ArquivoJogoUi, DestinoJogoIpc, EstadoBackup, Jogo, MotivoNaoAplicada, MudancaArquivoJogo,
-    OrientacaoConfigJogo, ValorJogoIpc,
+    OrientacaoConfigJogo, StatusMudanca, ValorJogoIpc,
 };
 
 use crate::textos;
@@ -161,6 +161,19 @@ pub fn destino_reverter(a: &ArquivoJogoUi, setting: &str) -> Option<DestinoJogoI
         instancia: a.instancia.clone(),
     };
     d.validar().is_ok().then_some(d)
+}
+
+/// Botão Reverter da mudança: o destino e se dá para clicar agora. Decisão
+/// única da renderização e do teste de alcance (`ui/travas.rs`).
+pub fn reverter(
+    ui: &crate::modelo::EstadoUi,
+    a: &ArquivoJogoUi,
+    m: &MudancaArquivoJogo,
+) -> Option<(DestinoJogoIpc, bool)> {
+    let destino = (m.status == StatusMudanca::Aplicada)
+        .then(|| destino_reverter(a, &m.setting))
+        .flatten()?;
+    Some((destino, ui.pode_escrever()))
 }
 
 #[cfg(test)]

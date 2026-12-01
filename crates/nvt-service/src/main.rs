@@ -11,6 +11,7 @@ mod atualizacao;
 mod diretorio;
 mod laco;
 mod logs;
+mod mapa;
 mod nomes;
 mod nucleo;
 mod partidas;
@@ -25,6 +26,14 @@ mod vigia;
 mod teste_util;
 #[cfg(test)]
 mod testes;
+#[cfg(test)]
+mod testes_desfazer;
+#[cfg(test)]
+mod testes_legado;
+#[cfg(test)]
+mod testes_mapa;
+#[cfg(test)]
+mod testes_proveniencia;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -79,6 +88,8 @@ enum Comando {
     DryRun,
     /// Somente leitura: driver, GPU, capacidades, jogos e conformidade.
     Status,
+    /// Somente leitura: tudo o que o app faz e o que está valendo neste PC.
+    Mapa(mapa::Opcoes),
     /// Aplica o plano agora (exige administrador) e reativa a autonomia.
     Apply {
         /// Confirma a gravação no driver.
@@ -221,6 +232,14 @@ fn rodar_servico(cli: &Cli) -> ExitCode {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // Antes de tudo: não abre log nem driver e não grava nada.
+    if let Some(Comando::Mapa(op)) = &cli.comando {
+        let dir = cli
+            .estado_dir
+            .clone()
+            .unwrap_or_else(Armazem::diretorio_padrao);
+        return mapa::executar(op, &normalizar_pipe(&cli.pipe), &dir);
+    }
     logs::registrar_panicos();
     if diretorio::processo_privilegiado()
         && let Err(e) = diretorio::definir_dono_padrao()
@@ -237,6 +256,7 @@ fn main() -> ExitCode {
         Some(Comando::Run { sem_vigia }) => rodar_console(&cli, *sem_vigia),
         Some(Comando::Status) => relatorio::status(&dir, &normalizar_pipe(&cli.pipe)),
         Some(Comando::DryRun) => relatorio::dry_run(&dir),
+        Some(Comando::Mapa(op)) => mapa::executar(op, &normalizar_pipe(&cli.pipe), &dir),
         Some(Comando::PrepareStateDir) => {
             if !diretorio::processo_privilegiado() {
                 eprintln!("Recusado: preparar o diretório de estado exige administrador.");

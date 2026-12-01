@@ -30,11 +30,15 @@ pub enum CodigoAviso {
     EstadoRecuperado,
     /// Sem cópia válida: o estado recomeçou limpo.
     EstadoReiniciado,
-    /// `snapshot-original.json` ilegível: restauração desabilitada.
+    /// `snapshot-original.json` ilegível: a restauração depende só da
+    /// proveniência (desconhecida = desabilitada, nível [`NivelAviso::Erro`]).
     SnapshotIndisponivel,
     /// O diretório de estado foi posto em quarentena e o snapshot original
     /// ficou lá: o snapshot atual (ou o próximo) é só uma base pós-quarentena.
     SnapshotOriginalPerdido,
+    /// O registro do que o app gravou no driver pode estar incompleto: a
+    /// restauração usa o snapshot original.
+    ProvenienciaDesconhecida,
 }
 
 impl CodigoAviso {
@@ -46,6 +50,7 @@ impl CodigoAviso {
             Self::EstadoReiniciado => "estado_reiniciado",
             Self::SnapshotIndisponivel => "snapshot_indisponivel",
             Self::SnapshotOriginalPerdido => "snapshot_original_perdido",
+            Self::ProvenienciaDesconhecida => "proveniencia_desconhecida",
         }
     }
 }

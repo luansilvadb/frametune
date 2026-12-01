@@ -99,7 +99,6 @@ pub(super) fn arquivo(
 ) -> Option<Div> {
     let c = j.config_jogo.as_ref()?;
     let tema = cx.theme();
-    let pode = janela.ui.pode_escrever();
     let sub = |s: String| legenda(s, tema);
     let mut v = v_flex().gap(px(tema::ESP_2));
     for (k, a) in c.arquivos.iter().enumerate() {
@@ -120,9 +119,6 @@ pub(super) fn arquivo(
                 d.child(sub(aj::SEM_MUDANCAS_ARQUIVO.into()))
             });
         for (n, m) in a.mudancas.iter().enumerate() {
-            let destino = (m.status == StatusMudanca::Aplicada)
-                .then(|| aj::destino_reverter(a, &m.setting))
-                .flatten();
             let mut l = h_flex().gap(px(tema::ESP_3)).justify_between().child(
                 div()
                     .text_size(px(tema::TAM_CORPO))
@@ -130,7 +126,7 @@ pub(super) fn arquivo(
                     .min_w_0()
                     .child(aj::linha_mudanca(m)),
             );
-            if let Some(destino) = destino {
+            if let Some((destino, pode)) = aj::reverter(&janela.ui, a, m) {
                 l = l.child(
                     tema::botao_compacto(("reverter-jogo", i * 10_000 + k * 100 + n))
                         .outline()

@@ -1,6 +1,7 @@
 //! Testes da tela Início.
 
 use super::*;
+use crate::modelo::painel::DesfazerPendente;
 use crate::modelo::{Saude, TipoSinal, veredito};
 use core::prelude::v1::test;
 
@@ -223,6 +224,7 @@ fn servico_iniciando_ou_sem_resposta_mostra_diagnostico_sem_acoes() {
             Botoes {
                 aplicar: None,
                 desfazer: false,
+                desfazer_pausado: false,
                 voltar: false
             }
         );
@@ -362,4 +364,291 @@ fn textos_novos_sem_sigla_e_curtos() {
         assert!(s.chars().all(|c| (c as u32) < 0x2600), "{s:?}");
         assert!(!s.contains("serviço"), "{s:?}");
     }
+}
+
+fn incompleto(falhas: u32) -> RespostaInicio {
+    RespostaInicio::DesfazerIncompleto(nvt_ipc::FalhaRestauracao {
+        desfeitos: 1,
+        falhas,
+        motivo: "NvAPI_DRS_SaveSettings".into(),
+        tentativas: 1,
+        esgotada: false,
+        quando_unix: 1,
+    })
+}
+
+#[test]
+fn reset_externo_diz_o_que_houve() {
+    let texto = t::veredito(&Veredito::AjustesDesligados(Desligado::ResetExterno));
+    assert_eq!(texto.titulo, "Os ajustes estão desligados");
+    assert_eq!(
+        texto.frase,
+        "As configurações da NVIDIA foram restauradas fora do nv-tuner. \
+         Ligue a otimização para ajustar de novo."
+    );
+    assert!(!texto.frase.contains("Você pediu"));
+}
+
+#[test]
+fn desfazer_com_falha_diz_quantos_e_que_continua() {
+    for (n, frase) in [
+        (
+            0,
+            "Ainda não conseguimos desfazer os ajustes. O nv-tuner continua tentando.",
+        ),
+        (
+            1,
+            "1 ajuste ainda não voltou. O nv-tuner continua tentando.",
+        ),
+        (
+            3,
+            "3 ajustes ainda não voltaram. O nv-tuner continua tentando.",
+        ),
+    ] {
+        let texto = t::veredito(&Veredito::DesfazerIncompleto { falhas: n });
+        assert_eq!(texto.titulo, "Nem tudo foi desfeito");
+        assert_eq!(texto.frase, frase);
+        assert_eq!(
+            texto_resultado(AcaoInicio::DesfazerTudo, &Ok(incompleto(n))),
+            (Tom::Erro, format!("Nem tudo foi desfeito. {frase}")),
+            "a resposta imediata diz o mesmo, sem o motivo técnico"
+        );
+    }
+}
+
+#[test]
+fn desfazer_com_agente_pendente_nao_diz_que_tudo_voltou() {
+    let (tom, texto) = texto_resultado(
+        AcaoInicio::DesfazerTudo,
+        &Ok(RespostaInicio::DesfeitoNoDriver),
+    );
+    assert_eq!(tom, Tom::Sucesso);
+    assert_eq!(
+        texto,
+        "Os ajustes da placa de vídeo já voltaram. O restante termina sozinho."
+    );
+    assert_eq!(
+        t::veredito(&Veredito::AjustesDesligados(Desligado::Desfazendo)).frase,
+        "Você pediu para desfazer tudo. O restante termina sozinho."
+    );
+}
+
+#[test]
+fn desfazer_adiado_mostra_a_espera() {
+    let texto = t::veredito(&Veredito::DesfazerEsperandoJogo);
+    assert_eq!(texto.titulo, "Há mudanças esperando o jogo fechar");
+    assert_eq!(
+        texto.frase,
+        "Tudo volta a ser como era quando o jogo fechar."
+    );
+}
+
+#[test]
+fn religar_com_desfazer_pendente_nao_liga_por_otimismo() {
+    let mut e = EstadoInicio::default();
+    let a = AcaoInicio::VoltarAAjustar;
+    assert_eq!(e.concluir(a, &Ok(RespostaInicio::DesfazerAntes)), None);
+    assert_eq!(
+        e.resultado,
+        Some((
+            Tom::Informacao,
+            "Primeiro, os ajustes serão desfeitos quando o jogo fechar. Depois, ligue de novo."
+                .into()
+        ))
+    );
+    assert_eq!(e.concluir(a, &Err(FalhaInicio::Outra("erro".into()))), None);
+    assert_eq!(e.resultado, Some((Tom::Erro, "erro".into())));
+}
+
+#[test]
+fn interruptor_acessivel_mesmo_com_plano_vazio() {
+    let vazio = Fatos {
+        plano_com_mudancas: false,
+        ajustes_desligados: true,
+        ..pronto()
+    };
+    for f in [
+        Fatos {
+            reset_externo: true,
+            ..vazio.clone()
+        },
+        Fatos {
+            reset_externo: true,
+            placa_nvidia: Some(false),
+            ..vazio.clone()
+        },
+        Fatos {
+            desfazer: Some(DesfazerPendente::Incompleto { falhas: 0 }),
+            ..vazio.clone()
+        },
+        Fatos {
+            desfazer: Some(DesfazerPendente::Incompleto { falhas: 2 }),
+            placa_nvidia: Some(false),
+            ..vazio.clone()
+        },
+        Fatos {
+            desfazer: Some(DesfazerPendente::EsperandoJogo),
+            esperando_jogo: true,
+            ..vazio.clone()
+        },
+    ] {
+        let b = botoes(&veredito(&f, None), &f);
+        assert!(b.voltar && !b.desfazer && b.aplicar.is_none(), "{f:?}");
+    }
+}
+
+/// Pausado por reset externo ou estado perdido, e só nesses: dá para desfazer
+/// sem religar (e regravar) antes.
+#[test]
+fn desfazer_ao_lado_do_interruptor_so_pausado_sem_desfazer() {
+    use nvt_ipc::MotivoPausa;
+    let botoes_com = |mudar: &dyn Fn(&mut nvt_ipc::Estado)| {
+        let mut ui = crate::modelo::EstadoUi::new();
+        ui.aplicar(crate::modelo::Evento::Servico(crate::demonstracao::dados(
+            crate::demonstracao::Cenario::Desligado,
+        )));
+        mudar(ui.dados.estado.as_mut().unwrap());
+        let f = Fatos::de_ui(&ui, false);
+        botoes(&veredito(&f, None), &f)
+    };
+    for motivo in [MotivoPausa::ResetExterno, MotivoPausa::EstadoPerdido] {
+        for gpu_legivel in [true, false] {
+            let b = botoes_com(&|e| {
+                e.motivo_pausa = Some(motivo);
+                if !gpu_legivel {
+                    e.gpu = None;
+                }
+            });
+            assert!(
+                b.desfazer_pausado && b.voltar && !b.desfazer,
+                "{motivo:?}, driver legível: {gpu_legivel}"
+            );
+        }
+        // Já pedido: não oferece de novo.
+        let b = botoes_com(&|e| {
+            e.motivo_pausa = Some(motivo);
+            e.restauracao = Some(nvt_ipc::RestauracaoPendente {
+                desde_unix: 1,
+                falha: None,
+            });
+        });
+        assert!(!b.desfazer_pausado, "{motivo:?} com Desfazer pendente");
+    }
+    let f = pronto();
+    for v in [
+        Veredito::Verificando,
+        Veredito::Iniciando,
+        Veredito::Indisponivel(MotivoIndisponivel::ServicoAusente),
+        Veredito::SemPlacaNvidia,
+        Veredito::AjustesDesligados(Desligado::Desfeito),
+        Veredito::AjustesDesligados(Desligado::Desfazendo),
+        Veredito::DesfazerEsperandoJogo,
+        Veredito::DesfazerIncompleto { falhas: 1 },
+        Veredito::EsperandoJogo,
+        Veredito::Piorou(TipoSinal::EspacoLivre),
+        Veredito::Melhorias { quantidade: 1 },
+        Veredito::Otimizado,
+        Veredito::NadaAFazer,
+    ] {
+        assert!(!botoes(&v, &f).desfazer_pausado, "{v:?}");
+    }
+}
+
+/// O botão usa a mesma confirmação do interruptor e o rótulo já existente.
+#[test]
+fn botao_desfazer_pausado_pede_a_confirmacao() {
+    let fonte = include_str!("../inicio.rs").replace("\r\n", "\n");
+    let i = fonte
+        .find("fn botao_desfazer_pausado(")
+        .expect("o botão existe");
+    let corpo = &fonte[i..i + fonte[i..].find("\n}\n").unwrap()];
+    assert!(corpo.contains("t::BOTAO_DESFAZER_TUDO"));
+    assert!(corpo.contains("abrir_confirmacao(window, cx)"));
+    assert!(!corpo.contains("executar("), "nada sem confirmação");
+}
+
+/// Snapshot ilegível não tira o "Desfazer tudo": quem decide é o serviço.
+#[test]
+fn snapshot_ilegivel_nao_bloqueia_o_desfazer() {
+    let mut d = crate::demonstracao::dados(crate::demonstracao::Cenario::Otimizado);
+    let e = d.estado.as_mut().unwrap();
+    e.avisos = vec![nvt_ipc::Aviso::snapshot_indisponivel("x", 1)];
+    assert!(e.restauracao_bloqueada().is_some());
+    let mut ui = crate::modelo::EstadoUi::new();
+    ui.aplicar(crate::modelo::Evento::Servico(d));
+    assert!(ui.pode_executar(&crate::modelo::Comando::RestaurarOriginal));
+    let f = Fatos::de_ui(&ui, false);
+    assert!(botoes(&veredito(&f, None), &f).desfazer);
+}
+
+/// A antecipação mostra o mesmo veredito que o serviço vai confirmar.
+#[test]
+fn estado_antecipado_bate_com_a_resposta() {
+    use crate::demonstracao::Cenario;
+    let depois = |c: Cenario, pausada: bool, r: RespostaInicio| {
+        let mut ui = crate::modelo::EstadoUi::new();
+        ui.aplicar(crate::modelo::Evento::Servico(crate::demonstracao::dados(
+            c,
+        )));
+        antecipar_pausa(ui.dados.estado.as_mut().unwrap(), pausada, &r);
+        veredito(&Fatos::de_ui(&ui, false), None)
+    };
+    let feito = |adiada| RespostaInicio::Feito { aceitas: 0, adiada };
+    for (c, pausada, r, esperado) in [
+        (
+            Cenario::Otimizado,
+            true,
+            feito(false),
+            Veredito::AjustesDesligados(Desligado::Desfeito),
+        ),
+        (
+            Cenario::Otimizado,
+            true,
+            RespostaInicio::DesfeitoNoDriver,
+            Veredito::AjustesDesligados(Desligado::Desfazendo),
+        ),
+        (
+            Cenario::Otimizado,
+            true,
+            incompleto(2),
+            Veredito::DesfazerIncompleto { falhas: 2 },
+        ),
+        (
+            Cenario::JogoAberto,
+            true,
+            feito(true),
+            Veredito::DesfazerEsperandoJogo,
+        ),
+        (
+            Cenario::ResetExterno,
+            false,
+            feito(false),
+            Veredito::Otimizado,
+        ),
+        (
+            Cenario::DesfazerIncompleto,
+            false,
+            feito(false),
+            Veredito::Otimizado,
+        ),
+    ] {
+        assert_eq!(depois(c, pausada, r), esperado, "{c:?}");
+    }
+}
+
+#[test]
+fn painel_mostra_o_estado_com_os_ajustes_parados() {
+    let titulo = |v: Veredito| {
+        let texto = t::veredito(&v).titulo;
+        titulo_painel(&v, &texto, Some("Placa")).to_owned()
+    };
+    assert_eq!(titulo(Veredito::Otimizado), "Placa");
+    assert_eq!(
+        titulo(Veredito::DesfazerIncompleto { falhas: 1 }),
+        "Nem tudo foi desfeito"
+    );
+    assert_eq!(
+        titulo(Veredito::AjustesDesligados(Desligado::ResetExterno)),
+        "Os ajustes estão desligados"
+    );
 }

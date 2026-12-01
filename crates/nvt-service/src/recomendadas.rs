@@ -13,7 +13,9 @@
 //! Todos os aceites vão numa única gravação de `usuarios.json` (tudo ou nada);
 //! se ela falha, nada é aplicado. Depois, a aplicação passa pelo mesmo caminho
 //! de `AplicarAgora` (portão do motor): com jogo aberto, os aceites ficam
-//! gravados e a resposta sai com `adiada: true`.
+//! gravados e a resposta sai com `adiada: true`. Com os ajustes pausados por
+//! reset externo (P23) ou por registro do serviço perdido, os aceites ficam
+//! gravados, nada é aplicado e a resposta é um erro.
 //!
 //! "Desfazer tudo" (`RestaurarOriginal`) não mexe nos aceites (Q9/D7); a UI
 //! pede "Voltar a ajustar" com `AplicarAgora`, que retoma a autonomia e
@@ -23,7 +25,7 @@ use std::time::Instant;
 
 use nvt_engine::DriverStore;
 use nvt_ipc::pipe::IdentidadeCliente;
-use nvt_ipc::{CodigoErro, Requisicao, Resposta};
+use nvt_ipc::{CodigoErro, Resposta};
 use tracing::{info, warn};
 
 use crate::nucleo::Nucleo;
@@ -60,7 +62,7 @@ pub(crate) fn aplicar<S: DriverStore>(
         info!("recomendadas aceitas: {}", aceitas.join(", "));
     }
     nucleo.definir_aceites_drs(usuario.aceites_drs(sid_console));
-    let resposta = nucleo.tratar(Requisicao::AplicarAgora, agora);
+    let resposta = nucleo.aplicar_recomendadas(agora);
     let servico = nucleo.servico();
     usuario.atualizar_restauracao(servico.geracao_restauracao, servico.autonomia_pausada);
     match resposta {

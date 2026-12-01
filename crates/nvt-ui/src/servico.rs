@@ -66,8 +66,49 @@ enum Falha {
     Recusa(String),
 }
 
+/// O que a tela mostra, a partir das respostas do serviço. Só aqui elas viram
+/// [`Dados`]; resposta de outro tipo deixa a parte dela vazia.
+pub fn dados_das_respostas(estado: Resposta, plano: Resposta, historico: Resposta) -> Dados {
+    let estado = match estado {
+        Resposta::Estado(e) => Some(e),
+        _ => None,
+    };
+    let (grupos, respeitadas, reversoes, ignorados, jogos, sistema, sugestoes_driver) = match plano
+    {
+        Resposta::Plano(p) => {
+            let (g, r) = grupos_do_plano(&p);
+            (
+                g,
+                r,
+                p.reversoes,
+                p.ignorados,
+                p.jogos,
+                p.sistema,
+                p.sugestoes_driver,
+            )
+        }
+        _ => Default::default(),
+    };
+    let historico = match historico {
+        Resposta::Historico { entradas } => entradas,
+        _ => Vec::new(),
+    };
+    Dados {
+        estado,
+        sistema,
+        sugestoes_driver,
+        grupos,
+        respeitadas,
+        historico,
+        reversoes,
+        ignorados,
+        jogos,
+        saude: None,
+    }
+}
+
 /// Saúde de uma resposta do serviço; inválida ou de outro tipo = sem dados.
-fn saude_da_resposta(r: Resposta) -> Option<nvt_ipc::Saude> {
+pub fn saude_da_resposta(r: Resposta) -> Option<nvt_ipc::Saude> {
     match r {
         Resposta::Saude(s) if s.validar().is_ok() => Some(s),
         _ => None,
@@ -442,42 +483,11 @@ impl Trabalhador {
     }
 
     fn buscar(&self) -> Result<Dados, Falha> {
-        let estado = match self.requisitar(&Requisicao::ObterEstado)? {
-            Resposta::Estado(e) => Some(e),
-            _ => None,
-        };
-        let (grupos, respeitadas, reversoes, ignorados, jogos, sistema, sugestoes_driver) =
-            match self.requisitar(&Requisicao::ObterPlano)? {
-                Resposta::Plano(p) => {
-                    let (g, r) = grupos_do_plano(&p);
-                    (
-                        g,
-                        r,
-                        p.reversoes,
-                        p.ignorados,
-                        p.jogos,
-                        p.sistema,
-                        p.sugestoes_driver,
-                    )
-                }
-                _ => Default::default(),
-            };
-        let historico = match self.requisitar(&Requisicao::ListarHistorico { limite: HISTORICO })? {
-            Resposta::Historico { entradas } => entradas,
-            _ => Vec::new(),
-        };
-        Ok(Dados {
-            estado,
-            sistema,
-            sugestoes_driver,
-            grupos,
-            respeitadas,
-            historico,
-            reversoes,
-            ignorados,
-            jogos,
-            saude: None,
-        })
+        Ok(dados_das_respostas(
+            self.requisitar(&Requisicao::ObterEstado)?,
+            self.requisitar(&Requisicao::ObterPlano)?,
+            self.requisitar(&Requisicao::ListarHistorico { limite: HISTORICO })?,
+        ))
     }
 
     fn prazo_iniciando(&self) -> Option<Instant> {
@@ -668,6 +678,10 @@ impl Trabalhador {
         }
         self.enviar(Evento::Ocupado(c.clone()));
         let resultado = match self.requisitar(&req) {
+            // Restauração parcial ou com erro não é sucesso.
+            Ok(Resposta::Restauracao { falha: Some(f), .. }) => {
+                Err(textos::inicio::desfazer_incompleto(f.falhas))
+            }
             Ok(r) => Ok(Desfecho::da_resposta(&r)),
             Err(Falha::Recusa(m)) => Err(m),
             Err(Falha::Ipc(e)) => Err(mensagem_ipc(&e)),
@@ -723,6 +737,14 @@ impl AcaoInicio {
 pub enum RespostaInicio {
     /// `adiada` = há jogo aberto; acontece quando ele fechar.
     Feito { aceitas: usize, adiada: bool },
+    /// Desfazer: o driver voltou; Windows e jogos (agente) ainda não, ou não
+    /// deu para saber.
+    DesfeitoNoDriver,
+    /// Desfazer: falhou no todo ou em parte; o serviço continua tentando.
+    DesfazerIncompleto(nvt_ipc::FalhaRestauracao),
+    /// Religar: nada foi ligado, porque o Desfazer pendente roda antes, quando
+    /// o jogo fechar.
+    DesfazerAntes,
 }
 
 /// Por que a ação não aconteceu.
@@ -749,6 +771,17 @@ pub fn falha_do_erro(codigo: nvt_ipc::CodigoErro, mensagem: &str) -> FalhaInicio
 pub fn resposta_inicio(r: &Resposta) -> Result<RespostaInicio, FalhaInicio> {
     match r {
         Resposta::Erro { codigo, mensagem } => Err(falha_do_erro(*codigo, mensagem)),
+        // Restauração parcial ou com erro não é sucesso.
+        Resposta::Restauracao { falha: Some(f), .. } => {
+            Ok(RespostaInicio::DesfazerIncompleto(f.clone()))
+        }
+        Resposta::Plano(p)
+            if p.adiada
+                .as_ref()
+                .is_some_and(|a| a.acao == nvt_ipc::AcaoAdiada::RestaurarOriginal) =>
+        {
+            Ok(RespostaInicio::DesfazerAntes)
+        }
         Resposta::Recomendadas { aceitas, adiada } => Ok(RespostaInicio::Feito {
             aceitas: aceitas.len(),
             adiada: *adiada,
@@ -760,6 +793,20 @@ pub fn resposta_inicio(r: &Resposta) -> Result<RespostaInicio, FalhaInicio> {
     }
 }
 
+/// A resposta do Desfazer só fala do driver: com o estado lido em seguida,
+/// separa o que terminou do que o agente (Windows e jogos) ainda termina. Sem
+/// estado, não afirma que tudo voltou.
+pub fn conferir_desfazer(r: RespostaInicio, estado: Option<&nvt_ipc::Estado>) -> RespostaInicio {
+    let concluido =
+        estado.is_some_and(|e| !e.agente.restauracao_pendente && e.restauracao.is_none());
+    match r {
+        RespostaInicio::Feito { adiada: false, .. } if !concluido => {
+            RespostaInicio::DesfeitoNoDriver
+        }
+        r => r,
+    }
+}
+
 /// Executa a ação numa conexão própria (bloqueante; chamar fora da thread
 /// da janela) e pede à thread de comunicação que atualize os dados.
 pub fn executar_inicio(acao: AcaoInicio) -> Result<RespostaInicio, FalhaInicio> {
@@ -768,7 +815,16 @@ pub fn executar_inicio(acao: AcaoInicio) -> Result<RespostaInicio, FalhaInicio> 
     let req = acao.requisicao();
     let resultado = match nvt_ipc::pipe::Cliente::conectar(pipe, &cfg) {
         Ok(mut c) => match c.requisitar(&req) {
-            Ok(r) => resposta_inicio(&r),
+            Ok(r) => resposta_inicio(&r).map(|r| {
+                if acao != AcaoInicio::DesfazerTudo {
+                    return r;
+                }
+                let estado = match c.requisitar(&Requisicao::ObterEstado) {
+                    Ok(Resposta::Estado(e)) => Some(e),
+                    _ => None,
+                };
+                conferir_desfazer(r, estado.as_ref())
+            }),
             Err(e) => Err(falha_inicio(e)),
         },
         Err(e) => Err(falha_inicio(e)),
@@ -1130,10 +1186,96 @@ mod testes_inicio {
             Err(FalhaInicio::Outra(_))
         ));
         assert_eq!(
-            resposta_inicio(&Resposta::Restauracao { adiada: None }),
+            resposta_inicio(&Resposta::Restauracao {
+                adiada: None,
+                falha: None
+            }),
             Ok(RespostaInicio::Feito {
                 aceitas: 0,
                 adiada: false
+            })
+        );
+    }
+
+    fn falha() -> nvt_ipc::FalhaRestauracao {
+        nvt_ipc::FalhaRestauracao {
+            desfeitos: 1,
+            falhas: 2,
+            motivo: "erro interno".into(),
+            tentativas: 1,
+            esgotada: false,
+            quando_unix: 1,
+        }
+    }
+
+    #[test]
+    fn desfazer_com_falha_nao_e_sucesso_nem_recusa() {
+        assert_eq!(
+            resposta_inicio(&Resposta::Restauracao {
+                adiada: None,
+                falha: Some(falha()),
+            }),
+            Ok(RespostaInicio::DesfazerIncompleto(falha()))
+        );
+    }
+
+    #[test]
+    fn desfazer_so_acabou_com_o_agente_em_dia() {
+        let feito = RespostaInicio::Feito {
+            aceitas: 0,
+            adiada: false,
+        };
+        let mut e = crate::demonstracao::dados(crate::demonstracao::Cenario::Desligado)
+            .estado
+            .unwrap();
+        assert_eq!(conferir_desfazer(feito.clone(), Some(&e)), feito);
+        e.agente.restauracao_pendente = true;
+        for estado in [Some(&e), None] {
+            assert_eq!(
+                conferir_desfazer(feito.clone(), estado),
+                RespostaInicio::DesfeitoNoDriver
+            );
+            for outra in [
+                RespostaInicio::Feito {
+                    aceitas: 0,
+                    adiada: true,
+                },
+                RespostaInicio::DesfazerIncompleto(falha()),
+            ] {
+                assert_eq!(conferir_desfazer(outra.clone(), estado), outra);
+            }
+        }
+    }
+
+    #[test]
+    fn religar_com_desfazer_pendente_nao_e_feito() {
+        let plano = |acao| {
+            Resposta::Plano(nvt_ipc::Plano {
+                sistema: Default::default(),
+                sugestoes_driver: vec![],
+                gerado_unix: 0,
+                perfis: vec![],
+                reversoes: vec![],
+                ignorados: vec![],
+                jogos: vec![],
+                adiada: Some(nvt_ipc::Adiamento {
+                    processos: vec!["cs2.exe".into()],
+                    desde_unix: 1,
+                    acao,
+                    lista_indisponivel: false,
+                }),
+            })
+        };
+        use nvt_ipc::AcaoAdiada;
+        assert_eq!(
+            resposta_inicio(&plano(AcaoAdiada::RestaurarOriginal)),
+            Ok(RespostaInicio::DesfazerAntes)
+        );
+        assert_eq!(
+            resposta_inicio(&plano(AcaoAdiada::AplicarPlano)),
+            Ok(RespostaInicio::Feito {
+                aceitas: 0,
+                adiada: true
             })
         );
     }

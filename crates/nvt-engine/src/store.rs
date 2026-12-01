@@ -57,6 +57,12 @@ pub trait DriverStore {
     fn capturar(&self, exes: &[&str]) -> Result<Snapshot>;
     /// Persiste a sessão (exige administrador no driver real).
     fn salvar(&mut self) -> Result<()>;
+    /// Relê as settings do driver numa sessão nova (o que não foi salvo se
+    /// perde), para conferir o que de fato chegou ao disco. O padrão não faz
+    /// nada, para fontes sem sessão.
+    fn recarregar(&mut self) -> Result<()> {
+        Ok(())
+    }
     /// Refresh e VRR do monitor principal (`nvt_drs::ler_exibicao_principal`).
     /// Nunca falha: desconhecido vira `None`. O padrão não lê nada (tudo
     /// desconhecido), para fontes sem NVAPI.
@@ -166,6 +172,11 @@ impl DriverStore for DrsReal<'_> {
 
     fn salvar(&mut self) -> Result<()> {
         self.sessao.save()
+    }
+
+    fn recarregar(&mut self) -> Result<()> {
+        self.sessao = Session::open(self.sessao.api())?;
+        Ok(())
     }
 
     fn exibicao(&self) -> InfoExibicao {

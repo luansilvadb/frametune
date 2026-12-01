@@ -1,13 +1,14 @@
 //! Ciclo de escrita de arquivo de jogo: mesma sequência da Fase 2 (intenção e backup
 //! persistidos antes, escrita, releitura, persistência do resultado e relato).
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
 use nvt_core::config_jogo::{DefArquivoJogo, FormatoArquivo, SettingJogo, ValorJogo};
 use nvt_ipc::{
     ARQUIVOS_JOGO_MAX, AcaoJogo, DestinoJogoIpc, FatoConfigJogo, MotivoNaoAplicada,
-    ReferenciaTarefa, ResultadoJogo, StatusMudanca,
+    ReferenciaTarefa, ResultadoJogo, StatusMudanca, TarefaJogo,
 };
 use nvt_jogocfg::restauracao::{self, ChaveGravada, Modo, Restauracao};
 use nvt_jogocfg::{Erro, Hash, arquivo, backup, sha256};
@@ -150,6 +151,18 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
             .filter(|s| s.jogo() == jogo && s.arquivo() == arquivo);
         let resultados = match setting {
             None => vec![res(&destino, StatusMudanca::Recusada, None)],
+            Some(_)
+                if matches!(acao, AcaoJogo::Aplicar { .. })
+                    && self
+                        .indice_jogo(arquivo, &destino.instancia)
+                        .is_some_and(|i| {
+                            let a = &self.estado.jogo.arquivos[i];
+                            a.geracao < geracao && a.gerido()
+                        }) =>
+            {
+                // Nada é reaplicado antes de restaurar.
+                vec![res(&destino, StatusMudanca::Pendente, None)]
+            }
             Some(setting) => {
                 let (operacao, valor, hash) = match acao {
                     AcaoJogo::Aplicar {
@@ -188,11 +201,15 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
 
     /// Restauração por geração (`Some`) ou do MSI (`None`): devolve o original de
     /// cada instância gerida (inteiro se o hash bate; senão só as chaves do app).
+    ///
+    /// Com a tarefa do serviço, o arquivo precisa estar como no plano (ou como
+    /// uma ação anterior da mesma tarefa o deixou); senão espera outra consulta.
     pub(crate) fn restaurar_jogo(
         &mut self,
         geracao: Option<u64>,
-        tarefa: Option<&ReferenciaTarefa>,
+        oferta: Option<&TarefaJogo>,
     ) -> io::Result<Vec<ResultadoJogo>> {
+        let tarefa = oferta.map(|t| &t.tarefa);
         let mut todos = Vec::new();
         for i in 0..self.estado.jogo.arquivos.len() {
             let a = &self.estado.jogo.arquivos[i];
@@ -212,8 +229,37 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
                 }
                 continue;
             }
+            if let Some(intencao) = &a.intencao {
+                // Gravação interrompida ainda sem leitura: não se sabe o que há no
+                // arquivo, então nada foi restaurado.
+                let pendentes: Vec<_> = intencao
+                    .resultados
+                    .iter()
+                    .map(|r| res(&r.destino, StatusMudanca::Pendente, None))
+                    .collect();
+                for r in &pendentes {
+                    self.registrar_jogo(self.agente.sessao, tarefa, r.clone());
+                }
+                self.salvar()?;
+                todos.extend(pendentes);
+                continue;
+            }
             let (arquivo, instancia) = (a.arquivo.clone(), a.instancia.clone());
-            let rs = self.operar(&Pedido {
+            let hash_esperado = oferta.and_then(|t| {
+                t.acoes.iter().find_map(|acao| {
+                    let AcaoJogo::Restaurar {
+                        destino,
+                        hash_esperado,
+                    } = acao
+                    else {
+                        return None;
+                    };
+                    let nvt_ipc::AlvoIpc::ConfigJogo { arquivo: a, .. } = &destino.alvo;
+                    (*a == arquivo && destino.instancia == instancia)
+                        .then_some(hash_esperado.as_str())
+                })
+            });
+            let mut rs = self.operar(&Pedido {
                 arquivo: &arquivo,
                 instancia: Some(&instancia),
                 operacao: if geracao.is_some() {
@@ -223,10 +269,16 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
                 },
                 settings,
                 valor: None,
-                hash_esperado: None,
+                hash_esperado,
                 tarefa,
                 geracao: geracao.unwrap_or(self.estado.geracao_vista),
             })?;
+            for r in &mut rs {
+                // Nada foi devolvido e a causa pode sair: segue pendente.
+                if r.status == StatusMudanca::Recusada {
+                    r.status = StatusMudanca::Pendente;
+                }
+            }
             if let Some(g) = geracao
                 && rs.iter().all(final_jogo)
             {
@@ -242,13 +294,79 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
         Ok(todos)
     }
 
+    /// Fecha o relato de uma tarefa com geração pendente: um resultado para
+    /// cada ação oferecida e nenhum além delas, sem tocar em arquivos. Devolve
+    /// o que ficou fora: o serviço, numa sessão nova, também oferece restaurar
+    /// o que já foi reaplicado depois do “Desfazer tudo”, e desses não há o
+    /// que restaurar nem resultado verdadeiro a relatar.
+    pub(crate) fn completar_jogo(
+        &mut self,
+        tarefa: &TarefaJogo,
+        geracao: u64,
+    ) -> Vec<DestinoJogoIpc> {
+        let mut fora = Vec::new();
+        for acao in &tarefa.acoes {
+            let d = acao.destino();
+            if self.resultado_jogo_registrado(d) {
+                continue;
+            }
+            // Nunca dada como restaurada: ou a mudança alheia já a travou, ou
+            // ainda não voltou.
+            let r = match self.chave_alterada(d) {
+                None => res(d, StatusMudanca::JaNoValor, None),
+                Some((_, true)) => res(
+                    d,
+                    StatusMudanca::Travada,
+                    Some(MotivoNaoAplicada::ArquivoAlteradoPeloJogo),
+                ),
+                Some((g, false)) if g < geracao => res(d, StatusMudanca::Pendente, None),
+                Some(_) => {
+                    fora.push(d.clone());
+                    continue;
+                }
+            };
+            self.registrar_jogo(self.agente.sessao, Some(&tarefa.tarefa), r);
+        }
+        self.reter_resultados_jogo(|r| tarefa.acoes.iter().any(|a| *a.destino() == r.destino));
+        fora
+    }
+
+    /// Geração e trava da chave ainda alterada pelo app no destino.
+    fn chave_alterada(&self, d: &DestinoJogoIpc) -> Option<(u64, bool)> {
+        let nvt_ipc::AlvoIpc::ConfigJogo { arquivo, .. } = &d.alvo;
+        let a = &self.estado.jogo.arquivos[self.indice_jogo(arquivo, &d.instancia)?];
+        a.chaves
+            .iter()
+            .find(|c| c.alterada() && c.setting.codigo() == d.setting)
+            .map(|c| (a.geracao, c.travado))
+    }
+
+    /// Processos que seguram a gravação dos arquivos geridos.
+    pub(crate) fn processos_jogo(&self) -> BTreeSet<String> {
+        let base = &self.agente.base;
+        self.estado
+            .jogo
+            .arquivos
+            .iter()
+            .filter(|a| a.gerido())
+            .filter_map(|a| base.config_jogo().arquivo(&a.arquivo))
+            .flat_map(|def| janela::processos(base, def))
+            .collect()
+    }
+
     fn operar(&mut self, p: &Pedido<'_>) -> io::Result<Vec<ResultadoJogo>> {
         use StatusMudanca::*;
+        let instancia_pedida = p.instancia.unwrap_or(super::armazem::INSTANCIA_LOCAL);
         let Some(def) = self.agente.base.config_jogo().arquivo(p.arquivo).cloned() else {
-            return Ok(Vec::new());
+            // Fora do catálogo desta versão: nada é tocado.
+            return Ok(p
+                .settings
+                .iter()
+                .map(|s| destino_ipc(p.arquivo, s.jogo(), *s, instancia_pedida))
+                .map(|d| res(&d, Recusada, None))
+                .collect());
         };
         let jogo = def.jogo.as_str().to_owned();
-        let instancia_pedida = p.instancia.unwrap_or(super::armazem::INSTANCIA_LOCAL);
         let destinos: Vec<_> = p
             .settings
             .iter()

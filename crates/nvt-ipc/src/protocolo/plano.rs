@@ -181,8 +181,9 @@ pub enum AcaoReversao {
     GravarOriginal,
     /// Remove a setting do perfil (não existia no original).
     Remover,
-    /// O driver já está como no original (ou o original é desconhecido): só
-    /// deixa de vigiar.
+    /// Nada a desfazer do que o nv-tuner gravou (já no original, nunca gravada
+    /// por ele, mudada depois por outra pessoa, original desconhecido ou perfil
+    /// apagado): só deixa de vigiar.
     SoDeixarDeVigiar,
 }
 

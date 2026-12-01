@@ -493,58 +493,16 @@ pub(crate) fn limpar(dir: &Path, manter: Option<Versao>) -> io::Result<Vec<PathB
 #[cfg(test)]
 mod testes {
     use super::*;
-    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
-    use windows_sys::Win32::System::IO::DeviceIoControl;
 
     const V: Versao = Versao::nova(1, 2, 3);
 
-    use crate::teste_util::DirTemp;
+    use crate::teste_util::{DirTemp, juncao};
 
     /// Pasta temporária criada, pelo caminho canônico.
     fn temp(nome: &str) -> DirTemp {
         let mut t = DirTemp::criado(&format!("arq-{nome}"));
         t.0 = canonico(&t.0).unwrap();
         t
-    }
-
-    /// Junção `link` → `alvo` por `FSCTL_SET_REPARSE_POINT` (sem processo externo).
-    fn juncao(link: &Path, alvo: &Path) {
-        fs::create_dir(link).unwrap();
-        let d = OpenOptions::new()
-            .access_mode(GENERIC_WRITE)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(link)
-            .unwrap();
-        let alvo: Vec<u16> = format!(r"\??\{}", alvo.display()).encode_utf16().collect();
-        let sub = (alvo.len() * 2) as u16;
-        let mut caminho = alvo.clone();
-        caminho.extend([0, 0]); // fim do nome substituto + nome de exibição vazio
-        let dados = 8 + (caminho.len() * 2) as u16;
-        let mut buf: Vec<u8> = Vec::new();
-        buf.extend(0xA000_0003u32.to_le_bytes()); // IO_REPARSE_TAG_MOUNT_POINT
-        buf.extend(dados.to_le_bytes());
-        buf.extend(0u16.to_le_bytes());
-        for x in [0u16, sub, sub + 2, 0] {
-            buf.extend(x.to_le_bytes());
-        }
-        for c in caminho {
-            buf.extend(c.to_le_bytes());
-        }
-        let mut n = 0u32;
-        // SAFETY: buffer REPARSE_DATA_BUFFER montado acima.
-        let ok = unsafe {
-            DeviceIoControl(
-                d.as_raw_handle() as HANDLE,
-                0x0009_00A4, // FSCTL_SET_REPARSE_POINT
-                buf.as_ptr().cast(),
-                buf.len() as u32,
-                null_mut(),
-                0,
-                &mut n,
-                null_mut(),
-            )
-        };
-        assert_ne!(ok, 0, "junção: {}", io::Error::last_os_error());
     }
 
     fn baixar(dir: &Path, dados: &[u8]) -> Baixado {

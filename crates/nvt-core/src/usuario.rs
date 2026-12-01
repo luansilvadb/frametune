@@ -660,3 +660,58 @@ fn resolver(
         ValorCatalogoUsuario::Fixo(valor) => Some(valor.clone()),
     }
 }
+
+/// Por que uma regra do Windows valeria ou não agora, sem olhar o aceite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SituacaoUsuario {
+    /// As condições casam.
+    Casa,
+    /// As condições só não casam porque o Windows já está como a regra quer
+    /// (todas as regras são corretivas).
+    JaAtende,
+    /// O Windows é mais antigo que esta compilação.
+    BuildMinimo(u32),
+    /// Um valor que decide não pôde ser lido.
+    LeituraDesconhecida,
+}
+
+/// Situação de cada regra em cada destino dela.
+pub fn situacoes(
+    fatos: &FatosUsuario,
+    conjunto: &ConjuntoRegrasUsuario,
+) -> Vec<(String, SettingUsuario, SituacaoUsuario)> {
+    // Como em `avaliar`: o original enquanto a releitura confere com o esperado.
+    let valores: BTreeMap<_, _> = SETTINGS
+        .into_iter()
+        .filter_map(|setting| {
+            let atual = fatos.valor_atual(setting)?;
+            let valor = fatos
+                .gestao_do_alvo(setting)
+                .filter(|g| corresponde(&atual, &g.esperado) && setting.aceita(&g.antes))
+                .map_or(atual, |g| g.antes.clone());
+            Some((setting, valor))
+        })
+        .collect();
+    let mut saida = Vec::new();
+    for regra in &conjunto.regras {
+        for &setting in regra.aplicar.keys() {
+            let maximo = fatos.tela.as_ref().and_then(|t| t.maximo_nativo);
+            let sem_leitura = !valores.contains_key(&setting)
+                || (regra.quando.refresh_abaixo_do_maximo.is_some()
+                    && maximo.is_none_or(|m| !m.valido()));
+            let build = match (regra.quando.windows_build_min, fatos.windows_build) {
+                (None, _) => None,
+                (Some(_), None) => Some(SituacaoUsuario::LeituraDesconhecida),
+                (Some(min), Some(b)) => (b < min).then_some(SituacaoUsuario::BuildMinimo(min)),
+            };
+            let situacao = match build {
+                Some(s) => s,
+                None if sem_leitura => SituacaoUsuario::LeituraDesconhecida,
+                None if regra.quando.casa(fatos, &valores) => SituacaoUsuario::Casa,
+                None => SituacaoUsuario::JaAtende,
+            };
+            saida.push((regra.id.clone(), setting, situacao));
+        }
+    }
+    saida
+}

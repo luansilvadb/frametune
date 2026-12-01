@@ -1,7 +1,10 @@
 //! O motor: plano → diff contra o DRS → aplicação verificada → histórico,
-//! detecção de deriva e restauração do snapshot original.
+//! detecção de deriva e "Desfazer tudo" (volta ao valor de antes do app).
+
+mod conciliacao;
 mod construcao;
 mod deriva;
+mod legado;
 mod planejamento;
 mod restauracao;
 
@@ -21,6 +24,9 @@ use crate::estado::{
     ValorAntes, agora_iso, mesmo_alvo,
 };
 use crate::portao::{Adiamento, Guardado, Licenca, Portao};
+use crate::proveniencia::{
+    EntradaProveniencia, MOTIVO_SAIU_DO_PLANO, ValorOriginal, mesmo_perfil, proprio,
+};
 use crate::store::DriverStore;
 
 /// Nome com que o histórico e os relatórios mostram o perfil global.
@@ -52,14 +58,15 @@ pub struct JogoIgnorado {
 /// O que fazer com uma setting que o app gravou e que saiu do plano.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AcaoReversao {
-    /// Grava o valor de antes da gestão ([`Esperado::antes_da_gestao`]; em
-    /// estado antigo, o do snapshot original).
+    /// Grava o valor de antes do app (o da [`crate::Proveniencia`]; com ela
+    /// desconhecida, [`Esperado::antes_da_gestao`] ou o snapshot original).
     Gravar(SettingValue),
     /// Remove a setting do perfil (não existia no original); volta ao predefinido
     /// da NVIDIA quando `predefinido_valido`.
     Remover { predefinido_valido: bool },
-    /// O driver já está como no original (ou o original é desconhecido, ou o
-    /// perfil sumiu): só deixa de vigiar.
+    /// O driver já está como no original, o app nunca gravou a setting, outra
+    /// pessoa a mudou depois, o original é desconhecido ou o perfil sumiu: só
+    /// deixa de vigiar.
     SoDeixarDeVigiar,
 }
 
@@ -105,14 +112,6 @@ fn isolar<T>(
             Ok(None)
         }
         Err(e) => Err(e),
-    }
-}
-
-fn mesmo_perfil(a: &ProfileRef, b: &ProfileRef) -> bool {
-    match (a, b) {
-        (ProfileRef::Base, ProfileRef::Base) => true,
-        (ProfileRef::Named(x), ProfileRef::Named(y)) => x.eq_ignore_ascii_case(y),
-        _ => false,
     }
 }
 
@@ -318,14 +317,34 @@ pub struct TratamentoDeriva {
     pub erros: Vec<String>,
 }
 
-/// Plano de restauração do snapshot original.
-#[derive(Debug, Clone, PartialEq)]
+/// O que não pôde ser desfeito, e por quê.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FalhaRestauracao {
+    pub perfil: ProfileRef,
+    /// `None` = o perfil inteiro (não pôde ser lido).
+    pub id: Option<u32>,
+    pub motivo: String,
+}
+
+/// Plano ("Desfazer tudo") e, depois de [`Engine::restaurar`], o resultado.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Restauracao {
+    /// Ajustes do app que precisam voltar ([`RestoreOp::Set`] e
+    /// [`RestoreOp::Reset`]): perfis e executáveis nunca são recriados.
     pub ops: Vec<RestoreOp>,
     /// Operações sobre IDs fora da lista permitida: o app nunca gravou nesses IDs,
-    /// então não os toca.
+    /// então não os toca (só na restauração pelo snapshot).
     pub ignoradas: Vec<RestoreOp>,
+    /// Ajustes que o app gravou e outra pessoa mudou depois: ficam como estão.
+    pub mantidas: usize,
+    /// A proveniência é desconhecida: o plano usa também o snapshot original.
+    pub por_snapshot: bool,
+    /// O driver salvou a restauração.
     pub aplicada: bool,
+    /// Operações confirmadas por releitura depois de salvar.
+    pub desfeitas: usize,
+    /// O que falhou (os demais ajustes seguiram); vazio = concluída.
+    pub falhas: Vec<FalhaRestauracao>,
 }
 
 /// Classifica a deriva (puro). Limiares em [`LIMIAR_RESET_MIN`] e [`LIMIAR_RESET_PCT`].

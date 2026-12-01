@@ -468,6 +468,7 @@ mod despacho;
 mod exclusao;
 mod execucao;
 mod integracao;
+mod mapa;
 mod thread_atualizacao;
 
 pub(crate) use despacho::*;

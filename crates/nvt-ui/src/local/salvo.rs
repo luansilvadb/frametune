@@ -52,6 +52,7 @@ pub fn codigo_ipc(c: CodigoAviso) -> &'static str {
         CodigoAviso::EstadoReiniciado => codigo_aviso::ESTADO_REINICIADO,
         CodigoAviso::SnapshotIndisponivel => codigo_aviso::SNAPSHOT_INDISPONIVEL,
         CodigoAviso::SnapshotOriginalPerdido => codigo_aviso::SNAPSHOT_ORIGINAL_PERDIDO,
+        CodigoAviso::ProvenienciaDesconhecida => codigo_aviso::PROVENIENCIA_DESCONHECIDA,
     }
 }
 
@@ -111,7 +112,7 @@ pub(super) fn estado_valido(s: &str) -> Result<nvt_engine::Estado, String> {
 }
 
 /// Mesma decisão do `Armazem::abrir` (estado inválido → cópia de segurança →
-/// estado limpo; snapshot ilegível → restauração bloqueada), só que em
+/// estado limpo; snapshot ilegível → aviso), só que em
 /// avisos e sem tocar nos arquivos.
 pub fn interpretar_salvo(
     estado: Conteudo,
@@ -175,8 +176,10 @@ pub fn interpretar_salvo(
         Ok(None) => {}
         Ok(Some(s)) => match Snapshot::from_json(&s) {
             Ok(snap) => r.snapshot = Some(snap),
-            Err(e) => r.avisos.push(Aviso::snapshot_indisponivel(
-                format!("snapshot-original.json ilegível: {e}"),
+            Err(e) => r.avisos.push(aviso_motor(
+                NivelAviso::Erro,
+                CodigoAviso::SnapshotIndisponivel,
+                Some(format!("snapshot-original.json ilegível: {e}")),
                 agora,
             )),
         },

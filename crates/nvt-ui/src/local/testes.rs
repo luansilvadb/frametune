@@ -1,7 +1,15 @@
 //! Testes do pipeline local somente leitura.
 
 use super::*;
-use nvt_engine::{DriverFalso, JogoEntrada};
+use nvt_engine::{DriverFalso, JogoEntrada, Portao, ProcessosFalsos};
+
+/// [`Engine::new`] com o portão sobre uma lista de processos falsa e vazia: os
+/// testes não dependem dos jogos ou anticheats abertos na máquina.
+fn motor<S: DriverStore>(store: S, armazem: Armazem) -> Engine<S> {
+    Engine::new(store, armazem)
+        .expect("regras embutidas")
+        .com_portao(Portao::new(ProcessosFalsos::default()))
+}
 
 #[test]
 fn somente_leitura_recusa_toda_escrita() {
@@ -24,7 +32,7 @@ fn somente_leitura_recusa_toda_escrita() {
 #[test]
 fn aplicar_pelo_motor_falha_em_somente_leitura() {
     let falso = DriverFalso::turing();
-    let mut e = Engine::new(SomenteLeitura(falso.clone()), Armazem::em_memoria()).unwrap();
+    let mut e = motor(SomenteLeitura(falso.clone()), Armazem::em_memoria());
     let diff = e.planejar(&[]).unwrap();
     assert!(
         !diff.vazio(),
@@ -92,14 +100,15 @@ fn estado_corrompido_usa_a_copia_de_seguranca() {
 
 /// Todos os códigos do motor. A `match` abaixo não compila se o motor
 /// ganhar um código novo: aí ele precisa entrar nesta lista.
-fn todos_os_codigos_do_motor() -> [CodigoAviso; 5] {
+fn todos_os_codigos_do_motor() -> [CodigoAviso; 6] {
     fn _exaustivo(c: CodigoAviso) {
         match c {
             CodigoAviso::EstadoCorrompido
             | CodigoAviso::EstadoRecuperado
             | CodigoAviso::EstadoReiniciado
             | CodigoAviso::SnapshotIndisponivel
-            | CodigoAviso::SnapshotOriginalPerdido => {}
+            | CodigoAviso::SnapshotOriginalPerdido
+            | CodigoAviso::ProvenienciaDesconhecida => {}
         }
     }
     [
@@ -108,6 +117,7 @@ fn todos_os_codigos_do_motor() -> [CodigoAviso; 5] {
         CodigoAviso::EstadoReiniciado,
         CodigoAviso::SnapshotIndisponivel,
         CodigoAviso::SnapshotOriginalPerdido,
+        CodigoAviso::ProvenienciaDesconhecida,
     ]
 }
 
@@ -120,6 +130,7 @@ fn todo_codigo_do_motor_tem_constante_no_protocolo_e_texto_na_ui() {
         codigo_aviso::ESTADO_AVISO,
         codigo_aviso::SNAPSHOT_INDISPONIVEL,
         codigo_aviso::SNAPSHOT_ORIGINAL_PERDIDO,
+        codigo_aviso::PROVENIENCIA_DESCONHECIDA,
         codigo_aviso::ERRO_PERFIL_APLICACAO,
         codigo_aviso::ERRO_PERFIL_DERIVA,
         codigo_aviso::JOGOS_IGNORADOS,
@@ -201,11 +212,14 @@ fn marcador_de_quarentena_vira_snapshot_original_perdido() {
 }
 
 #[test]
-fn snapshot_ilegivel_bloqueia_restauracao_no_modo_local() {
+fn snapshot_ilegivel_avisa_sem_dizer_que_o_desfazer_esta_desabilitado() {
     let s = interpretar_salvo(Ok(None), Ok(None), Ok(Some(String::new())), 3);
     assert!(s.snapshot.is_none());
     assert_eq!(codigos(&s), [codigo_aviso::SNAPSHOT_INDISPONIVEL]);
     assert_eq!(s.avisos[0].nivel, NivelAviso::Erro);
+    let texto = &s.avisos[0].mensagem;
+    assert!(texto.contains("continua disponível"), "{texto}");
+    assert!(!texto.contains("desabilitad"), "{texto}");
     // Erro de leitura não é tratado como snapshot corrompido.
     let s = interpretar_salvo(Ok(None), Ok(None), Err("acesso negado".into()), 3);
     assert_eq!(codigos(&s), [codigo_aviso::ESTADO_AVISO]);
@@ -216,7 +230,7 @@ fn reversoes_e_ignorados_calculados_localmente() {
     // Aplica com um motor gravável (só no DriverFalso) e calcula a visão
     // local com o estado resultante, como o modo de visualização faz.
     let falso = DriverFalso::turing();
-    let mut e = Engine::new(falso.clone(), Armazem::em_memoria()).unwrap();
+    let mut e = motor(falso.clone(), Armazem::em_memoria());
     e.definir_preferencias(nvt_core::Preferences {
         limite_fps: Some(141),
         ..Default::default()
@@ -228,7 +242,7 @@ fn reversoes_e_ignorados_calculados_localmente() {
     armazem.estado = e.estado().clone();
     armazem.estado.preferencias.limite_fps = None;
     let gravacoes = falso.gravacoes();
-    let local = Engine::new(SomenteLeitura(falso.clone()), armazem).unwrap();
+    let local = motor(SomenteLeitura(falso.clone()), armazem);
     let ruim = JogoEntrada::new("Jogo Ruim", "ruim\u{0}.exe");
     let diff = local.planejar(&[ruim]).unwrap();
     let r = reversoes(&local, &diff);
@@ -302,7 +316,7 @@ const ENERGIA_TXT: &str =
 #[test]
 fn jogos_locais_tem_o_mesmo_formato_do_servico() {
     let falso = DriverFalso::turing();
-    let e = Engine::new(SomenteLeitura(falso.clone()), Armazem::em_memoria()).unwrap();
+    let e = motor(SomenteLeitura(falso.clone()), Armazem::em_memoria());
     let diff = e.planejar(&jogos_de_teste()).unwrap();
     let jogos = jogos_ipc(&e, &diff);
     assert_eq!(jogos.len(), 2);
@@ -352,7 +366,7 @@ fn jogo_sem_dlss_fora_da_base_explica_que_nada_foi_aplicado() {
     // Spec competitivo §11 item 19: sem a energia por jogo, o jogo não
     // competitivo e sem DLSS volta a dizer "nenhum ajuste específico".
     let falso = DriverFalso::turing();
-    let e = Engine::new(SomenteLeitura(falso), Armazem::em_memoria()).unwrap();
+    let e = motor(SomenteLeitura(falso), Armazem::em_memoria());
     let mut entrada = jogos_de_teste();
     entrada.push(JogoEntrada::new("Jogo Qualquer", "qualquer.exe"));
     let diff = e.planejar(&entrada).unwrap();
@@ -375,7 +389,7 @@ fn gpu_ada_simulada_explica_por_que_nada_foi_aplicado() {
     assert!(gpu_simulada_de("rtx9090").is_none());
     // Mesma decisão do motor com a GPU simulada: a arquitetura vem dela.
     let falso = DriverFalso::turing();
-    let e = Engine::new(SomenteLeitura(falso.clone()), Armazem::em_memoria()).unwrap();
+    let e = motor(SomenteLeitura(falso.clone()), Armazem::em_memoria());
     let mut diff = e.planejar(&jogos_de_teste()).unwrap();
     let caps = nvt_engine::capacidades(&GpuFixa(ada)).unwrap();
     assert_eq!(caps.arquitetura, nvt_core::Arquitetura::Ada);

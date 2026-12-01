@@ -19,14 +19,14 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             Rota::Partidas => {
                 return Resposta::erro(CodigoErro::RecursoAusente, "recurso ainda não disponível");
             }
-            Rota::Usuario | Rota::Recomendadas | Rota::Saude | Rota::Atualizacao => {
+            Rota::Usuario | Rota::Recomendadas | Rota::Saude | Rota::Atualizacao | Rota::Mapa => {
                 return requer_coordenador();
             }
         }
         let r = match req {
             Requisicao::ObterEstado => self.obter_estado(),
             Requisicao::ObterPlano => self.obter_plano(),
-            Requisicao::AplicarAgora => self.aplicar_agora(agora),
+            Requisicao::AplicarAgora => self.aplicar_agora(agora, true),
             Requisicao::RestaurarOriginal => self.restaurar_original(agora),
             Requisicao::DefinirPreferencias {
                 sincronismo,
@@ -53,7 +53,13 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
     }
 
     pub(super) fn obter_estado(&mut self) -> Resultado<Resposta> {
-        let lido = self.renovar().and_then(|()| {
+        let renovado = self.renovar();
+        Ok(Resposta::Estado(self.estado_lido(renovado)))
+    }
+
+    /// Estado com o que o motor tem agora, sem renovar nada.
+    pub(super) fn estado_lido(&self, driver: Resultado<()>) -> nvt_ipc::Estado {
+        let lido = driver.and_then(|()| {
             let store = self.engine.store();
             let versao = store.versao_driver()?;
             let gpus = store.gpus()?;
@@ -99,7 +105,9 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         estado.avisos = self.avisos();
         estado.adiamento = self.adiamento_ipc();
         estado.autonomia_pausada = self.servico.autonomia_pausada;
-        Ok(Resposta::Estado(estado))
+        estado.motivo_pausa = self.servico.motivo_da_pausa();
+        estado.restauracao = self.servico.restauracao_ipc();
+        estado
     }
 
     pub(super) fn obter_plano(&mut self) -> Resultado<Resposta> {
@@ -116,37 +124,92 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         Ok(Resposta::Plano(p))
     }
 
-    pub(super) fn aplicar_agora(&mut self, agora: Instant) -> Resultado<Resposta> {
-        if self.restauracao_pendente() {
+    /// Aplica e religa. `explicito` = a pessoa pediu "Aplicar agora" (ou
+    /// `apply --yes`): reaplica também depois de um reset externo (P23) e
+    /// cancela a restauração que esgotou as tentativas rápidas (P03).
+    pub(super) fn aplicar_agora(&mut self, agora: Instant, explicito: bool) -> Resultado<Resposta> {
+        let mut tentativas_esgotadas = false;
+        if let Some(p) = self
+            .pendente
+            .as_ref()
+            .filter(|p| p.acao == AcaoPendente::RestaurarOriginal)
+        {
             // A restauração pendente vence qualquer outra ação (F1-07).
             // Pendente por erro (não por jogo aberto): mostra o erro.
-            if let Some(e) = self.pendente.as_ref().and_then(|p| p.ultimo_erro.clone()) {
-                info!("aplicar agora ignorado: a restauração pendente falhou ({e})");
-                return Ok(Resposta::erro(
-                    CodigoErro::Interno,
-                    format!(
-                        "a restauração pendente falhou ({e}); nova tentativa em {} s; nada foi \
-                         aplicado",
-                        self.cfg.intervalo_adiamento.as_secs()
-                    ),
-                ));
+            if let Some(e) = p.ultimo_erro.clone() {
+                tentativas_esgotadas = p.tentativas >= TENTATIVAS_PENDENTE;
+                if !(explicito && tentativas_esgotadas) {
+                    info!("aplicar agora ignorado: a restauração pendente falhou ({e})");
+                    return Ok(Resposta::erro(
+                        CodigoErro::Interno,
+                        format!(
+                            "a restauração pendente falhou ({e}); nova tentativa em até {} s; \
+                             nada foi aplicado",
+                            self.cfg.intervalo_adiamento.as_secs()
+                        ),
+                    ));
+                }
+            } else {
+                info!("aplicar agora ignorado: restauração pendente até o jogo fechar");
+                self.renovar()?;
+                return self.adiada_ou_recusada(
+                    "a restauração pedida ainda não foi feita; ela roda em instantes; nada foi \
+                     aplicado",
+                );
             }
-            info!("aplicar agora ignorado: restauração pendente até o jogo fechar");
-            self.renovar()?;
-            return self.plano_adiado();
+        }
+        if !explicito {
+            match self.servico.motivo_da_pausa() {
+                Some(MotivoPausa::ResetExterno) => return Ok(pausado_por_reset()),
+                Some(MotivoPausa::EstadoPerdido) => return Ok(pausado_por_estado_perdido()),
+                Some(MotivoPausa::Desfazer) | None => {}
+            }
+        }
+        if tentativas_esgotadas {
+            self.descartar_restauracao_pendente();
         }
         self.servico
             .retomar_autonomia(self.dir.as_deref())
             .map_err(|e| ErroEngine::Io(e.to_string()))?;
-        self.renovar()?;
-        match self.tratar_e_aplicar(agora, "aplicar agora")? {
+        let modo = if explicito {
+            Tratamento::Explicito
+        } else {
+            self.modo()
+        };
+        let r = self
+            .renovar()
+            .and_then(|()| self.tratar_e_aplicar(agora, "aplicar agora", modo));
+        if explicito && !matches!(r, Ok(Some(_))) {
+            // Não gravou agora: o pedido continua valendo para quando puder.
+            self.autorizar_reaplicacao(true);
+        }
+        match r? {
             Some((diff, ap)) => {
                 self.alertas.clear();
                 self.erros_pendente.clear();
                 Ok(Resposta::Plano(self.plano_ipc(&diff, Some(&ap))))
             }
-            None => self.plano_adiado(),
+            None if self.servico.autonomia_pausada => Ok(pausado_por_reset()),
+            None => self.adiada_ou_recusada("nada foi aplicado agora; tente de novo"),
         }
+    }
+
+    /// Plano com a ação adiada; sem adiamento real, erro: a resposta não pode
+    /// parecer que aplicou.
+    fn adiada_ou_recusada(&mut self, motivo: &str) -> Resultado<Resposta> {
+        if self.adiamento_ipc().is_none() {
+            return Ok(Resposta::erro(CodigoErro::Ocupado, motivo));
+        }
+        self.plano_adiado()
+    }
+
+    /// Aplicação depois de aceitar as recomendadas (R-AR): não é um "Aplicar
+    /// agora" explícito, então não reaplica um reset externo.
+    pub(crate) fn aplicar_recomendadas(&mut self, agora: Instant) -> Resposta {
+        self.aplicar_agora(agora, false).unwrap_or_else(|e| {
+            error!("recomendadas: {e}");
+            resposta_de_erro(&e)
+        })
     }
 
     /// R-AR: experimentais DRS aplicáveis agora (condição casada, ao menos um
@@ -188,39 +251,75 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         self.executar_restauracao(agora)
     }
 
+    /// Tenta a restauração agora. Concluída, adiada pelo portão ou, com erro ou
+    /// só em parte, de volta à pendência persistida (nunca esquecida).
     pub(super) fn executar_restauracao(&mut self, agora: Instant) -> Resultado<Resposta> {
-        self.renovar()?;
-        let restaurado = match self.engine.restaurar(true) {
+        let tentativa = self.renovar().and_then(|()| self.engine.restaurar(true));
+        let restaurado = match tentativa {
             Err(ErroEngine::Adiada(a)) => {
                 self.adiar(AcaoPendente::RestaurarOriginal, a, agora);
                 return Ok(Resposta::Restauracao {
                     adiada: self.adiamento_ipc(),
+                    falha: None,
                 });
             }
-            r => r?,
+            Err(e) => {
+                let falha = self.falha_restauracao(0, 0, e.to_string(), agora);
+                return Ok(Resposta::Restauracao {
+                    adiada: None,
+                    falha: Some(falha),
+                });
+            }
+            Ok(r) => r.unwrap_or_default(),
         };
+        if restaurado.aplicada {
+            self.marcar_gravacao(agora);
+        }
+        if let Some(primeira) = restaurado.falhas.first() {
+            for f in &restaurado.falhas {
+                error!("restauração: {}", self.descrever_falha(f));
+            }
+            let motivo = self.descrever_falha(primeira);
+            let falhas = restaurado.falhas.len();
+            let falha = self.falha_restauracao(restaurado.desfeitas, falhas, motivo, agora);
+            return Ok(Resposta::Restauracao {
+                adiada: None,
+                falha: Some(falha),
+            });
+        }
         let mut concluido = self.servico.clone();
         concluido.restauracao_pendente_desde_unix = None;
+        concluido.restauracao_falha = None;
         self.servico
             .persistir(concluido, self.dir.as_deref())
             .map_err(|e| ErroEngine::Io(e.to_string()))?;
         self.concluir_pendente(AcaoPendente::RestaurarOriginal);
         self.erros_pendente.clear();
-        match restaurado {
-            None => info!("restauração: não há snapshot original (nada a restaurar)"),
-            Some(r) => {
-                if r.aplicada {
-                    self.marcar_gravacao(agora);
-                }
-                info!(
-                    "restauração: {} operação(ões), {} ignorada(s) fora do catálogo; autonomia pausada",
-                    r.ops.len(),
-                    r.ignoradas.len()
-                );
+        info!(
+            "restauração concluída: {} desfeito(s), {} mantido(s) por ser(em) da pessoa, {} \
+             ignorado(s) fora do catálogo{}; autonomia pausada",
+            restaurado.desfeitas,
+            restaurado.mantidas,
+            restaurado.ignoradas.len(),
+            if restaurado.por_snapshot {
+                " (pelo snapshot: proveniência desconhecida)"
+            } else {
+                ""
             }
-        }
+        );
         self.alertas.clear();
-        Ok(Resposta::Restauracao { adiada: None })
+        Ok(Resposta::Restauracao {
+            adiada: None,
+            falha: None,
+        })
+    }
+
+    fn descrever_falha(&self, f: &nvt_engine::FalhaRestauracao) -> String {
+        let perfil = nvt_engine::nome_perfil(&f.perfil);
+        match f.id.and_then(|id| self.engine.regras().catalogo.por_id(id)) {
+            Some(def) => format!("{} em “{perfil}”: {}", nomes::nome_setting(def), f.motivo),
+            None => format!("“{perfil}”: {}", f.motivo),
+        }
     }
 
     pub(super) fn definir_preferencias(
@@ -235,16 +334,21 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         // Mudança manual pendente vira escolha travada antes do plano novo.
         // Com jogo aberto, as preferências são gravadas no estado e a
         // aplicação fica pendente.
-        let autonomia = self.autonomia_ativa() && !self.restauracao_pendente();
+        // Reset externo (P23): as preferências só ficam salvas, a não ser que
+        // um "Aplicar agora" explícito ainda espere o jogo fechar.
+        let mut autonomia = self.autonomia_ativa() && !self.restauracao_pendente();
         let mut adiada = false;
         if autonomia {
-            match self.tratar_deriva_pendente(agora, "preferências", true) {
+            match self.tratar_deriva_pendente(agora, "preferências", self.modo()) {
                 Err(ErroEngine::Adiada(a)) => {
                     self.adiar(AcaoPendente::TratarDeriva, a, agora);
                     adiada = true;
                 }
-                r => r?,
+                r => autonomia = !r?,
             }
+        } else if let Err(e) = self.tratar_deriva_pendente(agora, "preferências", Tratamento::SoVer)
+        {
+            warn!("leitura da deriva com os ajustes pausados: {e}");
         }
         self.engine.definir_preferencias(prefs)?;
         info!("preferências atualizadas");
@@ -257,8 +361,8 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         Ok(self.ok_ou_adiada(adiada))
     }
 
-    /// Aplica o plano; com jogo aberto, deixa `AplicarPlano` pendente e
-    /// devolve `true`.
+    /// Aplica o plano, com a deriva já tratada; com jogo aberto, deixa
+    /// `AplicarPlano` pendente e devolve `true`.
     pub(super) fn aplicar_ou_adiar(&mut self, agora: Instant) -> Resultado<bool> {
         match self.aplicar_plano(agora) {
             Err(ErroEngine::Adiada(a)) => {
@@ -268,6 +372,7 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             Err(e) => Err(e),
             Ok(_) => {
                 self.concluir_pendente(AcaoPendente::AplicarPlano);
+                self.autorizar_reaplicacao(false);
                 Ok(false)
             }
         }
@@ -383,16 +488,16 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         } else {
             Alvo::Jogo(perfil.to_owned())
         };
-        let autonomia = self.autonomia_ativa() && !self.restauracao_pendente();
+        let mut autonomia = self.autonomia_ativa() && !self.restauracao_pendente();
         let mut adiada = false;
         if autonomia && self.engine.estado().travada(&alvo, setting) {
             // Mudança manual pendente vira escolha travada antes do plano novo.
-            match self.tratar_deriva_pendente(agora, "destravar", true) {
+            match self.tratar_deriva_pendente(agora, "destravar", self.modo()) {
                 Err(ErroEngine::Adiada(a)) => {
                     self.adiar(AcaoPendente::TratarDeriva, a, agora);
                     adiada = true;
                 }
-                r => r?,
+                r => autonomia = !r?,
             }
         }
         // `liberar_travada` compara o perfil sem diferenciar maiúsculas.
@@ -446,6 +551,22 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             .collect();
         Resposta::Historico { entradas }
     }
+}
+
+fn pausado_por_reset() -> Resposta {
+    Resposta::erro(
+        CodigoErro::Ocupado,
+        "os ajustes do driver voltaram ao padrão fora do nv-tuner e estão pausados; nada foi \
+         aplicado (ligue a otimização para reaplicar)",
+    )
+}
+
+fn pausado_por_estado_perdido() -> Resposta {
+    Resposta::erro(
+        CodigoErro::Ocupado,
+        "o registro do serviço se perdeu e os ajustes estão pausados; nada foi aplicado \
+         (ligue a otimização para voltar a ajustar)",
+    )
 }
 
 fn requer_coordenador() -> Resposta {

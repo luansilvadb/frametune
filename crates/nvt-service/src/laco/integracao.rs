@@ -328,10 +328,16 @@ pub(crate) fn tratar_sem_driver(
     };
     let falha = |e: std::io::Error| Resposta::erro(CodigoErro::Interno, e.to_string());
     match req {
-        Requisicao::ObterEstado => Resposta::Estado(crate::nucleo::estado_ipc(
-            &nvt_core::Preferences::default(),
-            estado.ultima_aplicacao,
-        )),
+        Requisicao::ObterEstado => Resposta::Estado(nvt_ipc::Estado {
+            autonomia_pausada: estado.autonomia_pausada,
+            motivo_pausa: estado.motivo_da_pausa(),
+            restauracao: estado.restauracao_ipc(),
+            avisos: estado.aviso_perdido().into_iter().collect(),
+            ..crate::nucleo::estado_ipc(
+                &nvt_core::Preferences::default(),
+                estado.ultima_aplicacao,
+            )
+        }),
         Requisicao::ObterPlano => plano_sem_driver(),
         Requisicao::ListarHistorico { .. } => Resposta::Historico {
             entradas: Vec::new(),

@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// Recusa do conteúdo do relato; as demais (gravação do serviço, ocupado,
+/// versão) são temporárias e o relato fica para repetir.
+fn recusa_definitiva(codigo: nvt_ipc::CodigoErro) -> bool {
+    use nvt_ipc::CodigoErro::*;
+    matches!(
+        codigo,
+        RequisicaoInvalida | EntradaInvalida | MensagemInvalida | MensagemGrande
+    )
+}
+
 impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execucao<'_, A, T, P> {
     pub(super) fn enviar_pendente(
         &mut self,
@@ -41,6 +51,15 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
                 }
             }
             Resposta::Erro { .. } if anterior_obsoleto => self.sessao_mut().trabalho = None,
+            Resposta::Erro { codigo, .. } if recusa_definitiva(codigo) => {
+                // Repetir o mesmo relato nunca seria aceito. Só o relato sai:
+                // snapshot, gestão e backups ficam, e a geração não avança; a
+                // consulta seguinte (com recuo) relê os fatos e replaneja.
+                self.sessao_mut().trabalho = None;
+                self.agente.fatos_enviados = None;
+                self.salvar()?;
+                return Err(erro("relato recusado pelo serviço; descartado"));
+            }
             _ => return Err(erro("relato não confirmado pelo serviço")),
         }
         self.salvar()?;
@@ -102,6 +121,17 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
             } else {
                 trabalho.resultados.push(r);
             }
+        }
+    }
+
+    /// Deixa no trabalho atual só os resultados de jogo que `manter` aceita.
+    #[cfg(windows)]
+    pub(crate) fn reter_resultados_jogo(
+        &mut self,
+        manter: impl Fn(&nvt_ipc::ResultadoJogo) -> bool,
+    ) {
+        if let Some(t) = self.sessao_mut().trabalho.as_mut() {
+            t.resultados_jogo.retain(manter);
         }
     }
 

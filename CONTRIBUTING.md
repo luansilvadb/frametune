@@ -42,6 +42,19 @@ testes não ignorados.
 Textos voltados ao usuário, documentação e mensagens de commit são em
 português do Brasil, com acentuação correta.
 
+## Registro do que o app faz
+
+`nvt-service mapa` mostra tudo o que o app faz e o que vale neste PC (só lê). Os
+dados estão em [`regras/funcionalidades.toml`](regras/funcionalidades.toml).
+
+- **Revisado:** troque `revisado = false` por `true` na entrada e compile de novo;
+  nunca faz o CI falhar. Só quem mantém o projeto marca.
+- **Trava:** `cargo test` falha com regra, pedido IPC, comando, opção, launcher, jogo,
+  processo vigiado, controle da tela ou ponto que grava, executa ou usa rede fora do
+  registro. Crie ou acerte a entrada e a chave em `cobre`; ponto novo também vai em
+  `PONTOS` (`crates/nvt-core/tests/pontos.rs`), e a mensagem diz a linha. Se mudou o
+  que se alcança na tela, acerte `ativacao` e `estado`.
+
 ## Chave de assinatura
 
 A atualização automática só instala o que foi assinado com a chave Minisign do

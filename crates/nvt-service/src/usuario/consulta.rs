@@ -132,13 +132,15 @@ impl Coordenador {
             s.invalidar();
         }
         if restaurada > s.restaurada {
-            s.gestao.clear();
-            s.travas.clear();
-            s.reversoes.clear();
-            s.gestao_jogo.clear();
-            s.travas_jogo.clear();
-            s.reversoes_jogo.clear();
-            s.falhas_jogo.clear();
+            // Confirmada antes, a parte do Windows já foi limpa e pode ter
+            // voltado a ser ajustada enquanto o jogo esperava.
+            if s.snapshot_confirmado != Some(restaurada) {
+                s.limpar_windows();
+            }
+            s.concluir_geracao_jogo(restaurada);
+        }
+        if restaurada < geracao {
+            s.iniciar_geracao_jogo(geracao);
         }
         if reidratar(s, &fatos.gestao) {
             s.invalidar();
@@ -172,8 +174,10 @@ impl Coordenador {
             .iter()
             .all(|&setting| fatos_convertidos.valor_atual(setting).is_none())
         {
+            // Nada a oferecer agora: a parte do Windows não fica à espera de relato.
+            s.snapshot_ofertado = None;
             None
-        } else if restaurada < self.geracao {
+        } else if restaurada < self.geracao && s.snapshot_confirmado != Some(geracao) {
             s.snapshot_ofertado = Some(geracao);
             s.snapshot_confirmado = None;
             Some((
@@ -181,6 +185,7 @@ impl Coordenador {
                 vec![AcaoUsuario::RestaurarSnapshot],
             ))
         } else {
+            // Com a parte do Windows confirmada, a geração só espera o jogo.
             planejar(s, &fatos_convertidos, &plano, self.pausado)
         };
         let tarefa = match desejada {
@@ -218,9 +223,8 @@ impl Coordenador {
             catalogo_jogo,
             aceites.unwrap_or(&vazio),
         );
-        // Restauração por geração cobre a config de jogo (inclusive pausado).
         let desejada_jogo = if restaurada < self.geracao {
-            restaurar_jogo(s)
+            planejar_geracao_jogo(s, &plano_jogo, self.pausado)
         } else {
             planejar_jogo(s, &plano_jogo, self.pausado)
         };

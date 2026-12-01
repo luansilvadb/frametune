@@ -54,7 +54,33 @@ pub(super) fn mostrar(r: &Resposta, restaurar: bool, pelo_servico: bool) -> Resu
             imprimir_plano(p);
             mostrar_adiada(p.adiada.as_ref().expect("conferido acima"), pelo_servico)
         }
-        Resposta::Restauracao { adiada: Some(a) } => mostrar_adiada(a, pelo_servico),
+        Resposta::Restauracao {
+            adiada: Some(a), ..
+        } => mostrar_adiada(a, pelo_servico),
+        Resposta::Restauracao { falha: Some(f), .. } => {
+            let quanto = if f.falhas == 0 {
+                "a restauração não foi feita".to_owned()
+            } else {
+                format!(
+                    "a restauração não terminou: {} ajuste(s) desfeito(s), {} com falha",
+                    f.desfeitos, f.falhas
+                )
+            };
+            // Roda também na desinstalação (`RESTAURAR_PERFIL=1`), que remove o
+            // serviço logo depois: nenhuma nova tentativa é prometida.
+            let quando = if pelo_servico {
+                "enquanto estiver instalado, o serviço tenta de novo"
+            } else {
+                "se continuar instalado, o serviço tenta de novo quando iniciar"
+            };
+            Err(format!(
+                "{quanto} ({}); ficou pendente: {quando}. Se estiver desinstalando o nv-tuner, o \
+                 que falta NÃO vai voltar: resolva a falha e rode a desinstalação de novo, ou use \
+                 “Restaurar original” antes de desinstalar.",
+                f.motivo
+            )
+            .into())
+        }
         Resposta::Adiada { adiamento } => mostrar_adiada(adiamento, pelo_servico),
         Resposta::Plano(p) => {
             imprimir_plano(p);
@@ -75,7 +101,9 @@ pub(super) fn mostrar(r: &Resposta, restaurar: bool, pelo_servico: bool) -> Resu
         _ => {
             if restaurar {
                 println!(
-                    "Restauração do driver concluída (ou nada a restaurar). A camada do usuário depende do agente. Autonomia pausada até `apply --yes` ou “Aplicar agora”."
+                    "Restauração do driver concluída (ou nada a restaurar). A camada do usuário \
+                     depende do agente. Ajustes automáticos pausados até `apply --yes` ou até \
+                     ligar a otimização no nv-tuner."
                 );
             }
             Ok(())
@@ -180,5 +208,9 @@ pub(crate) fn gravar_local<S: DriverStore>(
         Requisicao::AplicarAgora
     };
     let r = n.tratar(req, agora);
+    let duvida = nvt_ipc::codigo_aviso::PROVENIENCIA_DESCONHECIDA;
+    for a in n.avisos().iter().filter(|a| a.codigo == duvida) {
+        println!("Aviso: {}", a.mensagem);
+    }
     mostrar(&r, restaurar, false)
 }

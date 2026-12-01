@@ -30,6 +30,21 @@ pub(super) fn restauracao(estado: &EstadoServico) -> (u64, bool) {
     (estado.geracao_restauracao, estado.autonomia_pausada)
 }
 
+/// A camada do driver para o mapa, sem o driver.
+fn parte_sem_driver(
+    estado: &EstadoServico,
+    op: &Opcoes,
+    motivo: &str,
+) -> crate::nucleo::ParteDriver {
+    let motivo = format!("driver NVIDIA indisponível: {motivo}");
+    let mut parte = match nvt_core::ConjuntoRegras::embutido() {
+        Ok(regras) => crate::nucleo::mapa_sem_driver(estado, &op.estado_dir, &regras, &motivo),
+        Err(e) => unreachable!("regras embutidas inválidas: {e}"),
+    };
+    parte.somente_leitura = op.config.somente_leitura;
+    parte
+}
+
 pub(super) fn esperar_sem_driver(
     integracao: &mut Integracao,
     op: &Opcoes,
@@ -44,6 +59,11 @@ pub(super) fn esperar_sem_driver(
             Ok(Evento::Ipc(chamado)) => {
                 chamado.atender(|identidade, req| {
                     protegido("requisição sem driver", || {
+                        if let Requisicao::ObterMapa { inicio } = req {
+                            let parte = parte_sem_driver(&estado, op, motivo);
+                            let agora = Instant::now();
+                            return integracao.mapa(&identidade, inicio, agora, parte);
+                        }
                         let anterior = restauracao(&estado);
                         integracao.tratar(identidade, req, Instant::now(), anterior, |req| {
                             let resposta = if op.config.somente_leitura

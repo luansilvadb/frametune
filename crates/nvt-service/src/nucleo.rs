@@ -17,8 +17,20 @@
 //! A pendência só sai depois que a ação dá certo: um erro que não é
 //! adiamento é tentado de novo no mesmo intervalo, até
 //! [`TENTATIVAS_PENDENTE`] vezes, e então vira aviso e é descartada. A
-//! restauração pendente fica também em `servico.json` e é retomada quando o
-//! serviço reinicia.
+//! restauração pendente nunca é descartada: depois das tentativas rápidas
+//! segue no intervalo de verificação (P03). Ela fica também em `servico.json`
+//! e é retomada quando o serviço reinicia.
+//!
+//! Muitos ajustes de volta ao padrão sem troca de versão do driver (P23)
+//! pausam a autonomia sem gravar nem travar nada; só o "Aplicar agora"
+//! explícito reaplica, salvo se a leitura seguinte mostrar que nada mudou ou
+//! se a versão nova do driver aparecer em até [`PRAZO_DRIVER_NOVO`].
+//!
+//! `servico.json` tem uma cópia, gravada antes dele e refeita ao iniciar. Com
+//! ele ilegível, ou ausente depois de o formato novo o ter criado, e sem a
+//! cópia, nada é gravado no driver até a pessoa religar
+//! ([`MotivoPausa::EstadoPerdido`]). Um estado da v0.5.0 sem `servico.json` não
+//! é perda: ela só o criava ao aplicar, pausar ou adiar o Desfazer.
 //!
 //! O tempo é sempre passado por quem chama (`agora`), para os testes
 //! controlarem o relógio.
@@ -34,12 +46,12 @@ use nvt_core::{
 use nvt_drs::ProfileRef;
 use nvt_engine::{
     AcaoReversao, Adiamento, Aplicacao, Armazem, ClasseDeriva, CodigoAviso, Deriva, Diff,
-    Divergencia, DriverStore, Engine, ErroEngine, Esperado, JogoEntrada, MAX_TRAVADAS,
+    Divergencia, DriverStore, Engine, ErroEngine, Esperado, JogoEntrada, MAX_TRAVADAS, MotivoReset,
     OrigemRegistro, Portao, Resultado, casar_na_base, mesmo_alvo, mesmo_nome_perfil,
 };
 use nvt_ipc::{
-    AcaoHistorico, Aviso, Capacidades, CodigoErro, EntradaHistorico, Mudanca, NivelAviso, Plano,
-    PlanoPerfil, Requisicao, Resposta, StatusMudanca,
+    AcaoHistorico, Aviso, Capacidades, CodigoErro, EntradaHistorico, FalhaRestauracao, MotivoPausa,
+    Mudanca, NivelAviso, Plano, PlanoPerfil, Requisicao, Resposta, StatusMudanca,
 };
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, warn};
@@ -50,11 +62,13 @@ mod adiamento;
 mod ciclo;
 mod estado;
 mod ipc;
+mod mapa;
 mod requisicoes;
 mod rota;
 
 use estado::*;
 pub use ipc::*;
+pub(crate) use mapa::*;
 pub(crate) use rota::*;
 
 /// Abre uma sessão nova do DRS (o driver só é relido ao abrir a sessão).
@@ -69,9 +83,15 @@ pub type Assinador<'a> = Box<dyn FnMut() -> Option<Assinatura> + 'a>;
 /// Nome do perfil global no protocolo IPC.
 pub const PERFIL_GLOBAL: &str = "global";
 const ARQ_SERVICO: &str = "servico.json";
+/// Cópia de [`ARQ_SERVICO`], gravada antes dele.
+const ARQ_SERVICO_COPIA: &str = "servico.anterior.json";
+/// Até quanto depois da pausa por reset externo uma versão nova do driver
+/// ainda explica o reset.
+pub const PRAZO_DRIVER_NOVO: Duration = Duration::from_secs(24 * 60 * 60);
 const ALERTAS_MAX: usize = 100;
 /// Execuções seguidas com erro (que não é adiamento) antes de a ação
-/// pendente ser descartada.
+/// pendente ser descartada; a restauração, em vez disso, passa ao intervalo
+/// de verificação.
 pub const TENTATIVAS_PENDENTE: u32 = 3;
 
 /// Intervalos do laço.
@@ -149,6 +169,18 @@ impl Pendente {
     }
 }
 
+/// Como agir diante da deriva encontrada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tratamento {
+    /// Só lê e alerta.
+    SoVer,
+    /// Sozinho (ciclo, preferência, reescaneamento): reset sem troca de versão
+    /// do driver pausa a autonomia em vez de regravar.
+    Autonomo,
+    /// "Aplicar agora": reaplica também o reset externo.
+    Explicito,
+}
+
 /// Última aplicação de plano (persistida em `servico.json`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UltimaAplicacao {
@@ -160,7 +192,10 @@ pub struct UltimaAplicacao {
 /// Estado próprio do serviço (`<estado-dir>\servico.json`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EstadoServico {
-    /// Pausada por `RestaurarOriginal`; reativada por `AplicarAgora`.
+    /// Pausada por `RestaurarOriginal`, por um reset externo ou pela perda
+    /// deste registro (ver [`EstadoServico::motivo_da_pausa`]). Reativada por
+    /// `AplicarAgora`; a do reset externo, também sozinha (leitura transitória
+    /// ou versão nova do driver em até [`PRAZO_DRIVER_NOVO`]).
     pub autonomia_pausada: bool,
     pub pausada_em_unix: Option<u64>,
     pub ultima_aplicacao: Option<UltimaAplicacao>,
@@ -170,15 +205,121 @@ pub struct EstadoServico {
     pub restauracao_pendente_desde_unix: Option<u64>,
     #[serde(default)]
     pub geracao_restauracao: u64,
+    /// Por que está pausada. Ausente nos arquivos antigos, em que só havia a
+    /// pausa do "Desfazer tudo".
+    #[serde(default)]
+    pub motivo_pausa: Option<MotivoPausa>,
+    /// Última tentativa da restauração pendente que falhou.
+    #[serde(default)]
+    pub restauracao_falha: Option<FalhaRestauracao>,
+    /// "Aplicar agora" explícito que ainda não conseguiu gravar (jogo aberto,
+    /// erro): reaplicar um reset externo continua autorizado até dar certo.
+    #[serde(default)]
+    pub reaplicacao_autorizada: bool,
+    /// Pausa por reset externo: versão do driver vista antes dele.
+    #[serde(default)]
+    pub reset_driver: Option<u32>,
+    /// Pausa por reset externo: falta a leitura seguinte, que diz se foi
+    /// transitória.
+    #[serde(default)]
+    pub reset_reler: bool,
+}
+
+/// De onde veio o [`EstadoServico`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LeituraServico {
+    /// `servico.json`.
+    EmDia,
+    /// Ainda não criado: instalação nova ou estado da v0.5.0.
+    Nova,
+    /// `servico.json` ausente ou ilegível (motivo): veio da cópia.
+    Copia(String),
+    /// Existia e nem a cópia serve (motivo): não se sabe se estava pausado.
+    Perdido(String),
 }
 
 impl EstadoServico {
+    /// Por que a autonomia está pausada (`None` = ativa).
+    pub fn motivo_da_pausa(&self) -> Option<MotivoPausa> {
+        self.autonomia_pausada
+            .then(|| self.motivo_pausa.unwrap_or(MotivoPausa::Desfazer))
+    }
+
+    /// Restauração pendente no formato do protocolo.
+    pub(crate) fn restauracao_ipc(&self) -> Option<nvt_ipc::RestauracaoPendente> {
+        self.restauracao_pendente_desde_unix
+            .map(|desde_unix| nvt_ipc::RestauracaoPendente {
+                desde_unix,
+                falha: self.restauracao_falha.clone(),
+            })
+    }
+
+    /// Pausa por reset externo (P23): nada a restaurar, a geração não muda.
+    /// `driver` = versão vista antes do reset.
+    pub(crate) fn pausar_por_reset(
+        &mut self,
+        driver: u32,
+        dir: Option<&Path>,
+    ) -> std::io::Result<()> {
+        let mut novo = self.clone();
+        novo.autonomia_pausada = true;
+        novo.pausada_em_unix = Some(agora_unix());
+        novo.motivo_pausa = Some(MotivoPausa::ResetExterno);
+        novo.reset_driver = Some(driver);
+        novo.reset_reler = true;
+        self.persistir(novo, dir)
+    }
+
+    /// A versão `driver` explica o reset que pausou: apareceu dentro do prazo e
+    /// o relógio não recuou.
+    fn reset_era_driver_novo(&self, driver: u32, agora: u64) -> bool {
+        self.motivo_da_pausa() == Some(MotivoPausa::ResetExterno)
+            && self.reset_driver.is_some_and(|antes| antes != driver)
+            && self
+                .pausada_em_unix
+                .and_then(|pausa| agora.checked_sub(pausa))
+                .is_some_and(|decorrido| decorrido <= PRAZO_DRIVER_NOVO.as_secs())
+    }
+
+    /// A pausa por reset externo não vale mais: volta a ligar sozinho.
+    fn encerrar_reset(&mut self, dir: Option<&Path>) -> std::io::Result<()> {
+        let mut novo = self.clone();
+        novo.ligar();
+        self.persistir(novo, dir)
+    }
+
+    fn ligar(&mut self) {
+        self.autonomia_pausada = false;
+        self.pausada_em_unix = None;
+        self.motivo_pausa = None;
+        self.reset_driver = None;
+        self.reset_reler = false;
+    }
+
+    /// Não se sabe se estava pausado, com restauração pendente ou ligado:
+    /// pausado até a pessoa religar.
+    fn perdido() -> Self {
+        Self {
+            autonomia_pausada: true,
+            pausada_em_unix: Some(agora_unix()),
+            motivo_pausa: Some(MotivoPausa::EstadoPerdido),
+            ..Self::default()
+        }
+    }
+
+    /// Aviso da pausa por estado perdido, enquanto durar.
+    pub(crate) fn aviso_perdido(&self) -> Option<Aviso> {
+        (self.motivo_da_pausa() == Some(MotivoPausa::EstadoPerdido))
+            .then(|| Aviso::estado_servico_perdido(self.pausada_em_unix.unwrap_or_default()))
+    }
+
     pub(crate) fn pedir_restauracao(&mut self, dir: Option<&Path>) -> std::io::Result<()> {
-        if self.restauracao_pendente_desde_unix.is_some() && self.autonomia_pausada {
+        let desfazendo = self.motivo_da_pausa() == Some(MotivoPausa::Desfazer);
+        if self.restauracao_pendente_desde_unix.is_some() && desfazendo {
             return Ok(());
         }
         let mut novo = self.clone();
-        if !novo.autonomia_pausada || novo.geracao_restauracao == 0 {
+        if !desfazendo || novo.geracao_restauracao == 0 {
             novo.geracao_restauracao = novo
                 .geracao_restauracao
                 .checked_add(1)
@@ -187,17 +328,32 @@ impl EstadoServico {
         let agora = agora_unix();
         novo.autonomia_pausada = true;
         novo.pausada_em_unix = Some(agora);
+        novo.motivo_pausa = Some(MotivoPausa::Desfazer);
         novo.restauracao_pendente_desde_unix = Some(agora);
+        novo.restauracao_falha = None;
+        novo.reaplicacao_autorizada = false;
+        novo.reset_driver = None;
+        novo.reset_reler = false;
         self.persistir(novo, dir)
     }
 
     pub(crate) fn retomar_autonomia(&mut self, dir: Option<&Path>) -> std::io::Result<()> {
-        if !self.autonomia_pausada {
+        // Por erro, com as tentativas rápidas esgotadas: religar cancela a
+        // restauração (os originais continuam na proveniência).
+        let cancelar = self.restauracao_falha.as_ref().is_some_and(|f| f.esgotada);
+        if !self.autonomia_pausada && !cancelar {
             return Ok(());
         }
         let mut novo = self.clone();
-        novo.autonomia_pausada = false;
-        novo.pausada_em_unix = None;
+        novo.reaplicacao_autorizada |= matches!(
+            self.motivo_da_pausa(),
+            Some(MotivoPausa::ResetExterno | MotivoPausa::EstadoPerdido)
+        );
+        novo.ligar();
+        if cancelar {
+            novo.restauracao_pendente_desde_unix = None;
+            novo.restauracao_falha = None;
+        }
         self.persistir(novo, dir)
     }
 
@@ -209,48 +365,100 @@ impl EstadoServico {
         Ok(())
     }
 
-    /// Carrega de `dir` (ausente ou inválido = padrão).
+    /// Carrega de `dir`, sem gravar nada (ver [`LeituraServico`]).
     pub fn carregar(dir: Option<&Path>) -> Self {
-        let Some(dir) = dir else {
-            return Self::default();
+        dir.map_or_else(Self::default, |d| Self::ler(d).0)
+    }
+
+    /// Carrega de `dir` e diz de onde veio: `servico.json`, a cópia, o padrão
+    /// (ainda não criado) ou, se já existiu e não há cópia, pausado por estado
+    /// perdido.
+    pub(crate) fn ler(dir: &Path) -> (Self, LeituraServico) {
+        let motivo = match ler_servico(&dir.join(ARQ_SERVICO)) {
+            Ok(Some(e)) => return (e, LeituraServico::EmDia),
+            Ok(None) => None,
+            Err(motivo) => Some(motivo),
         };
-        let ler = || -> std::io::Result<String> {
-            let mut s = String::new();
-            std::io::Read::read_to_string(
-                &mut crate::diretorio::abrir_sem_reparse(
-                    &dir.join(ARQ_SERVICO),
-                    fs::OpenOptions::new().read(true),
-                )?,
-                &mut s,
-            )?;
-            Ok(s)
-        };
-        match ler() {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-                warn!("servico.json inválido ({e}); usando o padrão");
-                Self::default()
-            }),
-            Err(_) => Self::default(),
+        let copia = ler_servico(&dir.join(ARQ_SERVICO_COPIA));
+        let detalhe = || motivo.clone().unwrap_or_else(|| "ausente".into());
+        match copia {
+            Ok(Some(e)) => (e, LeituraServico::Copia(detalhe())),
+            Ok(None) if motivo.is_none() && !nvt_engine::gravado_no_formato_novo(dir) => {
+                (Self::default(), LeituraServico::Nova)
+            }
+            _ => (Self::perdido(), LeituraServico::Perdido(detalhe())),
         }
     }
 
-    /// Grava em `dir` (temporário novo + renomear). O temporário é sempre
-    /// criado do zero (`create_new`, sem seguir reparse points): um link
-    /// plantado no lugar dele é removido (o próprio link, não o alvo).
+    /// Grava em `dir`, primeiro a cópia: nunca mais atrasada que `servico.json`.
     pub fn salvar(&self, dir: &Path) -> std::io::Result<()> {
         fs::create_dir_all(dir)?;
-        let tmp = dir.join(format!("{ARQ_SERVICO}.tmp"));
-        let _ = fs::remove_file(&tmp);
         let texto = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        let mut f = crate::diretorio::abrir_sem_reparse(
-            &tmp,
-            fs::OpenOptions::new().write(true).create_new(true),
-        )?;
-        std::io::Write::write_all(&mut f, texto.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(tmp, dir.join(ARQ_SERVICO))
+        gravar_copia(dir, &texto);
+        gravar_arquivo(dir, ARQ_SERVICO, &texto)
     }
+
+    /// Refaz a cópia, se não for igual: uma versão que não a mantém (v0.5.0)
+    /// grava só `servico.json`.
+    fn sincronizar_copia(&self, dir: &Path) {
+        let copia = ler_servico(&dir.join(ARQ_SERVICO_COPIA));
+        if !matches!(copia, Ok(Some(c)) if c == *self)
+            && let Ok(texto) = serde_json::to_string_pretty(self)
+        {
+            gravar_copia(dir, &texto);
+        }
+    }
+
+    /// `dir` acabou de substituir um diretório posto em `quarentena`: se o
+    /// registro do serviço ficou lá (não confiável), está perdido.
+    pub(crate) fn perder_na_quarentena(quarentena: &Path, dir: &Path) -> std::io::Result<()> {
+        let existia = [ARQ_SERVICO, ARQ_SERVICO_COPIA]
+            .iter()
+            .any(|a| fs::symlink_metadata(quarentena.join(a)).is_ok());
+        if existia || nvt_engine::gravado_no_formato_novo(quarentena) {
+            Self::perdido().salvar(dir)?;
+        }
+        Ok(())
+    }
+}
+
+fn gravar_copia(dir: &Path, texto: &str) {
+    if let Err(e) = gravar_arquivo(dir, ARQ_SERVICO_COPIA, texto) {
+        warn!("falha ao gravar {ARQ_SERVICO_COPIA}: {e}");
+        // Uma cópia atrasada valeria como atual.
+        let _ = fs::remove_file(dir.join(ARQ_SERVICO_COPIA));
+    }
+}
+
+/// `Ok(None)` = não existe; `Err` = existe e não serve (motivo).
+fn ler_servico(caminho: &Path) -> Result<Option<EstadoServico>, String> {
+    let aberto = crate::diretorio::abrir_sem_reparse(caminho, fs::OpenOptions::new().read(true));
+    let mut f = match aberto {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut s = String::new();
+    std::io::Read::read_to_string(&mut f, &mut s).map_err(|e| e.to_string())?;
+    serde_json::from_str(&s)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+/// Grava `nome` em `dir` (temporário novo + renomear). O temporário é sempre
+/// criado do zero (`create_new`, sem seguir reparse points): um link plantado
+/// no lugar dele é removido (o próprio link, não o alvo).
+fn gravar_arquivo(dir: &Path, nome: &str, texto: &str) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{nome}.tmp"));
+    let _ = fs::remove_file(&tmp);
+    let mut f = crate::diretorio::abrir_sem_reparse(
+        &tmp,
+        fs::OpenOptions::new().write(true).create_new(true),
+    )?;
+    std::io::Write::write_all(&mut f, texto.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    fs::rename(tmp, dir.join(nome))
 }
 
 /// Segundos Unix agora.
@@ -295,6 +503,13 @@ pub struct Nucleo<'a, S: DriverStore> {
     dir: Option<PathBuf>,
     servico: EstadoServico,
     jogos: Vec<JogoEntrada>,
+    /// Quando `jogos` veio de uma varredura.
+    varrido_unix: Option<u64>,
+    /// Quando o driver foi lido pela última vez (só para exibir).
+    lido_unix: u64,
+    /// Última falha de cada (perfil, setting) ao gravar, até dar certo (só para
+    /// exibir, só em memória).
+    falhas: BTreeMap<(String, u32), nvt_ipc::FalhaMapa>,
     alertas: Vec<nvt_ipc::AlertaDeriva>,
     /// Avisos da abertura do estado (acumulados: o arquivo corrompido só é
     /// visto na primeira abertura, depois de renomeado).

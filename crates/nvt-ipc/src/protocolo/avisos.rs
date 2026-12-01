@@ -26,12 +26,25 @@ pub mod codigo_aviso {
     pub const ESTADO_REINICIADO: &str = "estado_reiniciado";
     /// Outro aviso da abertura do estado.
     pub const ESTADO_AVISO: &str = "estado_aviso";
-    /// `snapshot-original.json` ilegível: restauração desabilitada.
+    /// `snapshot-original.json` ilegível. Nível `erro`: restauração
+    /// desabilitada; `atencao`: “Desfazer tudo” funciona pelo registro do que o
+    /// app gravou.
     pub const SNAPSHOT_INDISPONIVEL: &str = "snapshot_indisponivel";
     /// O diretório de estado foi posto em quarentena e o snapshot original
     /// ficou lá: o snapshot atual (ou o próximo) é só uma base pós-quarentena,
     /// e “voltar ao original” volta a essa base.
     pub const SNAPSHOT_ORIGINAL_PERDIDO: &str = "snapshot_original_perdido";
+    /// O registro do que o app gravou no driver pode estar incompleto: “Desfazer
+    /// tudo” usa o snapshot original (v9).
+    pub const PROVENIENCIA_DESCONHECIDA: &str = "proveniencia_desconhecida";
+    /// “Desfazer tudo” ainda não concluiu por erro; continua pendente, com
+    /// novas tentativas (v9).
+    pub const RESTAURACAO_INCOMPLETA: &str = "restauracao_incompleta";
+    /// Registro do serviço perdido, sem cópia válida: ajustes pausados até a
+    /// pessoa religar (v9).
+    pub const ESTADO_SERVICO_PERDIDO: &str = "estado_servico_perdido";
+    /// Registro do serviço recuperado da cópia (v9).
+    pub const ESTADO_SERVICO_RECUPERADO: &str = "estado_servico_recuperado";
     /// Erro isolado num perfil de jogo ao aplicar o plano.
     pub const ERRO_PERFIL_APLICACAO: &str = "erro_perfil_aplicacao";
     /// Erro isolado num perfil de jogo ao tratar a deriva.
@@ -79,14 +92,15 @@ impl Aviso {
         }
     }
 
-    /// Snapshot original ilegível: restauração desabilitada.
+    /// Snapshot original ilegível, sem saber o que o registro do app permite
+    /// desfazer.
     pub fn snapshot_indisponivel(detalhe: impl Into<String>, quando_unix: u64) -> Self {
         Self::novo(
             NivelAviso::Erro,
             codigo_aviso::SNAPSHOT_INDISPONIVEL,
-            "O snapshot original está ilegível, por isso a restauração está desabilitada. \
-             O arquivo não é sobrescrito: confira-o ou remova-o manualmente (a próxima \
-             aplicação captura um novo original).",
+            "O snapshot original está ilegível: “Desfazer tudo” só funciona se o registro do \
+             que o nv-tuner gravou estiver completo. O arquivo não é sobrescrito: confira-o \
+             ou remova-o manualmente (a próxima aplicação captura um novo original).",
             Some(detalhe.into()),
             quando_unix,
         )
@@ -152,11 +166,11 @@ impl Aviso {
         let (o_que, depois) = match acao {
             AcaoAdiada::AplicarPlano => (
                 "A aplicação das alterações",
-                "O próximo ciclo tenta de novo; use “Aplicar agora” para forçar.",
+                "O próximo ciclo tenta de novo.",
             ),
             AcaoAdiada::TratarDeriva => (
                 "O tratamento da mudança detectada no driver",
-                "O próximo ciclo tenta de novo; use “Aplicar agora” para forçar.",
+                "O próximo ciclo tenta de novo.",
             ),
             AcaoAdiada::RestaurarOriginal => (
                 "A restauração dos valores originais",
@@ -170,6 +184,49 @@ impl Aviso {
                 "{o_que}, que esperava o jogo fechar, falhou {tentativas} vez(es) e foi \
                  descartada. {depois}"
             ),
+            Some(detalhe.into()),
+            quando_unix,
+        )
+    }
+
+    /// “Desfazer tudo” que ainda não concluiu por erro.
+    pub fn restauracao_incompleta(falha: &FalhaRestauracao) -> Self {
+        let mensagem = if falha.falhas == 0 {
+            "“Desfazer tudo” ainda não foi feito".to_owned()
+        } else {
+            format!(
+                "“Desfazer tudo” ainda não terminou: {} ajuste(s) não voltaram",
+                falha.falhas
+            )
+        };
+        Self::novo(
+            NivelAviso::Erro,
+            codigo_aviso::RESTAURACAO_INCOMPLETA,
+            format!("{mensagem}. O serviço continua tentando."),
+            Some(falha.motivo.clone()),
+            falha.quando_unix,
+        )
+    }
+
+    /// Registro do serviço perdido: ajustes pausados.
+    pub fn estado_servico_perdido(quando_unix: u64) -> Self {
+        Self::novo(
+            NivelAviso::Erro,
+            codigo_aviso::ESTADO_SERVICO_PERDIDO,
+            "O registro do serviço se perdeu e não dá para saber se os ajustes estavam \
+             pausados ou com um “Desfazer tudo” pendente. Por segurança, nada é gravado no \
+             driver até você religar os ajustes.",
+            None,
+            quando_unix,
+        )
+    }
+
+    /// Registro do serviço recuperado.
+    pub fn estado_servico_recuperado(detalhe: impl Into<String>, quando_unix: u64) -> Self {
+        Self::novo(
+            NivelAviso::Info,
+            codigo_aviso::ESTADO_SERVICO_RECUPERADO,
+            "O registro do serviço estava ilegível ou ausente e foi recuperado da cópia.",
             Some(detalhe.into()),
             quando_unix,
         )

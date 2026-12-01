@@ -279,6 +279,15 @@ pub fn preparar(dir: &Path, modo: Modo) -> Result<Situacao, String> {
             quarentena.display()
         )
     })?;
+    // O mesmo para o registro do serviço: sem isto, uma pausa ou um "Desfazer
+    // tudo" pendente seria esquecido.
+    crate::nucleo::EstadoServico::perder_na_quarentena(&quarentena, dir).map_err(|e| {
+        format!(
+            "diretório de estado movido para {}, mas marcar o registro do serviço como \
+             perdido falhou: {e}",
+            quarentena.display()
+        )
+    })?;
     Ok(Situacao::Corrigido {
         quarentena,
         problemas,

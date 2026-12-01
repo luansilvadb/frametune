@@ -15,9 +15,9 @@ use std::thread;
 
 use nvt_ipc::{
     AcaoAdiada, Adiamento, Aplicacao, AtualizacaoConcluida, Camada, Capacidades, Driver,
-    EstadoAgente, EstadoAtualizacao, EstadoExperimental, ImpactoVisual, Jogo, Mudanca,
-    OrigemPerfil, Plano, PlanoPerfil, Preferencias, Qualidade, RegraAplicada, ResumoJogo,
-    ResumoSistema, Sincronismo, StatusMudanca, Vrr,
+    EstadoAgente, EstadoAtualizacao, EstadoExperimental, FalhaRestauracao, ImpactoVisual, Jogo,
+    MotivoPausa, Mudanca, OrigemPerfil, Plano, PlanoPerfil, Preferencias, Qualidade, RegraAplicada,
+    RestauracaoPendente, ResumoJogo, ResumoSistema, Sincronismo, StatusMudanca, Vrr,
 };
 use nvt_ipc::{
     AlvoIpc, ArquivoJogoUi, ConfigJogoUi, EstadoBackup, MudancaArquivoJogo, RotuloCaminho,
@@ -41,6 +41,11 @@ pub(crate) const CENARIOS: &[(Cenario, &str)] = &[
     (Cenario::Piorou, Cenario::Piorou.chave()),
     (Cenario::JogoAberto, Cenario::JogoAberto.chave()),
     (Cenario::Desligado, Cenario::Desligado.chave()),
+    (Cenario::ResetExterno, Cenario::ResetExterno.chave()),
+    (
+        Cenario::DesfazerIncompleto,
+        Cenario::DesfazerIncompleto.chave(),
+    ),
     (Cenario::Atualizado, Cenario::Atualizado.chave()),
     (Cenario::SemServico, Cenario::SemServico.chave()),
     (Cenario::ServicoIniciando, Cenario::ServicoIniciando.chave()),
@@ -63,6 +68,10 @@ pub enum Cenario {
     Piorou,
     JogoAberto,
     Desligado,
+    /// Configurações da NVIDIA restauradas fora do nv-tuner.
+    ResetExterno,
+    /// "Desfazer tudo" que falhou em parte.
+    DesfazerIncompleto,
     Atualizado,
     SemServico,
     ServicoIniciando,
@@ -96,6 +105,8 @@ impl Cenario {
             Cenario::Piorou => "piorou",
             Cenario::JogoAberto => "jogo-aberto",
             Cenario::Desligado => "desligado",
+            Cenario::ResetExterno => "reset-externo",
+            Cenario::DesfazerIncompleto => "desfazer-incompleto",
             Cenario::Atualizado => "atualizado",
             Cenario::SemServico => "sem-servico",
             Cenario::ServicoIniciando => "servico-iniciando",
@@ -203,7 +214,10 @@ pub fn responder(c: Cenario, d: &mut Dados, cmd: Comando) -> Vec<Evento> {
         if let Some(e) = d.estado.as_mut() {
             match &cmd {
                 Comando::DefinirPreferencias(prefs) => e.preferencias = prefs.clone(),
-                Comando::RestaurarOriginal => e.autonomia_pausada = true,
+                Comando::RestaurarOriginal => {
+                    e.autonomia_pausada = true;
+                    e.motivo_pausa = Some(MotivoPausa::Desfazer);
+                }
                 _ => {}
             }
         }
@@ -504,6 +518,14 @@ fn plano(c: Cenario, jogos: Vec<Jogo>) -> Plano {
     }
 }
 
+fn motivo_pausa(c: Cenario) -> Option<MotivoPausa> {
+    match c {
+        Cenario::Desligado | Cenario::DesfazerIncompleto => Some(MotivoPausa::Desfazer),
+        Cenario::ResetExterno => Some(MotivoPausa::ResetExterno),
+        _ => None,
+    }
+}
+
 fn estado(c: Cenario, jogos: u32) -> nvt_ipc::Estado {
     nvt_ipc::Estado {
         agente: EstadoAgente {
@@ -570,7 +592,19 @@ fn estado(c: Cenario, jogos: u32) -> nvt_ipc::Estado {
             falha: None,
             erro_verificacao: None,
         },
-        autonomia_pausada: c == Cenario::Desligado,
+        autonomia_pausada: motivo_pausa(c).is_some(),
+        motivo_pausa: motivo_pausa(c),
+        restauracao: (c == Cenario::DesfazerIncompleto).then(|| RestauracaoPendente {
+            desde_unix: QUANDO,
+            falha: Some(FalhaRestauracao {
+                desfeitos: 4,
+                falhas: 2,
+                motivo: "Falha simulada".into(),
+                tentativas: 3,
+                esgotada: true,
+                quando_unix: QUANDO,
+            }),
+        }),
     }
 }
 
@@ -853,7 +887,7 @@ pub fn dados(c: Cenario) -> Dados {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::modelo::{EstadoUi, Fatos, MotivoIndisponivel, Veredito, veredito};
+    use crate::modelo::{Desligado, EstadoUi, Fatos, MotivoIndisponivel, Veredito, veredito};
 
     fn ui(c: Cenario) -> EstadoUi {
         let mut ui = EstadoUi::new();
@@ -902,7 +936,9 @@ mod testes {
                 Cenario::Melhorias => v == Veredito::Melhorias { quantidade: 3 },
                 Cenario::Piorou => matches!(v, Veredito::Piorou(TipoSinal::EspacoLivre)),
                 Cenario::JogoAberto => v == Veredito::EsperandoJogo,
-                Cenario::Desligado => v == Veredito::AjustesDesligados,
+                Cenario::Desligado => v == Veredito::AjustesDesligados(Desligado::Desfeito),
+                Cenario::ResetExterno => v == Veredito::AjustesDesligados(Desligado::ResetExterno),
+                Cenario::DesfazerIncompleto => v == Veredito::DesfazerIncompleto { falhas: 2 },
                 Cenario::SemServico => {
                     v == Veredito::Indisponivel(MotivoIndisponivel::ServicoAusente)
                 }

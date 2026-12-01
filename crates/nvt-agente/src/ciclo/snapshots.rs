@@ -30,6 +30,14 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
                 tarefa,
                 geracao.unwrap_or(self.estado.geracao_vista),
             )?;
+            if let Some(g) = geracao
+                && r.status == StatusMudanca::Travada
+                && let Some(i) = self.indice(&destino)
+            {
+                // O valor divergente fica com a pessoa: nada mais a esperar.
+                let d = &mut self.estado.destinos[i];
+                d.geracao_snapshot = d.geracao_snapshot.max(g);
+            }
             self.registrar(self.agente.sessao, tarefa, r.clone());
             self.salvar()?;
             resultados.insert(destino, r);

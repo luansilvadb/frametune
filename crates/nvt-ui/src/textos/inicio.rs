@@ -1,6 +1,6 @@
 //! Tela Início (§5.3): veredito, botões, jogos e saúde do PC.
 
-use crate::modelo::{MotivoIndisponivel, TipoSinal, Veredito};
+use crate::modelo::{Desligado, MotivoIndisponivel, TipoSinal, Veredito};
 
 /// Título e frase de apoio do veredito.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +22,13 @@ pub const SEM_PLACA_TITULO: &str = "Não encontramos uma placa de vídeo NVIDIA"
 pub const SEM_PLACA_FRASE: &str = "O nv-tuner só ajusta PCs com placa NVIDIA.";
 pub const PAUSADO_TITULO: &str = "Os ajustes estão desligados";
 pub const PAUSADO_FRASE: &str = "Você pediu para desfazer tudo.";
+pub const PAUSADO_DESFAZENDO_FRASE: &str =
+    "Você pediu para desfazer tudo. O restante termina sozinho.";
+pub const RESET_EXTERNO_FRASE: &str = "As configurações da NVIDIA foram restauradas fora do \
+     nv-tuner. Ligue a otimização para ajustar de novo.";
+pub const ESTADO_PERDIDO_FRASE: &str =
+    "O registro do nv-tuner se perdeu. Ligue a otimização para ajustar de novo.";
+pub const DESFAZER_INCOMPLETO_TITULO: &str = "Nem tudo foi desfeito";
 pub const ESPERANDO_TITULO: &str = "Há mudanças esperando o jogo fechar";
 pub const ESPERANDO_FRASE: &str = "Nada é mexido enquanto você joga.";
 pub const PIOROU_TITULO: &str = "Algo piorou no PC";
@@ -51,6 +58,10 @@ pub const CONFIRMAR_DESFAZER_JOGO: &str =
 pub const CONFIRMAR_DESFAZER_PARA: &str = "O nv-tuner para de ajustar até você pedir de novo.";
 pub const DESFEITO_OK: &str = "Pronto. Tudo voltou a ser como era antes.";
 pub const DESFAZER_ADIADO: &str = "Tudo volta a ser como era quando o jogo fechar.";
+pub const DESFEITO_EM_PARTE: &str =
+    "Os ajustes da placa de vídeo já voltaram. O restante termina sozinho.";
+pub const RELIGAR_DEPOIS: &str =
+    "Primeiro, os ajustes serão desfeitos quando o jogo fechar. Depois, ligue de novo.";
 
 // Seus jogos ---------------------------------------------------------------
 
@@ -70,6 +81,10 @@ pub const TODOS: &[&str] = &[
     SEM_PLACA_FRASE,
     PAUSADO_TITULO,
     PAUSADO_FRASE,
+    PAUSADO_DESFAZENDO_FRASE,
+    RESET_EXTERNO_FRASE,
+    ESTADO_PERDIDO_FRASE,
+    DESFAZER_INCOMPLETO_TITULO,
     ESPERANDO_TITULO,
     ESPERANDO_FRASE,
     PIOROU_TITULO,
@@ -92,6 +107,8 @@ pub const TODOS: &[&str] = &[
     CONFIRMAR_DESFAZER_PARA,
     DESFEITO_OK,
     DESFAZER_ADIADO,
+    DESFEITO_EM_PARTE,
+    RELIGAR_DEPOIS,
     SECAO_SAUDE,
 ];
 
@@ -101,6 +118,25 @@ pub fn melhorias_frase(n: usize) -> String {
         0 | 1 => "1 ajuste pode deixar seus jogos mais leves.".to_owned(),
         n => format!("{n} ajustes podem deixar seus jogos mais leves."),
     }
+}
+
+/// "3 ajustes ainda não voltaram. O nv-tuner continua tentando." (0 = não se
+/// sabe quantos).
+pub fn desfazer_incompleto_frase(falhas: u32) -> String {
+    let o_que = match falhas {
+        0 => "Ainda não conseguimos desfazer os ajustes.".to_owned(),
+        1 => "1 ajuste ainda não voltou.".to_owned(),
+        n => format!("{n} ajustes ainda não voltaram."),
+    };
+    format!("{o_que} O nv-tuner continua tentando.")
+}
+
+/// Resposta imediata a um "Desfazer tudo" que falhou: título e frase.
+pub fn desfazer_incompleto(falhas: u32) -> String {
+    format!(
+        "{DESFAZER_INCOMPLETO_TITULO}. {}",
+        desfazer_incompleto_frase(falhas)
+    )
 }
 
 /// "Aplicamos N melhorias. Para voltar atrás, use Desfazer tudo." (R-UI-06)
@@ -143,7 +179,21 @@ pub fn veredito(v: &Veredito) -> TextoVeredito {
         }
         Veredito::Indisponivel(_) => (INDISPONIVEL_TITULO.into(), INDISPONIVEL_FRASE.into()),
         Veredito::SemPlacaNvidia => (SEM_PLACA_TITULO.into(), SEM_PLACA_FRASE.into()),
-        Veredito::AjustesDesligados => (PAUSADO_TITULO.into(), PAUSADO_FRASE.into()),
+        Veredito::AjustesDesligados(d) => (
+            PAUSADO_TITULO.into(),
+            match d {
+                Desligado::Desfeito => PAUSADO_FRASE,
+                Desligado::Desfazendo => PAUSADO_DESFAZENDO_FRASE,
+                Desligado::ResetExterno => RESET_EXTERNO_FRASE,
+                Desligado::EstadoPerdido => ESTADO_PERDIDO_FRASE,
+            }
+            .into(),
+        ),
+        Veredito::DesfazerEsperandoJogo => (ESPERANDO_TITULO.into(), DESFAZER_ADIADO.into()),
+        Veredito::DesfazerIncompleto { falhas } => (
+            DESFAZER_INCOMPLETO_TITULO.into(),
+            desfazer_incompleto_frase(*falhas),
+        ),
         Veredito::EsperandoJogo => (ESPERANDO_TITULO.into(), ESPERANDO_FRASE.into()),
         Veredito::Piorou(s) => (piorou_titulo(motivo(*s)), PIOROU_FRASE.into()),
         Veredito::Melhorias { quantidade } => {

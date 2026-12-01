@@ -1,8 +1,8 @@
 //! Veredito do Início, linha de estado e status por jogo (R-UI-02, R-UI-05,
 //! R-UI-12). Funções puras: devolvem códigos; os textos ficam em `textos`.
 //!
-//! A decisão lê [`Fatos`], um resumo neutro do protocolo. Hoje ele é montado
-//! do IPC v7 por [`Fatos::de_ui`]; na v8 só esse construtor muda.
+//! A decisão lê [`Fatos`], um resumo neutro do protocolo. Só [`Fatos::de_ui`]
+//! o monta do IPC: quando o protocolo muda, só esse construtor muda.
 
 use nvt_ipc::{EstadoExperimental, Jogo};
 
@@ -56,8 +56,15 @@ pub struct Fatos {
     pub conectando: bool,
     /// Há placa NVIDIA (`None` = ainda não se sabe).
     pub placa_nvidia: Option<bool>,
-    /// O usuário usou "Desfazer tudo" e não pediu para voltar a ajustar.
+    /// Ajustes automáticos pausados ("Desfazer tudo", reset externo ou estado
+    /// perdido).
     pub ajustes_desligados: bool,
+    /// A pausa veio de um reset feito fora do nv-tuner.
+    pub reset_externo: bool,
+    /// Pausado porque o serviço perdeu o registro dele.
+    pub estado_perdido: bool,
+    /// "Desfazer tudo" pedido e ainda não concluído.
+    pub desfazer: Option<DesfazerPendente>,
     /// Há gravação esperando o jogo fechar.
     pub esperando_jogo: bool,
     /// Nome do jogo aberto, se identificado.
@@ -74,8 +81,48 @@ pub struct Fatos {
     pub agente_ausente: bool,
 }
 
+/// "Desfazer tudo" pedido e ainda não concluído.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesfazerPendente {
+    /// Espera o jogo fechar.
+    EsperandoJogo,
+    /// A última tentativa falhou; `falhas` = ajustes que não voltaram (0 =
+    /// não se sabe).
+    Incompleto { falhas: u32 },
+    /// Termina sozinho (Windows e jogos, ou tentativa em instantes).
+    Terminando,
+}
+
+impl DesfazerPendente {
+    fn do_estado(e: &nvt_ipc::Estado) -> Option<Self> {
+        let adiado = e
+            .adiamento
+            .as_ref()
+            .is_some_and(|a| a.acao == nvt_ipc::AcaoAdiada::RestaurarOriginal);
+        let desfeito = e.autonomia_pausada && !reset_externo(e) && !estado_perdido(e);
+        // Com jogo aberto vale a espera: a próxima tentativa só vem depois.
+        if adiado {
+            Some(Self::EsperandoJogo)
+        } else if let Some(f) = e.restauracao.as_ref().and_then(|r| r.falha.as_ref()) {
+            Some(Self::Incompleto { falhas: f.falhas })
+        } else if e.restauracao.is_some() || (desfeito && e.agente.restauracao_pendente) {
+            Some(Self::Terminando)
+        } else {
+            None
+        }
+    }
+}
+
+fn reset_externo(e: &nvt_ipc::Estado) -> bool {
+    e.autonomia_pausada && e.motivo_pausa == Some(nvt_ipc::MotivoPausa::ResetExterno)
+}
+
+fn estado_perdido(e: &nvt_ipc::Estado) -> bool {
+    e.autonomia_pausada && e.motivo_pausa == Some(nvt_ipc::MotivoPausa::EstadoPerdido)
+}
+
 impl Fatos {
-    /// Monta os fatos do estado atual da UI (IPC v8). `ajustes_desligados`
+    /// Monta os fatos do estado atual da UI. `ajustes_desligados`
     /// vem do serviço (`Estado::autonomia_pausada`); `atualizacao_concluida`
     /// vem da UI, porque o aviso some ao trocar de tela.
     pub fn de_ui(ui: &EstadoUi, atualizacao_concluida: bool) -> Self {
@@ -99,6 +146,11 @@ impl Fatos {
             conectando: ui.conexao == Conexao::Conectando,
             placa_nvidia: estado.map(|e| e.gpu.is_some()),
             ajustes_desligados: servico && estado.is_some_and(|e| e.autonomia_pausada),
+            reset_externo: servico && estado.is_some_and(reset_externo),
+            estado_perdido: servico && estado.is_some_and(estado_perdido),
+            desfazer: estado
+                .filter(|_| servico)
+                .and_then(DesfazerPendente::do_estado),
             esperando_jogo: adiamento.is_some(),
             jogo_aberto,
             melhorias: itens()
@@ -121,6 +173,19 @@ pub enum MotivoIndisponivel {
     ServicoSemResposta,
 }
 
+/// Por que os ajustes estão desligados.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Desligado {
+    /// "Desfazer tudo" concluído.
+    Desfeito,
+    /// "Desfazer tudo" que ainda termina sozinho.
+    Desfazendo,
+    /// Configurações restauradas fora do nv-tuner.
+    ResetExterno,
+    /// O serviço perdeu o registro e não sabe se estavam desligados.
+    EstadoPerdido,
+}
+
 /// O único veredito do Início (R-UI-02).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Veredito {
@@ -130,7 +195,14 @@ pub enum Veredito {
     Indisponivel(MotivoIndisponivel),
     SemPlacaNvidia,
     /// Botão "Voltar a ajustar" (envia `AplicarAgora`).
-    AjustesDesligados,
+    AjustesDesligados(Desligado),
+    /// "Desfazer tudo" esperando o jogo fechar.
+    DesfazerEsperandoJogo,
+    /// "Desfazer tudo" que falhou no todo ou em parte (0 = não se sabe
+    /// quantos ajustes).
+    DesfazerIncompleto {
+        falhas: u32,
+    },
     EsperandoJogo,
     Piorou(TipoSinal),
     Melhorias {
@@ -144,12 +216,25 @@ pub enum Veredito {
 impl Veredito {
     /// O veredito oferece "Voltar a ajustar"?
     pub fn oferece_voltar_a_ajustar(&self) -> bool {
-        matches!(self, Veredito::AjustesDesligados)
+        self.ajustes_parados()
+    }
+
+    /// Ajustes parados por "Desfazer tudo", reset externo ou estado perdido: o
+    /// título diz o estado e aparece no painel do Início.
+    pub fn ajustes_parados(&self) -> bool {
+        matches!(
+            self,
+            Veredito::AjustesDesligados(_)
+                | Veredito::DesfazerEsperandoJogo
+                | Veredito::DesfazerIncompleto { .. }
+        )
     }
 }
 
-/// Veredito por prioridade: indisponível > sem placa > desligado > esperando
-/// o jogo > piorou > melhorias > otimizado. Sem saúde, "piorou" nunca vence.
+/// Veredito por prioridade: indisponível, Desfazer pendente, desligado, sem
+/// placa, esperando o jogo, piorou, melhorias, otimizado. Sem saúde, "piorou"
+/// nunca vence. O estado pausado vence "sem placa" porque o driver ilegível
+/// também chega sem placa, e a pessoa precisa do interruptor.
 pub fn veredito(f: &Fatos, saude: Option<&Saude>) -> Veredito {
     if f.protocolo_incompativel {
         return Veredito::Indisponivel(MotivoIndisponivel::ProtocoloIncompativel);
@@ -166,13 +251,29 @@ pub fn veredito(f: &Fatos, saude: Option<&Saude>) -> Veredito {
     if f.conectando {
         return Veredito::Verificando;
     }
+    match f.desfazer {
+        Some(DesfazerPendente::EsperandoJogo) => return Veredito::DesfazerEsperandoJogo,
+        Some(DesfazerPendente::Incompleto { falhas }) => {
+            return Veredito::DesfazerIncompleto { falhas };
+        }
+        Some(DesfazerPendente::Terminando) => {
+            return Veredito::AjustesDesligados(Desligado::Desfazendo);
+        }
+        None => {}
+    }
+    if f.reset_externo {
+        return Veredito::AjustesDesligados(Desligado::ResetExterno);
+    }
+    if f.estado_perdido {
+        return Veredito::AjustesDesligados(Desligado::EstadoPerdido);
+    }
+    if f.ajustes_desligados {
+        return Veredito::AjustesDesligados(Desligado::Desfeito);
+    }
     match f.placa_nvidia {
         Some(false) => return Veredito::SemPlacaNvidia,
         None => return Veredito::Verificando,
         Some(true) => {}
-    }
-    if f.ajustes_desligados {
-        return Veredito::AjustesDesligados;
     }
     if f.esperando_jogo {
         return Veredito::EsperandoJogo;
@@ -222,7 +323,7 @@ pub fn linha_estado_visivel(f: &Fatos, v: Option<&Veredito>) -> Option<LinhaEsta
         ) | (LinhaEstado::ServicoIniciando, Some(Veredito::Iniciando))
             | (
                 LinhaEstado::JogoAberto { .. },
-                Some(Veredito::EsperandoJogo)
+                Some(Veredito::EsperandoJogo | Veredito::DesfazerEsperandoJogo)
             )
     );
     (!repetida).then_some(l)
@@ -376,16 +477,25 @@ mod testes {
                     ..pronto()
                 },
                 Some(&s),
-                Veredito::AjustesDesligados,
+                Veredito::AjustesDesligados(Desligado::Desfeito),
             ),
             (
-                "sem placa vence desligado",
+                "desligado vence sem placa (driver ilegível)",
                 Fatos {
                     placa_nvidia: Some(false),
                     ajustes_desligados: true,
                     ..pronto()
                 },
                 None,
+                Veredito::AjustesDesligados(Desligado::Desfeito),
+            ),
+            (
+                "sem placa",
+                Fatos {
+                    placa_nvidia: Some(false),
+                    ..pronto()
+                },
+                Some(&s),
                 Veredito::SemPlacaNvidia,
             ),
             (
@@ -481,7 +591,16 @@ mod testes {
 
     #[test]
     fn acoes_do_veredito() {
-        assert!(Veredito::AjustesDesligados.oferece_voltar_a_ajustar());
+        for v in [
+            Veredito::AjustesDesligados(Desligado::Desfeito),
+            Veredito::AjustesDesligados(Desligado::Desfazendo),
+            Veredito::AjustesDesligados(Desligado::ResetExterno),
+            Veredito::AjustesDesligados(Desligado::EstadoPerdido),
+            Veredito::DesfazerEsperandoJogo,
+            Veredito::DesfazerIncompleto { falhas: 0 },
+        ] {
+            assert!(v.oferece_voltar_a_ajustar(), "{v:?}");
+        }
         assert!(!Veredito::Otimizado.oferece_voltar_a_ajustar());
     }
 
@@ -689,9 +808,213 @@ mod testes {
             adiamento: None,
             atualizacao: Default::default(),
             autonomia_pausada: true,
+            motivo_pausa: Some(nvt_ipc::MotivoPausa::Desfazer),
+            restauracao: None,
         });
         assert!(Fatos::de_ui(&ui, false).ajustes_desligados);
         ui.conexao = Conexao::Visualizacao;
         assert!(!Fatos::de_ui(&ui, false).ajustes_desligados);
+    }
+
+    fn estado(c: crate::demonstracao::Cenario) -> EstadoUi {
+        let mut ui = EstadoUi::new();
+        ui.aplicar(crate::modelo::Evento::Servico(crate::demonstracao::dados(
+            c,
+        )));
+        ui
+    }
+
+    /// Veredito do estado que o serviço expõe (o mesmo ao reabrir a janela).
+    fn do_estado(mudar: impl FnOnce(&mut nvt_ipc::Estado)) -> Veredito {
+        let mut ui = estado(crate::demonstracao::Cenario::Desligado);
+        mudar(ui.dados.estado.as_mut().unwrap());
+        veredito(&Fatos::de_ui(&ui, false), None)
+    }
+
+    fn falha(falhas: u32, esgotada: bool) -> Option<nvt_ipc::RestauracaoPendente> {
+        Some(nvt_ipc::RestauracaoPendente {
+            desde_unix: 1,
+            falha: Some(nvt_ipc::FalhaRestauracao {
+                desfeitos: 1,
+                falhas,
+                motivo: "x".into(),
+                tentativas: 3,
+                esgotada,
+                quando_unix: 1,
+            }),
+        })
+    }
+
+    fn adiamento(acao: nvt_ipc::AcaoAdiada) -> Option<nvt_ipc::Adiamento> {
+        Some(nvt_ipc::Adiamento {
+            processos: vec!["cs2.exe".into()],
+            desde_unix: 1,
+            acao,
+            lista_indisponivel: false,
+        })
+    }
+
+    #[test]
+    fn pausa_por_reset_externo_tem_veredito_proprio() {
+        use nvt_ipc::MotivoPausa;
+        let reset = Veredito::AjustesDesligados(Desligado::ResetExterno);
+        assert_eq!(
+            do_estado(|e| e.motivo_pausa = Some(MotivoPausa::ResetExterno)),
+            reset
+        );
+        // Restauração antiga do agente não vira "você pediu para desfazer".
+        assert_eq!(
+            do_estado(|e| {
+                e.motivo_pausa = Some(MotivoPausa::ResetExterno);
+                e.agente.restauracao_pendente = true;
+            }),
+            reset
+        );
+        // Driver ilegível (sem placa no estado): o interruptor continua.
+        assert_eq!(
+            do_estado(|e| {
+                e.motivo_pausa = Some(MotivoPausa::ResetExterno);
+                e.gpu = None;
+            }),
+            reset
+        );
+        assert_eq!(
+            do_estado(|_| {}),
+            Veredito::AjustesDesligados(Desligado::Desfeito)
+        );
+        assert_eq!(
+            do_estado(|e| e.motivo_pausa = Some(MotivoPausa::EstadoPerdido)),
+            Veredito::AjustesDesligados(Desligado::EstadoPerdido)
+        );
+    }
+
+    #[test]
+    fn desfazer_com_falha_vale_pelo_estado() {
+        for (falhas, esgotada) in [(0, false), (3, false), (3, true)] {
+            let esperado = Veredito::DesfazerIncompleto { falhas };
+            assert_eq!(
+                do_estado(|e| e.restauracao = falha(falhas, esgotada)),
+                esperado
+            );
+            assert_eq!(
+                do_estado(|e| {
+                    e.restauracao = falha(falhas, esgotada);
+                    e.gpu = None;
+                }),
+                esperado,
+                "driver ilegível"
+            );
+        }
+        // Sem o serviço, o estado não vale.
+        let mut ui = estado(crate::demonstracao::Cenario::DesfazerIncompleto);
+        ui.conexao = Conexao::Visualizacao;
+        assert_eq!(Fatos::de_ui(&ui, false).desfazer, None);
+    }
+
+    /// Jogo aberto depois da falha: só o texto de espera, sem "continua
+    /// tentando" nem a linha "jogo aberto".
+    #[test]
+    fn jogo_aberto_depois_da_falha_mostra_so_a_espera() {
+        for gpu_legivel in [true, false] {
+            let mut ui = estado(crate::demonstracao::Cenario::DesfazerIncompleto);
+            let e = ui.dados.estado.as_mut().unwrap();
+            e.restauracao = falha(2, true);
+            e.adiamento = adiamento(nvt_ipc::AcaoAdiada::RestaurarOriginal);
+            if !gpu_legivel {
+                e.gpu = None;
+            }
+            let f = Fatos::de_ui(&ui, false);
+            let v = veredito(&f, None);
+            assert_eq!(v, Veredito::DesfazerEsperandoJogo);
+            assert_eq!(linha_estado_visivel(&f, Some(&v)), None);
+            // O jogo fechou e a falha continua.
+            ui.dados.estado.as_mut().unwrap().adiamento = None;
+            assert_eq!(
+                veredito(&Fatos::de_ui(&ui, false), None),
+                Veredito::DesfazerIncompleto { falhas: 2 }
+            );
+        }
+    }
+
+    /// Driver ilegível (sem placa no estado) não esconde o estado pausado.
+    #[test]
+    fn pausado_com_driver_ilegivel_continua_pausado() {
+        let pendente = Some(nvt_ipc::RestauracaoPendente {
+            desde_unix: 1,
+            falha: None,
+        });
+        assert_eq!(
+            do_estado(|e| e.gpu = None),
+            Veredito::AjustesDesligados(Desligado::Desfeito)
+        );
+        assert_eq!(
+            do_estado(|e| {
+                e.gpu = None;
+                e.restauracao = pendente.clone();
+            }),
+            Veredito::AjustesDesligados(Desligado::Desfazendo)
+        );
+        assert_eq!(
+            do_estado(|e| {
+                e.gpu = None;
+                e.restauracao = pendente;
+                e.adiamento = adiamento(nvt_ipc::AcaoAdiada::RestaurarOriginal);
+            }),
+            Veredito::DesfazerEsperandoJogo
+        );
+        // Sem pausa, sem placa continua sendo sem placa.
+        assert_eq!(
+            do_estado(|e| {
+                e.gpu = None;
+                e.autonomia_pausada = false;
+                e.motivo_pausa = None;
+            }),
+            Veredito::SemPlacaNvidia
+        );
+    }
+
+    #[test]
+    fn desfazer_adiado_espera_o_jogo() {
+        let pendente = || {
+            Some(nvt_ipc::RestauracaoPendente {
+                desde_unix: 1,
+                falha: None,
+            })
+        };
+        assert_eq!(
+            do_estado(|e| {
+                e.restauracao = pendente();
+                e.adiamento = adiamento(nvt_ipc::AcaoAdiada::RestaurarOriginal);
+            }),
+            Veredito::DesfazerEsperandoJogo
+        );
+        // Ainda sem jogo identificado: não diz que acabou.
+        assert_eq!(
+            do_estado(|e| e.restauracao = pendente()),
+            Veredito::AjustesDesligados(Desligado::Desfazendo)
+        );
+        let f = Fatos {
+            esperando_jogo: true,
+            desfazer: Some(DesfazerPendente::EsperandoJogo),
+            ..pronto()
+        };
+        assert_eq!(linha_estado_visivel(&f, Some(&veredito(&f, None))), None);
+    }
+
+    #[test]
+    fn desfazer_com_agente_pendente_nao_acabou() {
+        assert_eq!(
+            do_estado(|e| e.agente.restauracao_pendente = true),
+            Veredito::AjustesDesligados(Desligado::Desfazendo)
+        );
+        // Já religado: a pendência do agente não desliga nada.
+        assert_eq!(
+            do_estado(|e| {
+                e.autonomia_pausada = false;
+                e.motivo_pausa = None;
+                e.agente.restauracao_pendente = true;
+            }),
+            Veredito::Otimizado
+        );
     }
 }

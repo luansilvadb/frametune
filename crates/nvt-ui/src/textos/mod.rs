@@ -230,6 +230,9 @@ pub const SNAPSHOT_ORIGINAL_PERDIDO: &str = "O snapshot original do driver foi p
      ao estado anterior ao app. Para o original de fábrica, confira a pasta da quarentena ou \
      reinstale o driver.";
 
+pub const PROVENIENCIA_DESCONHECIDA: &str = "Não se sabe ao certo quais ajustes do driver foram \
+     feitos pelo nv-tuner: “Desfazer tudo” pode incluir ajustes feitos por você.";
+
 /// Texto da UI para cada aviso do motor (correspondência exaustiva: um
 /// código novo no motor não compila sem o seu texto aqui).
 pub fn texto_aviso_motor(c: nvt_engine::CodigoAviso) -> &'static str {
@@ -238,8 +241,9 @@ pub fn texto_aviso_motor(c: nvt_engine::CodigoAviso) -> &'static str {
         C::EstadoCorrompido => LOCAL_ESTADO_CORROMPIDO,
         C::EstadoRecuperado => LOCAL_ESTADO_RECUPERAVEL,
         C::EstadoReiniciado => LOCAL_ESTADO_PERDIDO,
-        C::SnapshotIndisponivel => RESTAURAR_BLOQUEADO,
+        C::SnapshotIndisponivel => ORIGINAL_ILEGIVEL,
         C::SnapshotOriginalPerdido => SNAPSHOT_ORIGINAL_PERDIDO,
+        C::ProvenienciaDesconhecida => PROVENIENCIA_DESCONHECIDA,
     }
 }
 
@@ -252,7 +256,8 @@ pub const VRR_DESLIGADO_NO_PAINEL: &str = "Ative o G-SYNC em Painel de Controle 
      Configurar G-SYNC: o monitor aceita VRR, mas ele está desligado (o app não liga o VRR \
      do monitor).";
 
-pub const RESTAURAR_BLOQUEADO: &str = "Restauração desabilitada";
+pub const ORIGINAL_ILEGIVEL: &str = "O registro de como o driver estava antes está \
+     ilegível. “Desfazer tudo” continua disponível, mas pode não conseguir voltar tudo.";
 
 // Reversões e jogos ignorados ----------------------------------------------
 
@@ -263,7 +268,7 @@ pub fn motivo_reversao(causa: &str, a: AcaoReversao) -> String {
         AcaoReversao::GravarOriginal => "volta ao valor original",
         AcaoReversao::Remover => "sai do perfil (volta ao predefinido da NVIDIA, se houver)",
         AcaoReversao::SoDeixarDeVigiar => {
-            "o driver já está como no original; só deixa de ser vigiada"
+            "nada a desfazer do que o nv-tuner gravou; só deixa de ser vigiada"
         }
     };
     format!("Saiu do plano porque {causa}: {efeito}.")

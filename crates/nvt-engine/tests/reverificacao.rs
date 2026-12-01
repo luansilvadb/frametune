@@ -74,9 +74,9 @@ fn r1_reversao_volta_ao_valor_de_antes_da_gestao() {
     e.aplicar(&d, true).unwrap();
     assert_eq!(f.valor(&ProfileRef::Base, limite), Some(90), "volta a 90");
 
-    // "Voltar tudo ao original" continua usando o snapshot inicial (sem limite).
+    // "Desfazer tudo" não mexe no valor da pessoa (o app não está mais nele).
     e.restaurar(true).unwrap();
-    assert_eq!(f.valor(&ProfileRef::Base, limite), None);
+    assert_eq!(f.valor(&ProfileRef::Base, limite), Some(90));
 }
 
 /// Setting que não existia antes da gestão é removida na reversão, e uma

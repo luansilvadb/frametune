@@ -4,11 +4,23 @@
 use super::*;
 
 impl<'a, S: DriverStore> Nucleo<'a, S> {
+    /// Relê o driver (sessão nova) e o estado em disco, que pode ter sido
+    /// alterado por `nvt-service apply`/`restore-original` em outro processo.
     pub(super) fn renovar(&mut self) -> Resultado<()> {
         let store = (self.fabrica)()?;
+        let em_memoria = self.engine.armazem();
         let armazem = match &self.dir {
-            Some(d) => abrir_armazem(d, &self.cfg, &mut self.avisos_estado)?,
-            None => self.engine.armazem().clone(),
+            Some(d) if !em_memoria.nao_gravado() => {
+                abrir_armazem(d, &self.cfg, &mut self.avisos_estado)?
+            }
+            Some(_) => {
+                // O disco está atrasado: insiste em gravar e segue da memória.
+                if let Err(e) = em_memoria.salvar() {
+                    error!("estado ainda não gravado: {e}");
+                }
+                em_memoria.clone()
+            }
+            None => em_memoria.clone(),
         };
         // O motor classifica e reverte o plano DRS v1. Habilitar as regras
         // aceitas nesta cópia mantém essa classificação e a persistência do motor.
@@ -19,10 +31,35 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             }
         }
         self.engine = Engine::com_regras(store, armazem, regras).com_portao(self.portao.clone());
-        if self.dir.is_some() {
-            self.servico = EstadoServico::carregar(self.dir.as_deref());
+        self.lido_unix = agora_unix();
+        if let Some(d) = &self.dir {
+            let memoria = Some(&self.servico);
+            self.servico = abrir_servico(d, &self.cfg, memoria, &mut self.avisos_estado);
+        }
+        if self.engine.legado_a_conferir() {
+            self.conferir_legado();
         }
         Ok(())
+    }
+
+    /// Migração da v0.5.0: confere com o plano o que ela pode ter deixado no
+    /// driver, antes de qualquer deriva, preferência ou Desfazer.
+    fn conferir_legado(&mut self) {
+        if self.varrido_unix.is_none() {
+            self.atualizar_jogos();
+        }
+        match self.planejar() {
+            Ok(diff) => self.engine.conferir_legado(&diff),
+            Err(e) => warn!("conferência da migração adiada: {e}"),
+        }
+        acumular_avisos(self.engine.armazem(), &mut self.avisos_estado);
+    }
+
+    fn atualizar_jogos(&mut self) {
+        self.jogos = (self.varredor)();
+        self.varrido_unix = Some(agora_unix());
+        self.portao
+            .vigiar_jogos(self.jogos.iter().map(|j| j.exe.as_str()));
     }
 
     pub(super) fn salvar_servico(&self) {
@@ -65,9 +102,7 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
     /// Varre os jogos instalados.
     /// Os exes encontrados passam a ser vigiados pelo portão de gravação.
     pub fn varrer(&mut self, agora: Instant) {
-        self.jogos = (self.varredor)();
-        self.portao
-            .vigiar_jogos(self.jogos.iter().map(|j| j.exe.as_str()));
+        self.atualizar_jogos();
         self.proxima_varredura = agora + self.cfg.intervalo_varredura;
         info!(
             "varredura: {} jogo(s) com executável principal, {} em execução",
@@ -83,8 +118,8 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             info!("restauração pendente de antes do reinício: retomando");
             self.retomar_pendente(agora);
         }
-        if self.servico.autonomia_pausada {
-            info!("autonomia pausada (restauração anterior): só verificação");
+        if let Some(m) = self.servico.motivo_da_pausa() {
+            info!("autonomia pausada ({m:?}): só verificação");
         }
         self.ciclo(agora, "início");
     }
@@ -101,31 +136,95 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         debug!("ciclo: {motivo}");
         self.renovar()?;
         if self.autonomia_ativa() {
-            self.tratar_e_aplicar(agora, motivo)?;
-        } else {
-            self.tratar_deriva_pendente(agora, motivo, false)?;
+            self.tratar_e_aplicar(agora, motivo, self.modo())?;
+        } else if !self.reavaliar_reset(agora, motivo)? {
+            self.tratar_deriva_pendente(agora, motivo, Tratamento::SoVer)?;
         }
         Ok(())
     }
 
+    /// Como uma ação que não é o "Aplicar agora" trata a deriva: o pedido
+    /// explícito que ainda espera continua valendo.
+    pub(super) fn modo(&self) -> Tratamento {
+        if self.servico.reaplicacao_autorizada {
+            Tratamento::Explicito
+        } else {
+            Tratamento::Autonomo
+        }
+    }
+
+    /// Pausado por reset externo: retoma sozinho se a leitura seguinte mostra
+    /// tudo no valor esperado (era transitória; nada é gravado) ou se a versão
+    /// do driver mudou dentro do prazo (era a atualização dele; reaplica).
+    /// Devolve se retomou.
+    fn reavaliar_reset(&mut self, agora: Instant, motivo: &str) -> Resultado<bool> {
+        let io = |e: std::io::Error| ErroEngine::Io(e.to_string());
+        if !self.pode_gravar()
+            || self.restauracao_pendente()
+            || self.servico.motivo_da_pausa() != Some(MotivoPausa::ResetExterno)
+        {
+            return Ok(false);
+        }
+        let versao = self.engine.store().versao_driver()?.raw;
+        if self.servico.reset_era_driver_novo(versao, agora_unix()) {
+            info!("o reset era a atualização do driver ({versao}): ajustes retomados");
+            self.servico
+                .encerrar_reset(self.dir.as_deref())
+                .map_err(io)?;
+            self.tratar_e_aplicar(agora, motivo, Tratamento::Explicito)?;
+            return Ok(true);
+        }
+        if !self.servico.reset_reler {
+            return Ok(false);
+        }
+        match self.engine.tudo_como_esperado() {
+            Ok(true) => {
+                info!("a leitura do reset era transitória: ajustes retomados");
+                self.servico
+                    .encerrar_reset(self.dir.as_deref())
+                    .map_err(io)?;
+                self.alertas.clear();
+                Ok(true)
+            }
+            Ok(false) => {
+                let mut novo = self.servico.clone();
+                novo.reset_reler = false;
+                self.servico
+                    .persistir(novo, self.dir.as_deref())
+                    .map_err(io)?;
+                Ok(false)
+            }
+            Err(e) => {
+                debug!("leitura depois do reset incompleta: {e}");
+                Ok(false)
+            }
+        }
+    }
+
     /// Trata a deriva e aplica o plano. Com jogo aberto (portão do motor),
     /// nada é gravado: a ação fica pendente e o retorno é `None`. Com
-    /// restauração pendente, só lê a deriva (a restauração vence).
+    /// restauração pendente, só lê a deriva (a restauração vence). `None`
+    /// também quando um reset externo pausou a autonomia.
     pub(super) fn tratar_e_aplicar(
         &mut self,
         agora: Instant,
         motivo: &str,
+        modo: Tratamento,
     ) -> Resultado<Option<(Diff, Aplicacao)>> {
         if self.restauracao_pendente() {
-            self.tratar_deriva_pendente(agora, motivo, false)?;
+            self.tratar_deriva_pendente(agora, motivo, Tratamento::SoVer)?;
             return Ok(None);
         }
-        match self.tratar_deriva_pendente(agora, motivo, true) {
+        match self.tratar_deriva_pendente(agora, motivo, modo) {
             Err(ErroEngine::Adiada(a)) => {
                 self.adiar(AcaoPendente::TratarDeriva, a, agora);
                 return Ok(None);
             }
-            r => r?,
+            r => {
+                if r? {
+                    return Ok(None);
+                }
+            }
         }
         match self.aplicar_plano(agora) {
             Err(ErroEngine::Adiada(a)) => {
@@ -135,21 +234,37 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             Err(e) => Err(e),
             Ok(r) => {
                 self.concluir_pendente(AcaoPendente::AplicarPlano);
+                self.autorizar_reaplicacao(false);
                 Ok(Some(r))
             }
         }
     }
 
-    /// Verifica a deriva e, com `tratar`, trata-a (mudança manual vira escolha
-    /// travada; reset em massa é reaplicado). Precisa vir **antes** de
-    /// qualquer [`Nucleo::aplicar_plano`]: uma mudança manual ainda não vista
-    /// pelo ciclo seria tratada como valor do app e revertida pelo plano novo.
+    /// Guarda se o "Aplicar agora" explícito ainda vale para as próximas
+    /// tentativas (ver [`EstadoServico::reaplicacao_autorizada`]).
+    pub(super) fn autorizar_reaplicacao(&mut self, sim: bool) {
+        if self.servico.reaplicacao_autorizada != sim {
+            self.servico.reaplicacao_autorizada = sim;
+            self.salvar_servico();
+        }
+    }
+
+    /// Verifica a deriva e, fora de [`Tratamento::SoVer`], trata-a (mudança
+    /// manual vira escolha travada; reset por versão nova do driver é
+    /// reaplicado). Precisa vir **antes** de qualquer
+    /// [`Nucleo::aplicar_plano`]: uma mudança manual ainda não vista pelo ciclo
+    /// seria tratada como valor do app e revertida pelo plano novo.
+    ///
+    /// Muitos ajustes no padrão sem versão nova do driver (P23), em
+    /// [`Tratamento::Autonomo`]: nada é regravado nem travado; a autonomia é
+    /// pausada e o retorno é `true`.
     pub(super) fn tratar_deriva_pendente(
         &mut self,
         agora: Instant,
         motivo: &str,
-        tratar: bool,
-    ) -> Resultado<()> {
+        modo: Tratamento,
+    ) -> Resultado<bool> {
+        let tratar = modo != Tratamento::SoVer;
         let mut deriva = self.engine.verificar_deriva()?;
         // Um reset não deve reaplicar uma experimental cujo aceite deixou de
         // valer. Alterações manuais continuam no tratamento normal de deriva.
@@ -168,7 +283,7 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         }
         if deriva.classe == ClasseDeriva::Nenhuma {
             self.erros_deriva.clear();
-            return Ok(());
+            return Ok(false);
         }
         info!(
             "deriva ({motivo}): {:?}, {} divergência(s)",
@@ -177,10 +292,32 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         );
         self.registrar_alertas(&deriva);
         if !tratar {
-            return Ok(());
+            if self.pode_gravar() {
+                self.engine.observar_deriva(&deriva)?;
+            }
+            return Ok(false);
+        }
+        if modo == Tratamento::Autonomo
+            && matches!(
+                deriva.classe,
+                ClasseDeriva::ResetEmMassa(MotivoReset::MuitasSettings { .. })
+            )
+        {
+            self.engine.observar_deriva(&deriva)?;
+            let visto = self.engine.estado().driver_visto;
+            self.servico
+                .pausar_por_reset(visto.unwrap_or(deriva.versao_driver), self.dir.as_deref())
+                .map_err(|e| ErroEngine::Io(e.to_string()))?;
+            if !self.restauracao_pendente() {
+                self.pendente = None;
+                self.proxima_reavaliacao = None;
+            }
+            warn!("reset externo sem versão nova do driver: ajustes automáticos pausados");
+            return Ok(true);
         }
         let t = self.engine.tratar_deriva(&deriva, true)?;
         self.registrar_erros_deriva(&t.erros);
+        self.guardar_falhas_deriva(&t);
         if !t.reaplicadas.is_empty() {
             self.marcar_gravacao(agora);
             // Reaplicadas: o alerta deixa de valer.
@@ -196,7 +333,7 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             t.travadas.len(),
             t.falhas.len()
         );
-        Ok(())
+        Ok(false)
     }
 
     /// Planeja e aplica. O motor captura o snapshot original antes da primeira gravação.
@@ -204,10 +341,19 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         let diff = self.planejar()?;
         if diff.vazio() {
             debug!("plano: nada a mudar ({} conforme(s))", diff.conformes.len());
+            self.engine.vigiar_conformes(&diff)?;
             self.erros_aplicacao.clear();
+            self.falhas.clear();
             return Ok((diff, Aplicacao::default()));
         }
-        let ap = self.engine.aplicar(&diff, true)?;
+        let ap = match self.engine.aplicar(&diff, true) {
+            Ok(ap) => ap,
+            Err(e) => {
+                self.guardar_falha_geral(&diff, &e);
+                return Err(e);
+            }
+        };
+        self.guardar_falhas(&diff, &ap);
         self.marcar_gravacao(agora);
         let quando = agora_unix();
         self.erros_aplicacao = ap
@@ -368,8 +514,8 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         Ok(())
     }
 
-    /// Planeja e guarda os jogos ignorados (registrando no log quando mudam).
-    pub(super) fn planejar(&mut self) -> Resultado<Diff> {
+    /// Planeja com o que o motor já leu, sem guardar nada.
+    pub(super) fn planejar_lido(&self) -> Resultado<Diff> {
         let mut diff = self.engine.planejar(&self.jogos)?;
         let fatos = diff
             .jogos
@@ -384,6 +530,12 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
             &self.aceites_drs,
         );
         self.desligar_limite_drs(&mut diff, &fatos)?;
+        Ok(diff)
+    }
+
+    /// Planeja e guarda os jogos ignorados (registrando no log quando mudam).
+    pub(super) fn planejar(&mut self) -> Resultado<Diff> {
+        let diff = self.planejar_lido()?;
         let ignorados: Vec<nvt_ipc::JogoIgnorado> = diff
             .ignorados
             .iter()
@@ -431,6 +583,10 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
                 .any(|a| a.codigo == nvt_ipc::codigo_aviso::SNAPSHOT_INDISPONIVEL)
         {
             v.push(Aviso::snapshot_indisponivel(motivo, agora_unix()));
+        }
+        v.extend(self.servico.aviso_perdido());
+        if let Some(falha) = self.servico.restauracao_ipc().and_then(|r| r.falha) {
+            v.push(Aviso::restauracao_incompleta(&falha));
         }
         v.extend(self.erros_pendente.iter().cloned());
         v.extend(self.erros_deriva.iter().cloned());

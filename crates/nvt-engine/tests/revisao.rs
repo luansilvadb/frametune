@@ -508,7 +508,11 @@ fn estado_vazio_ou_truncado_vira_corrompido_e_inicia_limpo() {
         std::fs::write(dir.join("estado.json"), conteudo).unwrap();
 
         let a = Armazem::abrir(&dir).expect("estado inválido não prende o serviço");
-        assert!(a.estado.esperado.is_empty(), "estado limpo");
+        assert!(a.estado.historico.is_empty(), "estado limpo");
+        assert!(
+            a.estado.esperado.iter().any(|e| e.setting == "vsync"),
+            "o que o app gravou vem da proveniência"
+        );
         assert!(a.snapshot_original().is_some(), "snapshot preservado");
         assert!(!a.avisos().is_empty());
         let nomes = arquivos(&dir);

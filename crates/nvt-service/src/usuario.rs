@@ -34,10 +34,12 @@ mod ajustes;
 mod consulta;
 mod estado;
 mod jogo;
+mod mapa;
 mod relato;
 
 use ajustes::*;
 use jogo::*;
+pub(crate) use mapa::itens_sem_sessao;
 
 const PRESENCA: Duration = Duration::from_secs(180);
 const SETTINGS: [Setting; 4] = [
@@ -136,6 +138,12 @@ struct Sessao {
     /// Último relato sem sucesso por destino (falha ou adiamento).
     falhas_jogo: BTreeMap<DestinoJogo, FalhaJogo>,
     em_voo_jogo: Option<TarefaJogo>,
+    /// Geração a que se referem `jogo_liberados` e `jogo_tentados`.
+    jogo_geracao: u64,
+    /// Destinos de jogo que já não esperam a restauração dessa geração.
+    jogo_liberados: BTreeSet<DestinoJogo>,
+    /// Destinos cuja restauração nessa geração o agente já relatou como adiada.
+    jogo_tentados: BTreeSet<DestinoJogo>,
     /// Último relato de saúde do agente desta sessão (só memória).
     saude: Option<nvt_ipc::SaudeSessao>,
 }
@@ -164,6 +172,54 @@ impl Sessao {
         self.revisao += 1;
         self.em_voo = None;
         self.em_voo_jogo = None;
+    }
+
+    /// A parte do Windows voltou ao original: nada dela segue gerido. O que o
+    /// agente ainda gere volta na consulta seguinte.
+    fn limpar_windows(&mut self) {
+        self.gestao.clear();
+        self.travas.clear();
+        self.reversoes.clear();
+    }
+
+    /// Começa a acompanhar a restauração de jogo da geração. O que não é
+    /// gerido não tem o que restaurar e volta a valer pelos fatos.
+    fn iniciar_geracao_jogo(&mut self, geracao: u64) {
+        if self.jogo_geracao == geracao {
+            return;
+        }
+        self.jogo_geracao = geracao;
+        self.jogo_liberados.clear();
+        self.jogo_tentados.clear();
+        let gestao = &self.gestao_jogo;
+        self.travas_jogo.retain(|d| gestao.contains_key(d));
+        self.reversoes_jogo.retain(|d| gestao.contains_key(d));
+        self.falhas_jogo.retain(|d, _| gestao.contains_key(d));
+    }
+
+    /// A geração ainda espera a restauração deste destino de jogo.
+    fn jogo_pendente(&self, d: &DestinoJogo) -> bool {
+        self.restaurada < self.jogo_geracao
+            && self.gestao_jogo.contains_key(d)
+            && !self.jogo_liberados.contains(d)
+    }
+
+    /// Fim da geração no agente: o que ainda esperava voltou ao original. O que
+    /// já estava liberado segue como está.
+    fn concluir_geracao_jogo(&mut self, geracao: u64) {
+        // Sem acompanhamento não se sabe o que é posterior: nada fica.
+        let acompanhada = self.jogo_geracao == geracao;
+        let sai: BTreeSet<_> = self
+            .gestao_jogo
+            .keys()
+            .filter(|d| self.jogo_pendente(d))
+            .cloned()
+            .collect();
+        let fica = |d: &DestinoJogo| acompanhada && !sai.contains(d);
+        self.gestao_jogo.retain(|d, _| fica(d));
+        self.travas_jogo.retain(fica);
+        self.reversoes_jogo.retain(fica);
+        self.falhas_jogo.retain(|d, _| fica(d));
     }
 
     fn fatos_jogo_core(&self) -> FatosConfigJogo {
@@ -246,3 +302,7 @@ fn impacto(impacto: nvt_core::ImpactoVisual) -> ImpactoVisual {
 #[cfg(test)]
 #[path = "usuario_testes.rs"]
 mod testes;
+
+#[cfg(test)]
+#[path = "usuario_par_testes.rs"]
+mod par_testes;

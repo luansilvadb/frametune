@@ -13,7 +13,7 @@
 //! instâncias opacas (hash da conta), nunca caminhos completos nem identificadores.
 
 use nvt_core::config_jogo::{SettingJogo, ValorJogo};
-use nvt_ipc::{DestinoJogoIpc, ReferenciaTarefa, ResultadoJogo};
+use nvt_ipc::{AcaoJogo, DestinoJogoIpc, ReferenciaTarefa, ResultadoJogo};
 use serde::{Deserialize, Serialize};
 
 #[cfg(windows)]
@@ -147,10 +147,21 @@ pub(crate) struct IntencaoJogo {
     pub caminho: std::path::PathBuf,
 }
 
-/// Resultado que encerra a ação (não precisa de nova tentativa).
+/// Resultado que encerra uma restauração: voltou, já estava no original ou foi
+/// mudado depois pelo jogo ou pela pessoa. Qualquer outro é tentado de novo.
 pub(crate) fn final_jogo(r: &ResultadoJogo) -> bool {
     use nvt_ipc::StatusMudanca::*;
-    !matches!(r.status, Pendente | Falhou)
+    matches!(r.status, Aplicada | JaNoValor | Travada)
+}
+
+/// Ação do plano comum, não da restauração por geração. `liberados`: destinos
+/// que o serviço já sabe que não esperam a geração (`None`: nenhum espera).
+pub(crate) fn acao_comum(
+    acao: &AcaoJogo,
+    liberados: Option<&std::collections::BTreeSet<DestinoJogoIpc>>,
+) -> bool {
+    !matches!(acao, AcaoJogo::Restaurar { .. })
+        || liberados.is_none_or(|l| l.contains(acao.destino()))
 }
 
 pub(crate) fn destino_ipc(
@@ -174,7 +185,9 @@ pub(crate) fn destino_ipc(
 mod inerte {
     use std::io;
 
-    use nvt_ipc::{AcaoJogo, FatoConfigJogo, ReferenciaTarefa, ResultadoJogo};
+    use nvt_ipc::{
+        AcaoJogo, DestinoJogoIpc, FatoConfigJogo, ReferenciaTarefa, ResultadoJogo, TarefaJogo,
+    };
 
     use crate::ciclo::{Execucao, Transporte};
     use crate::{EscritaUsuario, LeituraUsuario, Persistencia};
@@ -203,10 +216,16 @@ mod inerte {
         ) -> io::Result<()> {
             Ok(())
         }
+        pub(crate) fn completar_jogo(&mut self, _: &TarefaJogo, _: u64) -> Vec<DestinoJogoIpc> {
+            Vec::new()
+        }
+        pub(crate) fn processos_jogo(&self) -> std::collections::BTreeSet<String> {
+            std::collections::BTreeSet::new()
+        }
         pub(crate) fn restaurar_jogo(
             &mut self,
             _: Option<u64>,
-            _: Option<&ReferenciaTarefa>,
+            _: Option<&TarefaJogo>,
         ) -> io::Result<Vec<ResultadoJogo>> {
             Ok(Vec::new())
         }

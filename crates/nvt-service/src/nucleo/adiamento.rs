@@ -71,19 +71,18 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
 
     /// Tira de `servico.json` a restauração pendente (feita ou descartada).
     pub(super) fn esquecer_restauracao_persistida(&mut self) {
-        if self
-            .servico
-            .restauracao_pendente_desde_unix
-            .take()
-            .is_some()
-        {
+        let pendente = self.servico.restauracao_pendente_desde_unix.take();
+        let falha = self.servico.restauracao_falha.take();
+        if pendente.is_some() || falha.is_some() {
             self.salvar_servico();
         }
     }
 
-    /// `apply` explícito do usuário (CLI sem o serviço no ar): descarta a
-    /// restauração pendente, inclusive a persistida em `servico.json`, para
-    /// que a aplicação pedida grave uma vez só. Retorna se havia alguma.
+    /// `apply` explícito do usuário (CLI sem o serviço no ar, ou "Aplicar
+    /// agora" com as tentativas rápidas esgotadas): descarta a restauração
+    /// pendente, inclusive a persistida em `servico.json`, para que a aplicação
+    /// pedida grave uma vez só. Os originais continuam na proveniência. Retorna
+    /// se havia alguma.
     pub fn descartar_restauracao_pendente(&mut self) -> bool {
         let havia =
             self.restauracao_pendente() || self.servico.restauracao_pendente_desde_unix.is_some();
@@ -170,9 +169,74 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         }
     }
 
+    /// A restauração não concluiu (erro ou só em parte): continua pendente e
+    /// persistida, com nova tentativa no intervalo de adiamento e, esgotadas as
+    /// tentativas rápidas, no de verificação (P03).
+    pub(super) fn falha_restauracao(
+        &mut self,
+        desfeitos: usize,
+        falhas: usize,
+        motivo: String,
+        agora: Instant,
+    ) -> FalhaRestauracao {
+        let u32_de = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let quando_unix = agora_unix();
+        let desde_unix = *self
+            .servico
+            .restauracao_pendente_desde_unix
+            .get_or_insert(quando_unix);
+        let p = self.pendente.get_or_insert_with(|| Pendente {
+            acao: AcaoPendente::RestaurarOriginal,
+            adiamento: Adiamento {
+                processos: Vec::new(),
+                desde_unix,
+                lista_indisponivel: false,
+            },
+            tentativas: 0,
+            ultimo_erro: None,
+        });
+        p.tentativas = p.tentativas.saturating_add(1);
+        p.ultimo_erro = Some(motivo.clone());
+        let esgotada = p.tentativas >= TENTATIVAS_PENDENTE;
+        let anteriores = self.servico.restauracao_falha.as_ref();
+        let falha = FalhaRestauracao {
+            desfeitos: anteriores
+                .map_or(0, |f| f.desfeitos)
+                .saturating_add(u32_de(desfeitos)),
+            falhas: u32_de(falhas),
+            motivo,
+            tentativas: p.tentativas,
+            esgotada,
+            quando_unix,
+        };
+        let espera = if esgotada {
+            self.cfg.intervalo_verificacao
+        } else {
+            self.cfg.intervalo_adiamento
+        };
+        self.proxima_reavaliacao = Some(agora + espera);
+        warn!(
+            "restauração não concluída (tentativa {}): {} desfeito(s), {} falha(s): {}; nova \
+             tentativa em {} s",
+            falha.tentativas,
+            falha.desfeitos,
+            falha.falhas,
+            falha.motivo,
+            espera.as_secs()
+        );
+        self.servico.restauracao_falha = Some(falha.clone());
+        self.salvar_servico();
+        falha
+    }
+
     /// A ação pendente falhou por erro que não é adiamento: tenta de novo no
-    /// mesmo intervalo; esgotadas as tentativas, avisa e descarta.
+    /// mesmo intervalo; esgotadas as tentativas, avisa e descarta (menos a
+    /// restauração, ver [`Nucleo::falha_restauracao`]).
     pub(super) fn falha_pendente(&mut self, acao: AcaoPendente, e: &ErroEngine, agora: Instant) {
+        if acao == AcaoPendente::RestaurarOriginal {
+            self.falha_restauracao(0, 0, e.to_string(), agora);
+            return;
+        }
         let Some(p) = &mut self.pendente else {
             return;
         };
@@ -190,9 +254,6 @@ impl<'a, S: DriverStore> Nucleo<'a, S> {
         error!("ação pendente ({acao:?}) descartada após {n} falha(s): {e}");
         self.pendente = None;
         self.proxima_reavaliacao = None;
-        if acao == AcaoPendente::RestaurarOriginal {
-            self.esquecer_restauracao_persistida();
-        }
         self.erros_pendente = vec![Aviso::acao_pendente_descartada(
             acao.ipc(),
             n,

@@ -20,8 +20,12 @@
 //!   strings comuns;
 //! - termos quebrados em várias linhas ou com espaços extras (`Command :: new`) não casam.
 
+mod varredura;
+
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use varredura::*;
 
 /// Termos proibidos em código de produção (N1/N2).
 const PROIBIDOS: &[&str] = &[
@@ -104,217 +108,10 @@ const PERMITIDOS: &[(&str, &str, usize)] = &[
     ),
 ];
 
-const DIRETORIOS_EXCLUIDOS: &[&str] = &["tests", "examples", "benches"];
-
 #[derive(Debug, PartialEq, Eq)]
 struct Ocorrencia {
     linha: usize,
     termo: &'static str,
-}
-
-/// Uma linha já processada pelo lexer.
-struct Linha {
-    /// Código sem comentários, com o conteúdo das strings preservado (usado na busca).
-    busca: String,
-    /// Código sem comentários e sem conteúdo de strings/chars (usado para contar chaves).
-    estrutura: String,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Estado {
-    Codigo,
-    Str,
-    /// String bruta `r"..."`/`r#"..."#`, com o número de `#`.
-    StrBruta(usize),
-    ComentarioBloco(u32),
-}
-
-/// Remove comentários e separa o texto de strings, mantendo o estado entre linhas.
-fn lexer(fonte: &str) -> Vec<Linha> {
-    let mut estado = Estado::Codigo;
-    let mut linhas = Vec::new();
-    for texto in fonte.lines() {
-        let c: Vec<char> = texto.chars().collect();
-        let mut busca = String::new();
-        let mut estrutura = String::new();
-        let mut i = 0;
-        while i < c.len() {
-            match estado {
-                Estado::ComentarioBloco(n) => {
-                    if c[i] == '*' && c.get(i + 1) == Some(&'/') {
-                        estado = if n == 1 {
-                            Estado::Codigo
-                        } else {
-                            Estado::ComentarioBloco(n - 1)
-                        };
-                        i += 2;
-                    } else if c[i] == '/' && c.get(i + 1) == Some(&'*') {
-                        estado = Estado::ComentarioBloco(n + 1);
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                Estado::Str => {
-                    if c[i] == '\\' {
-                        busca.push(c[i]);
-                        if let Some(&p) = c.get(i + 1) {
-                            busca.push(p);
-                        }
-                        i += 2;
-                    } else if c[i] == '"' {
-                        busca.push('"');
-                        estrutura.push('"');
-                        estado = Estado::Codigo;
-                        i += 1;
-                    } else {
-                        busca.push(c[i]);
-                        i += 1;
-                    }
-                }
-                Estado::StrBruta(n) => {
-                    let fecha = c[i] == '"' && (1..=n).all(|k| c.get(i + k) == Some(&'#'));
-                    if fecha {
-                        busca.push('"');
-                        estrutura.push('"');
-                        estado = Estado::Codigo;
-                        i += 1 + n;
-                    } else {
-                        busca.push(c[i]);
-                        i += 1;
-                    }
-                }
-                Estado::Codigo => {
-                    if let Some((prefixo, n)) = inicio_str_bruta(&c, i) {
-                        busca.push('"');
-                        estrutura.push('"');
-                        estado = Estado::StrBruta(n);
-                        i += prefixo;
-                    } else if c[i] == '/' && c.get(i + 1) == Some(&'/') {
-                        break;
-                    } else if c[i] == '/' && c.get(i + 1) == Some(&'*') {
-                        estado = Estado::ComentarioBloco(1);
-                        busca.push(' ');
-                        estrutura.push(' ');
-                        i += 2;
-                    } else if c[i] == '"' {
-                        busca.push('"');
-                        estrutura.push('"');
-                        estado = Estado::Str;
-                        i += 1;
-                    } else if c[i] == '\'' {
-                        // Literal de char ('x', '\n', '\u{..}') ou lifetime ('a).
-                        if c.get(i + 1) == Some(&'\\') {
-                            let fim = (i + 2..c.len()).find(|&j| c[j] == '\'');
-                            let fim = fim.map_or(c.len(), |j| j + 1);
-                            busca.push_str("' '");
-                            estrutura.push_str("' '");
-                            i = fim;
-                        } else if c.get(i + 2) == Some(&'\'') {
-                            busca.push_str("' '");
-                            estrutura.push_str("' '");
-                            i += 3;
-                        } else {
-                            busca.push('\'');
-                            estrutura.push('\'');
-                            i += 1;
-                        }
-                    } else {
-                        busca.push(c[i]);
-                        estrutura.push(c[i]);
-                        i += 1;
-                    }
-                }
-            }
-        }
-        linhas.push(Linha { busca, estrutura });
-    }
-    linhas
-}
-
-/// Se em `c[i]` começa uma string bruta (`r"`, `r#"`, `br"`...), devolve
-/// (tamanho do prefixo até a aspa inclusive, número de `#`).
-fn inicio_str_bruta(c: &[char], i: usize) -> Option<(usize, usize)> {
-    if i > 0 && eh_ident(c[i - 1]) {
-        return None;
-    }
-    let mut j = i;
-    if c.get(j) == Some(&'b') {
-        j += 1;
-    }
-    if c.get(j) != Some(&'r') {
-        return None;
-    }
-    j += 1;
-    let mut n = 0;
-    while c.get(j) == Some(&'#') {
-        n += 1;
-        j += 1;
-    }
-    (c.get(j) == Some(&'"')).then_some((j + 1 - i, n))
-}
-
-/// Marca as linhas pertencentes a itens sob `#[cfg(test)]`.
-fn linhas_de_teste(linhas: &[Linha]) -> Vec<bool> {
-    let mut excluida = vec![false; linhas.len()];
-    let mut i = 0;
-    while i < linhas.len() {
-        let Some(pos) = linhas[i].estrutura.find("#[cfg(test)]") else {
-            i += 1;
-            continue;
-        };
-        // Percorre a partir do fim do atributo até fechar o item.
-        let mut profundidade: i64 = 0;
-        let mut abriu = false;
-        let mut j = i;
-        let mut inicio = pos + "#[cfg(test)]".len();
-        'item: while j < linhas.len() {
-            excluida[j] = true;
-            for ch in linhas[j].estrutura[inicio..].chars() {
-                match ch {
-                    '{' => {
-                        profundidade += 1;
-                        abriu = true;
-                    }
-                    '}' => {
-                        profundidade -= 1;
-                        if abriu && profundidade == 0 {
-                            break 'item;
-                        }
-                    }
-                    ';' if !abriu => break 'item,
-                    _ => {}
-                }
-            }
-            j += 1;
-            inicio = 0;
-        }
-        i = j + 1;
-    }
-    excluida
-}
-
-fn eh_ident(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// Procura `termo` como palavra inteira em `texto`.
-fn contem_palavra(texto: &str, termo: &str) -> bool {
-    let mut desde = 0;
-    while let Some(rel) = texto[desde..].find(termo) {
-        let ini = desde + rel;
-        let fim = ini + termo.len();
-        let antes_ok = texto[..ini]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !eh_ident(c));
-        let depois_ok = texto[fim..].chars().next().is_none_or(|c| !eh_ident(c));
-        if antes_ok && depois_ok {
-            return true;
-        }
-        desde = ini + termo.chars().next().map_or(1, char::len_utf8);
-    }
-    false
 }
 
 /// Analisa um arquivo-fonte e devolve as ocorrências proibidas (linhas a partir de 1).
@@ -336,32 +133,6 @@ fn analisar(fonte: &str) -> Vec<Ocorrencia> {
         }
     }
     achados
-}
-
-fn coletar_rs(dir: &Path, saida: &mut Vec<PathBuf>) {
-    let Ok(entradas) = fs::read_dir(dir) else {
-        return;
-    };
-    for entrada in entradas.flatten() {
-        let caminho = entrada.path();
-        let nome = entrada.file_name();
-        let nome = nome.to_string_lossy();
-        if caminho.is_dir() {
-            if !DIRETORIOS_EXCLUIDOS.contains(&nome.as_ref()) {
-                coletar_rs(&caminho, saida);
-            }
-        } else if caminho.extension().is_some_and(|e| e == "rs") && nome != "build.rs" {
-            saida.push(caminho);
-        }
-    }
-}
-
-fn raiz_workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("CARGO_MANIFEST_DIR deve estar em <workspace>/crates/nvt-core")
-        .to_path_buf()
 }
 
 /// Confronta as ocorrências com `permitidos` e devolve as violações (vazio = ok).

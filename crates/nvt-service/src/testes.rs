@@ -128,6 +128,8 @@ fn reset_em_massa_reaplica_apos_debounce() {
     let (d, dir, s, t0) = (driver(), dir_temp(), sinal(), Instant::now());
     let mut n = nucleo(&d, &dir, cfg(false), &s, t0);
     n.iniciar(t0);
+    // P23: só com versão nova do driver o serviço reaplica sozinho.
+    d.mudar_versao(62210);
     d.resetar_settings();
     *s.borrow_mut() = vec![("nvdrsdb0.bin".into(), 90, 2)];
     let t1 = t0 + Duration::from_secs(60);
@@ -169,7 +171,10 @@ fn restaurar_original_pausa_autonomia_ate_aplicar_agora() {
     n.iniciar(t0);
     assert_eq!(
         n.tratar(Requisicao::RestaurarOriginal, t0),
-        Resposta::Restauracao { adiada: None }
+        Resposta::Restauracao {
+            adiada: None,
+            falha: None
+        }
     );
     assert!(n.servico().autonomia_pausada);
     assert_eq!(d.valor(&ProfileRef::Base, ID_VSYNC), Some(VSYNC_APP));
@@ -1145,7 +1150,10 @@ fn restaurar_original_vence_aplicar_com_jogo_aberto() {
     // Anticheat que só roda durante o jogo, sem jogo detectado.
     p.abrir("EasyAntiCheat_EOS.exe");
     let r = n.tratar(Requisicao::RestaurarOriginal, t0 + seg(1));
-    let Resposta::Restauracao { adiada: Some(a) } = r else {
+    let Resposta::Restauracao {
+        adiada: Some(a), ..
+    } = r
+    else {
         panic!("esperava restauração adiada, veio {r:?}");
     };
     assert_eq!(a.acao, nvt_ipc::AcaoAdiada::RestaurarOriginal);
@@ -1189,6 +1197,7 @@ fn deriva_com_jogo_aberto_e_lida_e_o_tratamento_fica_pendente() {
     let antes = escritas(&d);
 
     p.abrir(EXE_LOL);
+    d.mudar_versao(62210); // P23: sem versão nova, o reset pausa
     d.resetar_settings();
     *s.borrow_mut() = vec![("nvdrsdb0.bin".into(), 90, 2)];
     let t1 = t0 + seg(60);
@@ -1410,7 +1419,13 @@ fn restauracao_pendente_sobrevive_ao_reinicio_do_servico() {
         assert_eq!(d.valor(&ProfileRef::Base, ID_VSYNC), Some(VSYNC_OFF));
         p.abrir(EXE_WARDOGS);
         let r = n.tratar(Requisicao::RestaurarOriginal, t0 + seg(1));
-        assert!(matches!(r, Resposta::Restauracao { adiada: Some(_) }));
+        assert!(matches!(
+            r,
+            Resposta::Restauracao {
+                adiada: Some(_),
+                ..
+            }
+        ));
         assert!(crate::relatorio::gravar_local(&mut n, true, t0 + seg(2)).is_err());
     }
     let salvo = EstadoServico::carregar(Some(&dir.0));
@@ -1601,7 +1616,13 @@ fn apply_pela_cli_descarta_a_restauracao_pendente_e_grava_uma_vez() {
         n.iniciar(t0);
         p.abrir(EXE_WARDOGS);
         let r = n.tratar(Requisicao::RestaurarOriginal, t0 + seg(1));
-        assert!(matches!(r, Resposta::Restauracao { adiada: Some(_) }));
+        assert!(matches!(
+            r,
+            Resposta::Restauracao {
+                adiada: Some(_),
+                ..
+            }
+        ));
     }
     assert!(
         EstadoServico::carregar(Some(&dir.0))
@@ -2230,7 +2251,13 @@ mod recomendadas {
 
         // "Desfazer tudo": volta ao original, pausa e mantém o aceite.
         let r = n.tratar(Requisicao::RestaurarOriginal, k.t);
-        assert_eq!(r, Resposta::Restauracao { adiada: None });
+        assert_eq!(
+            r,
+            Resposta::Restauracao {
+                adiada: None,
+                falha: None
+            }
+        );
         assert!(n.servico().autonomia_pausada);
         assert_eq!(k.limite(), None);
         assert!(m.contem(DRS));

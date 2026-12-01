@@ -22,7 +22,7 @@ use super::estrutura::{
 use super::movimento::recolhivel;
 use crate::abrir::{self, Bloqueio, FalhaAbrir};
 use crate::backend::{Abertura, Backend};
-use crate::modelo::{Conexao, Fatos, MotivoIndisponivel, Veredito};
+use crate::modelo::{Conexao, Desligado, Fatos, MotivoIndisponivel, Veredito};
 use crate::servico::{AcaoInicio, FalhaInicio, RespostaInicio};
 use crate::tema::{self, EstadoBotao as _};
 use crate::textos::inicio as t;
@@ -71,9 +71,33 @@ impl EstadoInicio {
         self.ocupado = None;
         self.resultado = Some(texto_resultado(acao, r));
         match (acao, r) {
+            (_, Ok(RespostaInicio::DesfazerAntes)) => None,
             (AcaoInicio::DesfazerTudo, Ok(_)) => Some(true),
             (AcaoInicio::VoltarAAjustar, Ok(_)) => Some(false),
             _ => None,
+        }
+    }
+}
+
+/// Antecipa no estado exibido a pausa que a ação mudou, com o motivo e o
+/// Desfazer pendente coerentes; o próximo estado do serviço confirma.
+fn antecipar_pausa(e: &mut nvt_ipc::Estado, pausada: bool, r: &RespostaInicio) {
+    let falha = match r {
+        RespostaInicio::DesfazerIncompleto(f) => Some(f.clone()),
+        _ => None,
+    };
+    let adiada = matches!(r, RespostaInicio::Feito { adiada: true, .. });
+    e.autonomia_pausada = pausada;
+    e.motivo_pausa = pausada.then_some(nvt_ipc::MotivoPausa::Desfazer);
+    e.restauracao =
+        (pausada && (adiada || falha.is_some())).then(|| nvt_ipc::RestauracaoPendente {
+            desde_unix: crate::fuso::agora_unix(),
+            falha,
+        });
+    if pausada {
+        e.agente.restauracao_pendente |= *r == RespostaInicio::DesfeitoNoDriver;
+        if let Some(a) = e.adiamento.as_mut().filter(|_| adiada) {
+            a.acao = nvt_ipc::AcaoAdiada::RestaurarOriginal;
         }
     }
 }
@@ -84,6 +108,13 @@ pub(super) fn texto_resultado(
     r: &Result<RespostaInicio, FalhaInicio>,
 ) -> (Tom, String) {
     match (acao, r) {
+        (_, Ok(RespostaInicio::DesfeitoNoDriver)) => {
+            (Tom::Sucesso, t::DESFEITO_EM_PARTE.to_owned())
+        }
+        (_, Ok(RespostaInicio::DesfazerIncompleto(f))) => {
+            (Tom::Erro, t::desfazer_incompleto(f.falhas))
+        }
+        (_, Ok(RespostaInicio::DesfazerAntes)) => (Tom::Informacao, t::RELIGAR_DEPOIS.to_owned()),
         (AcaoInicio::AplicarRecomendadas, Ok(RespostaInicio::Feito { aceitas: 0, .. })) => {
             (Tom::Informacao, t::NENHUMA_APLICADA.to_owned())
         }
@@ -132,6 +163,9 @@ pub(super) enum BotaoAplicar {
 pub(super) struct Botoes {
     pub aplicar: Option<BotaoAplicar>,
     pub desfazer: bool,
+    /// "Desfazer tudo" ao lado do interruptor desligado: pausado sem ter
+    /// desfeito, ainda pode haver valores do app no driver.
+    pub desfazer_pausado: bool,
     pub voltar: bool,
 }
 
@@ -162,7 +196,68 @@ pub(super) fn botoes(v: &Veredito, f: &Fatos) -> Botoes {
                     | Veredito::EsperandoJogo
                     | Veredito::Piorou(_)
             ),
+        desfazer_pausado: matches!(
+            v,
+            Veredito::AjustesDesligados(Desligado::ResetExterno | Desligado::EstadoPerdido)
+        ),
         voltar: v.oferece_voltar_a_ajustar(),
+    }
+}
+
+/// O que a tela Jogos oferece agora. Decisão única: a renderização só lê daqui,
+/// e o teste de alcance (`ui/travas.rs`) também.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Oferta {
+    /// Interruptor da otimização, e se está ligado; `None` = fora da tela.
+    pub interruptor: Option<bool>,
+    /// "Desfazer tudo" ao lado do interruptor.
+    pub desfazer_pausado: bool,
+    /// "Otimizar sistema", que abre o painel de recomendações.
+    pub painel: bool,
+    /// "Aplicar melhorias recomendadas", dentro do painel.
+    pub aplicar: Option<BotaoAplicar>,
+    pub voltar: bool,
+    /// Nenhuma ação em andamento: os botões respondem.
+    pub livre: bool,
+}
+
+pub(super) fn oferta(v: &Veredito, f: &Fatos, ocupado: Option<AcaoInicio>) -> Oferta {
+    let b = botoes(v, f);
+    let ligando = ocupado == Some(AcaoInicio::VoltarAAjustar);
+    let desligando = ocupado == Some(AcaoInicio::DesfazerTudo);
+    let interruptor = (b.voltar || b.desfazer || ligando || desligando)
+        // Durante a operação o switch já mostra o estado pedido.
+        .then_some(ligando || (b.desfazer && !b.voltar && !desligando));
+    Oferta {
+        interruptor,
+        desfazer_pausado: b.desfazer_pausado && interruptor.is_some(),
+        painel: interruptor.is_none(),
+        aplicar: b.aplicar,
+        voltar: b.voltar,
+        livre: ocupado.is_none(),
+    }
+}
+
+impl Oferta {
+    pub fn da_janela(janela: &Janela, cx: &mut App) -> Self {
+        let ocupado = cx.default_global::<EstadoInicio>().ocupado;
+        oferta(janela.veredito(), janela.fatos(), ocupado)
+    }
+
+    /// O painel de recomendações aparece, se a pessoa o abriu? Com ajustes
+    /// aplicados (ou pausados) o topo mostra o interruptor no lugar do botão que
+    /// abre o painel, e ele fica oculto.
+    pub fn painel_aberto(&self, pedido: bool) -> bool {
+        self.painel && pedido
+    }
+}
+
+/// O que o interruptor faz ao ser ligado ou desligado.
+pub(super) fn acao_do_interruptor(ligar: bool) -> AcaoInicio {
+    if ligar {
+        AcaoInicio::VoltarAAjustar
+    } else {
+        AcaoInicio::DesfazerTudo
     }
 }
 
@@ -266,10 +361,10 @@ fn icone(v: &Veredito) -> IconName {
     match v {
         Veredito::Otimizado | Veredito::NadaAFazer => IconName::CircleCheck,
         Veredito::Melhorias { .. } | Veredito::Verificando | Veredito::Iniciando => IconName::Info,
-        Veredito::Piorou(_) => IconName::TriangleAlert,
+        Veredito::Piorou(_) | Veredito::DesfazerIncompleto { .. } => IconName::TriangleAlert,
         Veredito::Indisponivel(_) | Veredito::SemPlacaNvidia => IconName::CircleX,
-        Veredito::AjustesDesligados => IconName::Undo2,
-        Veredito::EsperandoJogo => IconName::Gamepad2,
+        Veredito::AjustesDesligados(_) => IconName::Undo2,
+        Veredito::EsperandoJogo | Veredito::DesfazerEsperandoJogo => IconName::Gamepad2,
     }
 }
 
@@ -278,13 +373,14 @@ fn icone(v: &Veredito) -> IconName {
 // ---------------------------------------------------------------------------
 
 /// Executa a ação fora da thread da janela e mostra o resultado.
-fn executar(acao: AcaoInicio, cx: &mut Context<Janela>) {
+fn executar(acao: AcaoInicio, janela: &mut Janela, cx: &mut Context<Janela>) {
     let estado = cx.default_global::<EstadoInicio>();
     if estado.ocupado.is_some() {
         return;
     }
     estado.ocupado = Some(acao);
     estado.resultado = None;
+    janela.ui.limpar_mensagem();
     cx.notify();
     let backend = Backend::atual();
     let tarefa = cx
@@ -303,11 +399,11 @@ fn executar(acao: AcaoInicio, cx: &mut Context<Janela>) {
                     Tom::Informacao => crate::modelo::TipoMensagem::Adiada,
                     Tom::Erro => crate::modelo::TipoMensagem::Erro,
                 };
-                janela.ui.mensagem = Some((tipo, texto));
+                janela.ui.definir_mensagem(tipo, texto);
                 janela.agendar_fechamento_mensagem(cx);
             }
-            if let (Some(p), Some(e)) = (pausa, janela.ui.dados.estado.as_mut()) {
-                e.autonomia_pausada = p;
+            if let (Some(p), Ok(r), Some(e)) = (pausa, &r, janela.ui.dados.estado.as_mut()) {
+                antecipar_pausa(e, p, r);
             }
             cx.notify();
         });
@@ -336,33 +432,53 @@ fn abrir_confirmacao(window: &mut Window, cx: &mut Context<Janela>) {
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(c.cancelar)
             .on_ok(move |_, _, cx| {
-                let _ = janela.update(cx, |_, cx| {
-                    executar(c.acao, cx);
+                let _ = janela.update(cx, |janela, cx| {
+                    executar(c.acao, janela, cx);
                 });
                 true
             })
     });
 }
 
+/// "Desfazer tudo" ao lado do interruptor, com a mesma confirmação dele.
+fn botao_desfazer_pausado(
+    ocupado: Option<AcaoInicio>,
+    cx: &mut Context<Janela>,
+) -> impl IntoElement + use<> {
+    tema::botao("desfazer-pausado")
+        .outline()
+        .label(t::BOTAO_DESFAZER_TUDO)
+        .h(px(tema::ALTURA_BUSCA))
+        .rounded(px(tema::ALTURA_BUSCA / 2.))
+        .indisponivel(ocupado.is_some())
+        .loading(ocupado == Some(AcaoInicio::DesfazerTudo))
+        .on_click(cx.listener(|_, _, window, cx| abrir_confirmacao(window, cx)))
+}
+
 /// Liga/desliga da otimização (Material 3: estado binário é um switch, não
 /// um botão que muda de rótulo). Desligar pede a confirmação de "Desfazer
 /// tudo" (R-UI-07); ligar é imediato. `None` quando não há o que ligar nem
-/// desligar (ex.: nada aplicado ainda).
+/// desligar (ex.: nada aplicado ainda). Pausado sem ter desfeito, traz ao lado
+/// o "Desfazer tudo", para não precisar religar antes.
 pub(super) fn controle_otimizacao(
+    oferta: &Oferta,
     janela: &Janela,
     window: &mut Window,
     cx: &mut Context<Janela>,
 ) -> Option<AnyElement> {
-    let botoes = botoes(janela.veredito(), janela.fatos());
+    let ligada = oferta.interruptor?;
     let ocupado = cx.default_global::<EstadoInicio>().ocupado;
-    let ligando = ocupado == Some(AcaoInicio::VoltarAAjustar);
-    let desligando = ocupado == Some(AcaoInicio::DesfazerTudo);
-    if !(botoes.voltar || botoes.desfazer || ligando || desligando) {
-        return None;
-    }
-    // Durante a operação o switch já mostra o estado pedido.
-    let ligada = ligando || (botoes.desfazer && !botoes.voltar && !desligando);
-    let pendente = janela.ui.restauracao_usuario_pendente();
+    let v = janela.veredito();
+    let dica: Option<SharedString> = if matches!(v, Veredito::DesfazerIncompleto { .. }) {
+        let texto = t::veredito(v);
+        Some(format!("{}. {}", texto.titulo, texto.frase).into())
+    } else {
+        janela
+            .ui
+            .restauracao_usuario_pendente()
+            .then(|| crate::textos::RESTAURACAO_USUARIO_PENDENTE.into())
+    };
+    let pendente = dica.is_some();
     // Só as duas cores usadas: evita clonar o tema inteiro a cada frame.
     let (aviso, transparente) = {
         let tema = cx.theme();
@@ -381,55 +497,60 @@ pub(super) fn controle_otimizacao(
         .color(tema::cor(tema::ACAO_VIOLETA))
         .accessibility_label(t::OTIMIZACAO_AUTOMATICA)
         .checked(ligada)
-        .disabled(ocupado.is_some())
-        .on_click(cx.listener(|_, ligar: &bool, window, cx| {
-            if *ligar {
-                executar(AcaoInicio::VoltarAAjustar, cx);
-            } else {
-                abrir_confirmacao(window, cx);
+        .disabled(!oferta.livre)
+        .on_click(cx.listener(|this, ligar: &bool, window, cx| {
+            match acao_do_interruptor(*ligar) {
+                AcaoInicio::DesfazerTudo => abrir_confirmacao(window, cx),
+                acao => executar(acao, this, cx),
             }
         }));
+    let controle = h_flex()
+        .id("controle-otimizacao")
+        .h(px(tema::ALTURA_BUSCA))
+        .flex_shrink_0()
+        .gap(px(tema::ESP_3))
+        .pl(px(tema::ESP_4))
+        .pr(px(tema::ESP_3))
+        .rounded_full()
+        .bg(tema::cor(tema::FUNDO_CONTROLE))
+        .when_some(dica, |v, dica| {
+            v.tooltip(move |window, cx| Tooltip::new(dica.clone()).build(window, cx))
+        })
+        .child(
+            h_flex()
+                .gap(px(tema::ESP_2))
+                .font_medium()
+                .child(t::OTIMIZACAO_AUTOMATICA)
+                .when(pendente, |v| {
+                    v.child(ponto_status(tema::TAM_PONTO_STATUS + 1., aviso))
+                }),
+        )
+        .child(
+            div()
+                .track_focus(&foco)
+                .rounded_full()
+                .border_1()
+                .border_color(if foco_visivel {
+                    tema::cor(tema::BORDA_FOCO)
+                } else {
+                    transparente
+                })
+                .on_mouse_down_out(move |_, window, cx| {
+                    if foco.contains_focused(window, cx) {
+                        window.blur(cx);
+                    }
+                })
+                .child(switch),
+        );
+    if !oferta.desfazer_pausado {
+        return Some(controle.into_any_element());
+    }
     Some(
         h_flex()
-            .id("controle-otimizacao")
-            .h(px(tema::ALTURA_BUSCA))
-            .flex_shrink_0()
-            .gap(px(tema::ESP_3))
-            .pl(px(tema::ESP_4))
-            .pr(px(tema::ESP_3))
-            .rounded_full()
-            .bg(tema::cor(tema::FUNDO_CONTROLE))
-            .when(pendente, |v| {
-                v.tooltip(|window, cx| {
-                    Tooltip::new(crate::textos::RESTAURACAO_USUARIO_PENDENTE).build(window, cx)
-                })
-            })
-            .child(
-                h_flex()
-                    .gap(px(tema::ESP_2))
-                    .font_medium()
-                    .child(t::OTIMIZACAO_AUTOMATICA)
-                    .when(pendente, |v| {
-                        v.child(ponto_status(tema::TAM_PONTO_STATUS + 1., aviso))
-                    }),
-            )
-            .child(
-                div()
-                    .track_focus(&foco)
-                    .rounded_full()
-                    .border_1()
-                    .border_color(if foco_visivel {
-                        tema::cor(tema::BORDA_FOCO)
-                    } else {
-                        transparente
-                    })
-                    .on_mouse_down_out(move |_, window, cx| {
-                        if foco.contains_focused(window, cx) {
-                            window.blur(cx);
-                        }
-                    })
-                    .child(switch),
-            )
+            .flex_wrap()
+            .gap(px(tema::ESP_2))
+            .child(controle)
+            .child(botao_desfazer_pausado(ocupado, cx))
             .into_any_element(),
     )
 }
@@ -465,10 +586,12 @@ pub(super) fn tom(v: &Veredito) -> TomVeredito {
         Veredito::Melhorias { .. }
         | Veredito::Verificando
         | Veredito::Iniciando
-        | Veredito::AjustesDesligados => TomVeredito::Destaque,
-        Veredito::Piorou(_) | Veredito::EsperandoJogo | Veredito::Indisponivel(_) => {
-            TomVeredito::Atencao
-        }
+        | Veredito::AjustesDesligados(_) => TomVeredito::Destaque,
+        Veredito::Piorou(_)
+        | Veredito::EsperandoJogo
+        | Veredito::DesfazerEsperandoJogo
+        | Veredito::DesfazerIncompleto { .. }
+        | Veredito::Indisponivel(_) => TomVeredito::Atencao,
         Veredito::SemPlacaNvidia => TomVeredito::Neutro,
     }
 }
@@ -519,6 +642,12 @@ pub(super) const CARTOES_PAINEL: [CartaoPainel; 5] = [
     },
 ];
 
+/// Título do painel: o nome da placa, ou o estado quando os ajustes estão
+/// parados (a frase sozinha não o diria).
+fn titulo_painel<'a>(v: &Veredito, titulo: &'a str, placa: Option<&'a str>) -> &'a str {
+    placa.filter(|_| !v.ajustes_parados()).unwrap_or(titulo)
+}
+
 pub(super) fn render(janela: &Janela, largura: Pixels, cx: &mut Context<Janela>) -> AnyElement {
     let tema = cx.theme();
     let gpu = janela
@@ -535,7 +664,11 @@ pub(super) fn render(janela: &Janela, largura: Pixels, cx: &mut Context<Janela>)
     } else {
         texto.frase
     };
-    let nome = gpu.map_or(texto.titulo.as_str(), |gpu| gpu.nome.as_str());
+    let nome = titulo_painel(
+        janela.veredito(),
+        &texto.titulo,
+        gpu.map(|g| g.nome.as_str()),
+    );
     let colunas = if largura >= px(tema::LARGURA_GRADE_TRES) {
         3
     } else if largura >= px(tema::LARGURA_GRADE_DOIS) {

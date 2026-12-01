@@ -137,6 +137,9 @@ impl<S: DriverStore> Atendente for Atendimento<'_, '_, S> {
         if rota == Rota::Atualizacao {
             return self.integracao.atender_atualizacao(&req);
         }
+        if let Requisicao::ObterMapa { inicio } = req {
+            return self.mapa(&identidade, inicio, agora);
+        }
         if !crate::nucleo::usa_trava_drs(&req) {
             // Saúde: só lê o cache da thread de saúde; não entra no ciclo DRS.
             let maquina = self.integracao.saude_maquina();

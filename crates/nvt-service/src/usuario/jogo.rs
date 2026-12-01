@@ -301,17 +301,31 @@ pub(super) fn leitura_jogo<'a>(
     Some((e.atual.as_ref()?, e.hash.as_ref()?))
 }
 
-/// Restauração por geração: tudo o que o app gere volta ao original.
-pub(super) fn restaurar_jogo(s: &Sessao) -> Option<(OperacaoUsuario, Vec<AcaoJogo>)> {
-    let acoes: Vec<_> = s
+/// Restauração por geração (inclusive pausado): o que o app gere volta ao
+/// original. Só o destino pendente espera por ela; depois que o agente relata
+/// o adiamento dos que faltam, os demais seguem o plano comum.
+pub(super) fn planejar_geracao_jogo(
+    s: &Sessao,
+    plano: &PlanoJogo,
+    pausado: bool,
+) -> Option<(OperacaoUsuario, Vec<AcaoJogo>)> {
+    let (tentados, novos): (Vec<_>, Vec<_>) = s
         .gestao_jogo
         .keys()
-        .filter_map(|d| {
-            let (_, hash) = leitura_jogo(s, d)?;
-            Some(AcaoJogo::Restaurar {
-                destino: destino_ipc(d),
-                hash_esperado: hash.clone(),
-            })
+        .filter(|d| s.jogo_pendente(d))
+        .filter_map(|d| Some((d, leitura_jogo(s, d)?.1)))
+        .partition(|(d, _)| s.jogo_tentados.contains(*d));
+    if novos.is_empty()
+        && let Some(comum) = planejar_jogo(s, plano, pausado)
+    {
+        return Some(comum);
+    }
+    let acoes: Vec<_> = novos
+        .into_iter()
+        .chain(tentados)
+        .map(|(d, hash)| AcaoJogo::Restaurar {
+            destino: destino_ipc(d),
+            hash_esperado: hash.clone(),
         })
         .take(nvt_ipc::ACOES_JOGO_MAX)
         .collect();
@@ -329,10 +343,18 @@ pub(super) fn planejar_jogo(
             .take(nvt_ipc::ACOES_JOGO_MAX)
             .collect::<Vec<_>>()
     };
+    // O arquivo com restauração pendente espera por ela inteiro.
+    let pendentes: BTreeSet<_> = s
+        .gestao_jogo
+        .keys()
+        .filter(|d| s.jogo_pendente(d))
+        .map(|d| &d.instancia)
+        .collect();
+    let livre = |d: &DestinoJogo| !pendentes.contains(&d.instancia);
     let reverter: Vec<_> = s
         .reversoes_jogo
         .iter()
-        .filter(|d| s.gestao_jogo.contains_key(*d))
+        .filter(|d| livre(d) && s.gestao_jogo.contains_key(*d))
         .filter_map(|d| {
             let (_, hash) = leitura_jogo(s, d)?;
             Some(AcaoJogo::Reverter {
@@ -350,7 +372,7 @@ pub(super) fn planejar_jogo(
     let restaurar: Vec<_> = s
         .gestao_jogo
         .iter()
-        .filter(|(d, _)| !plano.mudancas.contains_key(*d))
+        .filter(|(d, _)| livre(d) && !plano.mudancas.contains_key(*d))
         .filter_map(|(d, g)| {
             let (atual, hash) = leitura_jogo(s, d)?;
             (*atual == g.esperado).then(|| AcaoJogo::Restaurar {
@@ -365,7 +387,7 @@ pub(super) fn planejar_jogo(
     let aplicar: Vec<_> = plano
         .mudancas
         .values()
-        .filter(|m| m.atual != m.valor)
+        .filter(|m| livre(&m.destino) && m.atual != m.valor)
         .filter_map(|m| {
             let (_, hash) = leitura_jogo(s, &m.destino)?;
             let arquivo = s.arquivo_jogo(&m.destino)?;
@@ -388,6 +410,8 @@ pub(super) fn planejar_jogo(
 
 /// Confere o relato com a tarefa de jogo em voo: cobre todas as ações, cada
 /// destino no catálogo, tipos aceitos e hash/valores coerentes com o plano.
+/// Com uma geração pendente, uma restauração pode vir sem os destinos que o
+/// agente passou a gerir depois dela.
 pub(super) fn validar_resultados_jogo(
     s: &Sessao,
     resultados: &[ResultadoJogo],
@@ -397,7 +421,10 @@ pub(super) fn validar_resultados_jogo(
         .em_voo_jogo
         .as_ref()
         .ok_or("tarefa de jogo desconhecida")?;
-    if resultados.len() != tarefa.acoes.len() {
+    let parcial =
+        s.restaurada < s.jogo_geracao && tarefa.tarefa.operacao == OperacaoUsuario::Restaurar;
+    if resultados.len() > tarefa.acoes.len() || (!parcial && resultados.len() != tarefa.acoes.len())
+    {
         return Err("relato não cobre todos os destinos da tarefa de jogo");
     }
     let mut destinos = Vec::with_capacity(resultados.len());
@@ -447,7 +474,10 @@ pub(super) fn validar_resultados_jogo(
             if depois.as_ref().is_some_and(|v| *v != alvo) {
                 return Err("mudança de jogo não corresponde ao plano");
             }
-            if r.status == StatusMudanca::Aplicada && r.hash_antes.as_ref() != Some(hash_esperado) {
+            if r.status == StatusMudanca::Aplicada
+                && r.hash_antes.as_ref() != Some(hash_esperado)
+                && !encadeado(r, hash_esperado, resultados, catalogo)
+            {
                 return Err("hash do arquivo de jogo diferente do esperado");
             }
         }
@@ -456,11 +486,91 @@ pub(super) fn validar_resultados_jogo(
     Ok(destinos)
 }
 
+/// Outra ação do mesmo relato gravou antes o mesmo arquivo físico (vários
+/// destinos, ou CS2 e Dota 2 no `localconfig.vdf`): o hash encontrado é o que
+/// ela deixou, numa cadeia que sai do hash esperado.
+fn encadeado(
+    r: &ResultadoJogo,
+    hash_esperado: &String,
+    resultados: &[ResultadoJogo],
+    catalogo: &CatalogoConfigJogo,
+) -> bool {
+    let fisico = |r: &ResultadoJogo| {
+        let AlvoIpc::ConfigJogo { arquivo, .. } = &r.destino.alvo;
+        catalogo
+            .arquivo(arquivo)
+            .map(|d| (d.raiz, d.caminho.clone(), r.destino.instancia.clone()))
+    };
+    let Some(alvo) = &r.hash_antes else {
+        return false;
+    };
+    let alvo_fisico = fisico(r);
+    if alvo_fisico.is_none() {
+        return false;
+    }
+    let elos: Vec<_> = resultados
+        .iter()
+        .filter(|o| o.status == StatusMudanca::Aplicada && fisico(o) == alvo_fisico)
+        .filter_map(|o| o.hash_antes.as_ref().zip(o.hash_depois.as_ref()))
+        .collect();
+    let mut alcancados = BTreeSet::from([hash_esperado]);
+    loop {
+        let antes = alcancados.len();
+        for (de, para) in &elos {
+            if alcancados.contains(de) {
+                alcancados.insert(para);
+            }
+        }
+        if alcancados.len() == antes {
+            return alcancados.contains(alvo);
+        }
+    }
+}
+
 pub(super) fn hash_da_acao(acao: &AcaoJogo) -> &String {
     match acao {
         AcaoJogo::Aplicar { hash_esperado, .. }
         | AcaoJogo::Restaurar { hash_esperado, .. }
         | AcaoJogo::Reverter { hash_esperado, .. } => hash_esperado,
+    }
+}
+
+/// Atualiza a pendência da geração com o relato da tarefa.
+pub(super) fn registrar_geracao_jogo(
+    s: &mut Sessao,
+    tarefa: &TarefaJogo,
+    resultados: &[ResultadoJogo],
+    catalogo: &CatalogoConfigJogo,
+) {
+    if s.restaurada >= s.jogo_geracao {
+        return;
+    }
+    let restaurar = tarefa.tarefa.operacao == OperacaoUsuario::Restaurar;
+    for acao in &tarefa.acoes {
+        let Some(d) = destino_core(acao.destino(), catalogo) else {
+            continue;
+        };
+        let status = resultados
+            .iter()
+            .find(|r| r.destino == *acao.destino())
+            .map(|r| r.status);
+        match status {
+            Some(StatusMudanca::Aplicada | StatusMudanca::JaNoValor) => {
+                if restaurar && s.jogo_pendente(&d) {
+                    // De volta ao original: a trava de antes sai com a gestão.
+                    s.travas_jogo.remove(&d);
+                }
+                s.jogo_liberados.insert(d);
+            }
+            // Ausente do relato: gerido depois da geração, nada a restaurar.
+            Some(StatusMudanca::Travada) | None => {
+                s.jogo_liberados.insert(d);
+            }
+            Some(_) if restaurar => {
+                s.jogo_tentados.insert(d);
+            }
+            Some(_) => {}
+        }
     }
 }
 

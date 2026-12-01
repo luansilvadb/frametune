@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::{boas_vindas, estado, inicio, jogos, saude};
-use crate::modelo::{LinhaEstado, MotivoIndisponivel, StatusJogo, TipoSinal, Veredito};
+use crate::modelo::{Desligado, LinhaEstado, MotivoIndisponivel, StatusJogo, TipoSinal, Veredito};
 
 /// Um caso de cada variante de [`Veredito`] (e de cada sinal em "piorou").
 fn casos_veredito() -> Vec<Veredito> {
@@ -15,7 +15,14 @@ fn casos_veredito() -> Vec<Veredito> {
         Veredito::Indisponivel(MotivoIndisponivel::ProtocoloIncompativel),
         Veredito::Indisponivel(MotivoIndisponivel::ServicoAusente),
         Veredito::SemPlacaNvidia,
-        Veredito::AjustesDesligados,
+        Veredito::AjustesDesligados(Desligado::Desfeito),
+        Veredito::AjustesDesligados(Desligado::Desfazendo),
+        Veredito::AjustesDesligados(Desligado::ResetExterno),
+        Veredito::AjustesDesligados(Desligado::EstadoPerdido),
+        Veredito::DesfazerEsperandoJogo,
+        Veredito::DesfazerIncompleto { falhas: 0 },
+        Veredito::DesfazerIncompleto { falhas: 1 },
+        Veredito::DesfazerIncompleto { falhas: 3 },
         Veredito::EsperandoJogo,
         Veredito::Melhorias { quantidade: 3 },
         Veredito::Otimizado,
@@ -42,16 +49,18 @@ fn variante_veredito(v: &Veredito) -> usize {
         Veredito::Verificando => 0,
         Veredito::Indisponivel(_) => 1,
         Veredito::SemPlacaNvidia => 2,
-        Veredito::AjustesDesligados => 3,
+        Veredito::AjustesDesligados(_) => 3,
         Veredito::EsperandoJogo => 4,
         Veredito::Piorou(_) => 5,
         Veredito::Melhorias { .. } => 6,
         Veredito::Otimizado => 7,
         Veredito::NadaAFazer => 8,
         Veredito::Iniciando => 9,
+        Veredito::DesfazerEsperandoJogo => 10,
+        Veredito::DesfazerIncompleto { .. } => 11,
     }
 }
-const VARIANTES_VEREDITO: usize = 10;
+const VARIANTES_VEREDITO: usize = 12;
 
 fn casos_linha(jogo: Option<&str>) -> Vec<LinhaEstado> {
     vec![
@@ -155,6 +164,7 @@ fn tela_principal() -> Vec<String> {
     for n in [0, 1, 2, 12] {
         v.push(inicio::melhorias_frase(n));
         v.push(inicio::aplicadas(n));
+        v.push(inicio::desfazer_incompleto(n as u32));
         v.push(jogos::faca_ajustes(n.max(1)));
     }
     v.push(inicio::piorou_titulo(inicio::MOTIVO_POUCO_ESPACO));

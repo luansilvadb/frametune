@@ -70,6 +70,8 @@ fn estado(prefs: Preferencias) -> Estado {
         adiamento: None,
         atualizacao: Default::default(),
         autonomia_pausada: false,
+        motivo_pausa: None,
+        restauracao: None,
     }
 }
 
@@ -382,6 +384,7 @@ fn adiamento_vira_mensagem_e_nao_erro() {
 
     let r = Desfecho::da_resposta(&Resposta::Restauracao {
         adiada: Some(adiamento(AcaoAdiada::RestaurarOriginal)),
+        falha: None,
     });
     ui.aplicar(Evento::Concluido {
         comando: Comando::RestaurarOriginal,
@@ -394,7 +397,10 @@ fn adiamento_vira_mensagem_e_nao_erro() {
         "{texto}"
     );
     assert_eq!(
-        Desfecho::da_resposta(&Resposta::Restauracao { adiada: None }),
+        Desfecho::da_resposta(&Resposta::Restauracao {
+            adiada: None,
+            falha: None
+        }),
         Desfecho::Feito
     );
     assert!(
@@ -618,4 +624,219 @@ fn datas() {
         let (y, m, d, h, mi, s) = civil(t);
         assert_eq!(unix_de_civil(y, m, d, h, mi, s), t);
     }
+}
+
+/// Releitura que o Início pede depois da ação, na ordem em que chega.
+fn releitura() -> [Evento; 3] {
+    [
+        Evento::Ocupado(Comando::Atualizar),
+        Evento::Servico(Dados::default()),
+        Evento::Concluido {
+            comando: Comando::Atualizar,
+            resultado: Ok(Desfecho::Feito),
+        },
+    ]
+}
+
+/// P04: o resultado do Início (que não passa pela thread de comunicação)
+/// chega antes, no meio ou depois dos eventos da releitura.
+#[test]
+fn releitura_nao_apaga_resultado_da_acao_em_nenhuma_ordem() {
+    for tipo in [
+        TipoMensagem::Sucesso,
+        TipoMensagem::Adiada,
+        TipoMensagem::Erro,
+    ] {
+        for posicao in 0..=releitura().len() {
+            let mut ui = EstadoUi::new();
+            ui.aplicar(Evento::Servico(Dados::default()));
+            for (i, ev) in releitura().into_iter().enumerate() {
+                if i == posicao {
+                    ui.mensagem = Some((tipo, "resultado".into()));
+                }
+                ui.aplicar(ev);
+            }
+            if posicao == releitura().len() {
+                ui.mensagem = Some((tipo, "resultado".into()));
+            }
+            assert_eq!(
+                ui.mensagem_visivel(),
+                Some(&(tipo, "resultado".to_owned())),
+                "{tipo:?} na posição {posicao}"
+            );
+            assert_eq!(ui.ocupado, None, "{tipo:?} na posição {posicao}");
+        }
+    }
+}
+
+/// A releitura também não troca a mensagem por um erro dela, nem a apaga
+/// quando o nv-tuner foi atualizado com a janela aberta.
+#[test]
+fn releitura_recusada_nao_substitui_a_mensagem() {
+    for atualizado in [false, true] {
+        let mut ui = EstadoUi::new();
+        if atualizado {
+            ui.aplicar(Evento::Atualizado);
+        }
+        ui.mensagem = Some((TipoMensagem::Erro, "desfazer falhou".into()));
+        ui.aplicar(Evento::Concluido {
+            comando: Comando::Atualizar,
+            resultado: Err(textos::ATUALIZADO_REABRA.into()),
+        });
+        assert_eq!(
+            ui.mensagem,
+            Some((TipoMensagem::Erro, "desfazer falhou".into())),
+            "atualizado: {atualizado}"
+        );
+    }
+}
+
+/// Só a ação do usuário limpa a mensagem; o eco do comando na thread de
+/// comunicação (que pode chegar depois de outro resultado) não.
+#[test]
+fn acao_nova_limpa_a_mensagem_e_o_eco_dela_nao() {
+    let mut ui = EstadoUi::new();
+    ui.aplicar(Evento::Servico(Dados::default()));
+    ui.definir_mensagem(TipoMensagem::Erro, "antiga".into());
+    ui.iniciar_acao(Comando::Reescanear);
+    assert_eq!(ui.mensagem, None);
+    assert_eq!(ui.ocupado_visivel(), Some(&Comando::Reescanear));
+
+    ui.definir_mensagem(TipoMensagem::Erro, "desfazer falhou".into());
+    ui.aplicar(Evento::Ocupado(Comando::Reescanear));
+    assert_eq!(
+        ui.ocupado_visivel(),
+        Some(&Comando::Reescanear),
+        "o andamento da ação nova aparece"
+    );
+    assert_eq!(ui.prazo_mensagem(), None, "o prazo espera a ação terminar");
+    ui.aplicar(Evento::Concluido {
+        comando: Comando::Reescanear,
+        resultado: Ok(Desfecho::Feito),
+    });
+    assert_eq!(
+        ui.mensagem,
+        Some((TipoMensagem::Erro, "desfazer falhou".into())),
+        "sucesso de outra ação não encobre o erro"
+    );
+}
+
+#[test]
+fn releitura_em_andamento_nao_esconde_a_mensagem() {
+    let mut ui = EstadoUi::new();
+    ui.aplicar(Evento::Ocupado(Comando::Atualizar));
+    assert_eq!(ui.ocupado_visivel(), Some(&Comando::Atualizar));
+    ui.definir_mensagem(TipoMensagem::Sucesso, "feito".into());
+    assert_eq!(ui.ocupado_visivel(), None);
+    ui.limpar_mensagem();
+    assert_eq!(ui.ocupado_visivel(), Some(&Comando::Atualizar));
+}
+
+#[test]
+fn temporizador_antigo_nao_fecha_mensagem_nova_nem_e_reiniciado() {
+    let mut ui = EstadoUi::new();
+    ui.definir_mensagem(TipoMensagem::Sucesso, "mesmo texto".into());
+    let (antigo, _) = ui.prazo_mensagem().unwrap();
+    for ev in releitura() {
+        ui.aplicar(ev);
+    }
+    assert_eq!(
+        ui.prazo_mensagem().unwrap().0,
+        antigo,
+        "a releitura mantém o prazo em curso"
+    );
+    ui.limpar_mensagem();
+    assert_eq!(ui.prazo_mensagem(), None);
+    ui.definir_mensagem(TipoMensagem::Sucesso, "mesmo texto".into());
+    let (novo, _) = ui.prazo_mensagem().unwrap();
+    ui.fechar_mensagem(antigo);
+    assert!(ui.mensagem.is_some());
+    ui.fechar_mensagem(novo);
+    assert_eq!(ui.mensagem, None);
+}
+
+#[test]
+fn erro_fica_mais_tempo_na_tela() {
+    assert!(TipoMensagem::Erro.duracao() >= Duration::from_secs(10));
+    assert!(TipoMensagem::Erro.duracao() > TipoMensagem::Adiada.duracao());
+    assert!(TipoMensagem::Adiada.duracao() > TipoMensagem::Sucesso.duracao());
+}
+
+/// Encoberta pela faixa de adiamento, a mensagem continua com prazo.
+#[test]
+fn mensagem_encoberta_pela_faixa_continua_com_prazo() {
+    let mut ui = EstadoUi::new();
+    let a = adiamento(nvt_ipc::AcaoAdiada::AplicarPlano);
+    let mut e = estado(preferencias_padrao());
+    e.adiamento = Some(a.clone());
+    ui.aplicar(Evento::Servico(Dados {
+        estado: Some(e),
+        ..Default::default()
+    }));
+    ui.aplicar(Evento::Concluido {
+        comando: Comando::RestaurarOriginal,
+        resultado: Ok(Desfecho::Adiado(a)),
+    });
+    assert_eq!(ui.mensagem_visivel(), None);
+    let (id, _) = ui.prazo_mensagem().expect("prazo");
+    ui.fechar_mensagem(id);
+    assert_eq!(ui.mensagem, None);
+}
+
+/// O resultado de outra ação espera a ação da pessoa e aparece inteiro depois.
+#[test]
+fn resultado_encoberto_pela_acao_aparece_depois_dela() {
+    for tipo in [
+        TipoMensagem::Sucesso,
+        TipoMensagem::Adiada,
+        TipoMensagem::Erro,
+    ] {
+        let mut ui = EstadoUi::new();
+        ui.aplicar(Evento::Servico(Dados::default()));
+        ui.iniciar_acao(Comando::Reescanear);
+        ui.definir_mensagem(tipo, "resultado do Desfazer".into());
+        assert_eq!(ui.ocupado_visivel(), Some(&Comando::Reescanear));
+        ui.aplicar(Evento::Concluido {
+            comando: Comando::Reescanear,
+            resultado: Ok(Desfecho::Feito),
+        });
+        assert_eq!(ui.ocupado_visivel(), None);
+        assert_eq!(
+            ui.mensagem_visivel(),
+            Some(&(tipo, "resultado do Desfazer".to_owned()))
+        );
+        assert_eq!(ui.prazo_mensagem().unwrap().1, tipo.duracao());
+    }
+}
+
+/// O salvamento automático das preferências não apaga o erro de outra ação,
+/// mas troca o resultado do salvamento anterior.
+#[test]
+fn salvamento_automatico_so_substitui_a_propria_mensagem() {
+    let salvar = || Comando::DefinirPreferencias(preferencias_padrao());
+    let concluir = |ui: &mut EstadoUi, resultado| {
+        ui.aplicar(Evento::Concluido {
+            comando: salvar(),
+            resultado,
+        });
+    };
+    let mut ui = EstadoUi::new();
+    ui.aplicar(Evento::Servico(Dados::default()));
+    let erro = (TipoMensagem::Erro, "desfazer falhou".to_owned());
+    ui.definir_mensagem(erro.0, erro.1.clone());
+    for _ in 0..2 {
+        ui.iniciar_acao(salvar());
+        assert_eq!(ui.mensagem_visivel(), Some(&erro));
+        concluir(&mut ui, Ok(Desfecho::Feito));
+        assert_eq!(ui.mensagem_visivel(), Some(&erro));
+    }
+
+    ui.limpar_mensagem();
+    ui.iniciar_acao(salvar());
+    concluir(&mut ui, Err("não salvou".into()));
+    assert_eq!(ui.mensagem_visivel().unwrap().1, "não salvou");
+    ui.iniciar_acao(salvar());
+    assert_eq!(ui.mensagem_visivel(), None);
+    concluir(&mut ui, Ok(Desfecho::Feito));
+    assert_eq!(ui.mensagem_visivel().unwrap().1, textos::OK_PREFS);
 }

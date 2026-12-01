@@ -134,6 +134,52 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
         self.salvar()
     }
 
+    /// Tarefas comuns da consulta. `None`: alguma tem intenção aberta e espera
+    /// a recuperação, sem segurar a outra.
+    pub(super) fn executar_tarefas(
+        &mut self,
+        windows: Option<TarefaUsuario>,
+        jogo: Option<nvt_ipc::TarefaJogo>,
+        geracao: u64,
+    ) -> io::Result<Option<Controle>> {
+        let pronto = |e: &Self| e.sessao().trabalho.as_ref().is_some_and(|t| t.pronto);
+        let mut aberto = None;
+        if let Some(t) = windows {
+            self.iniciar(&t.tarefa)?;
+            if !pronto(self) {
+                for acao in t.acoes {
+                    self.executar(acao, &t.tarefa, geracao)?;
+                }
+                if self.tem_intencao(&t.tarefa) {
+                    aberto = self.sessao_mut().trabalho.take();
+                } else if self.concluir_trabalho(&t.tarefa, None)? == Controle::Encerrar {
+                    return Ok(Some(Controle::Encerrar));
+                }
+            }
+        }
+        let mut espera = aberto.is_some();
+        if let Some(t) = jogo {
+            self.iniciar(&t.tarefa)?;
+            if !pronto(self) {
+                for acao in &t.acoes {
+                    self.executar_jogo(acao, &t.tarefa, geracao)?;
+                }
+                if self.tem_intencao_jogo(&t.tarefa) {
+                    espera = true;
+                } else if self.concluir_trabalho(&t.tarefa, None)? == Controle::Encerrar {
+                    return Ok(Some(Controle::Encerrar));
+                }
+            }
+        }
+        if aberto.is_some() {
+            // A tarefa do Windows retoma o trabalho para receber o resultado
+            // da intenção recuperada.
+            self.sessao_mut().trabalho = aberto;
+            self.salvar()?;
+        }
+        Ok((!espera).then_some(Controle::Continuar))
+    }
+
     pub(super) fn executar(
         &mut self,
         acao: AcaoUsuario,
@@ -178,9 +224,8 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte, P: Persistencia> Execuca
         if let Some(i) = indice {
             let d = &mut self.estado.destinos[i];
             let divergiu = d.esperado.as_ref().is_some_and(|v| !iguais(v, &atual));
-            if operacao == Operacao::Snapshot
-                && d.bloquear_snapshot_ate
-                    .is_some_and(|limite| geracao <= limite)
+            if operacao.snapshot()
+                && d.bloquear_snapshot_ate.is_some()
                 && !atingiu(&atual, &d.snapshot)
             {
                 return Ok(resultado(

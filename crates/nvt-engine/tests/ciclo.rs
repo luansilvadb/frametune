@@ -240,7 +240,7 @@ fn restaurar_volta_ao_snapshot() {
 
     let plano = e.plano_restauracao().unwrap().unwrap();
     assert!(!plano.ops.is_empty());
-    assert_eq!(plano.ignoradas.len(), 1);
+    assert!(plano.ignoradas.is_empty(), "só entra o que o app gravou");
     assert!(!e.restaurar(false).unwrap().unwrap().aplicada);
     assert_eq!(d.valor(&wardogs(), id(&e, "dlss_preset")), Some(5));
 

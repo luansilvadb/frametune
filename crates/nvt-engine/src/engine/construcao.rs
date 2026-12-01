@@ -27,13 +27,18 @@ impl<S: DriverStore> Engine<S> {
     }
 
     fn montar(store: S, armazem: Armazem, regras: ConjuntoRegras, base: BaseJogos) -> Self {
-        Self {
+        let mut e = Self {
             store: Guardado::new(store),
             regras,
             base,
             armazem,
             portao: Portao::do_sistema(),
-        }
+        };
+        e.conferir_geridos();
+        e.conciliar();
+        // O que a conciliação resolveu pode ter um valor mais novo da v0.5.0.
+        e.conferir_geridos();
+        e
     }
 
     /// Troca o portão de gravação (fonte de processos injetável; o serviço
@@ -59,6 +64,10 @@ impl<S: DriverStore> Engine<S> {
     /// (com os exes `extras` também vigiados).
     pub(super) fn licenca(&self, extras: &[&str]) -> Resultado<Licenca> {
         self.exigir_gravacao()?;
+        // Nada vai ao driver com o disco devendo o que já aconteceu nele.
+        if self.armazem.nao_gravado() {
+            self.armazem.salvar()?;
+        }
         self.portao
             .verificar(&self.base, extras)
             .map_err(ErroEngine::Adiada)
@@ -109,22 +118,29 @@ impl<S: DriverStore> Engine<S> {
     pub fn definir_preferencias(&mut self, mut prefs: Preferences) -> Resultado<()> {
         self.exigir_gravacao()?;
         prefs.escolhas_usuario.clear();
-        self.armazem.estado.preferencias = prefs;
-        self.armazem.salvar()
+        // Com as de agora, que são as da v0.5.0.
+        self.conferir_cobertos();
+        let antes = std::mem::replace(&mut self.armazem.estado.preferencias, prefs);
+        let r = self.armazem.salvar();
+        if r.is_err() {
+            self.armazem.estado.preferencias = antes;
+        }
+        r
     }
 
     /// Libera uma escolha travada (perfil comparado sem diferenciar
     /// maiúsculas); o próximo ciclo volta a gerir a setting.
     pub fn liberar_travada(&mut self, alvo: &Alvo, setting: &str) -> Resultado<bool> {
         self.exigir_gravacao()?;
-        let antes = self.armazem.estado.travadas.len();
+        let antes = self.armazem.estado.travadas.clone();
         self.armazem
             .estado
             .travadas
             .retain(|t| !(mesmo_alvo(&t.alvo, alvo) && t.setting == setting));
-        let mudou = self.armazem.estado.travadas.len() != antes;
-        if mudou {
-            self.armazem.salvar()?;
+        let mudou = self.armazem.estado.travadas.len() != antes.len();
+        if mudou && let Err(e) = self.armazem.salvar() {
+            self.armazem.estado.travadas = antes;
+            return Err(e);
         }
         Ok(mudou)
     }
@@ -155,7 +171,8 @@ impl<S: DriverStore> Engine<S> {
     }
 
     /// Única porta de gravação de valores do motor: valida contra a lista permitida.
-    /// Não persiste (quem chama decide quando `salvar`).
+    /// Não persiste (quem chama decide quando `salvar`) nem registra a
+    /// proveniência: a gravação avulsa não é desfeita por [`Engine::restaurar`].
     /// Passa pelo portão ([`Engine::pode_gravar`]).
     pub fn gravar_permitido(&mut self, perfil: &ProfileRef, id: u32, valor: u32) -> Resultado<()> {
         let licenca = self.licenca(&[])?;

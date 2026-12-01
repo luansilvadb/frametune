@@ -166,6 +166,7 @@ pub fn codigo_ipc(c: CodigoAviso) -> &'static str {
         CodigoAviso::EstadoRecuperado => ipc::ESTADO_RECUPERADO,
         CodigoAviso::EstadoReiniciado => ipc::ESTADO_REINICIADO,
         CodigoAviso::SnapshotIndisponivel => ipc::SNAPSHOT_INDISPONIVEL,
+        CodigoAviso::ProvenienciaDesconhecida => ipc::PROVENIENCIA_DESCONHECIDA,
         // Ainda sem constante em `nvt_ipc::codigo_aviso`: o texto estável é o
         // do motor (a UI trata código desconhecido pelo nível e pela mensagem).
         CodigoAviso::SnapshotOriginalPerdido => CodigoAviso::SnapshotOriginalPerdido.como_str(),
@@ -230,7 +231,7 @@ pub fn motivo_reversao(origem: &Origem, acao: nvt_ipc::AcaoReversao) -> String {
             "sai do perfil (volta ao predefinido da NVIDIA, se houver)"
         }
         nvt_ipc::AcaoReversao::SoDeixarDeVigiar => {
-            "o driver já está como no original; só deixa de ser vigiada"
+            "nada a desfazer do que o nv-tuner gravou; só deixa de ser vigiada"
         }
     };
     format!("Saiu do plano porque {causa}: {efeito}.")
@@ -331,6 +332,8 @@ pub(crate) fn estado_ipc(
         adiamento: None,
         atualizacao: Default::default(),
         autonomia_pausada: false,
+        motivo_pausa: None,
+        restauracao: None,
     }
 }
 

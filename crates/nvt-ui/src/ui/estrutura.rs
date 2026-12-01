@@ -58,7 +58,8 @@ pub struct Janela {
     pub(super) secao: Secao,
     comandos: Sender<Comando>,
     lateral_recolhida: bool,
-    fechar_mensagem: Option<Task<()>>,
+    /// Temporizador da mensagem atual, com o identificador dela.
+    fechar_mensagem: Option<(u64, Task<()>)>,
     /// Momento da última troca de seção (transição de entrada do conteúdo).
     troca_secao: Option<Instant>,
     /// Salvamento automático das preferências globais, adiado até o usuário
@@ -93,14 +94,10 @@ impl Janela {
                 }
                 minuto = minuto_atual;
                 let vivo = this.update(cx, |j, cx| {
-                    let houve_resultado =
-                        lote.iter().any(|e| matches!(e, Evento::Concluido { .. }));
                     for e in lote {
                         j.ui.aplicar(e);
                     }
-                    if houve_resultado {
-                        j.agendar_fechamento_mensagem(cx);
-                    }
+                    j.agendar_fechamento_mensagem(cx);
                     cx.notify();
                 });
                 if vivo.is_err() {
@@ -131,7 +128,7 @@ impl Janela {
         if !self.ui.pode_executar(&c) {
             return;
         }
-        self.ui.aplicar(Evento::Ocupado(c.clone()));
+        self.ui.iniciar_acao(c.clone());
         let _ = self.comandos.send(c);
         cx.notify();
     }
@@ -167,20 +164,23 @@ impl Janela {
         }));
     }
 
+    /// Agenda o fechamento da mensagem atual, uma vez por mensagem: chamar de
+    /// novo não reinicia o prazo.
     pub(super) fn agendar_fechamento_mensagem(&mut self, cx: &mut Context<Self>) {
-        self.fechar_mensagem = self.ui.mensagem_visivel().map(|(tipo, _)| {
-            let duracao = match tipo {
-                TipoMensagem::Sucesso => Duration::from_secs(3),
-                TipoMensagem::Adiada | TipoMensagem::Erro => Duration::from_secs(6),
-            };
-            cx.spawn(async move |janela, cx| {
-                cx.background_executor().timer(duracao).await;
-                let _ = janela.update(cx, |janela, cx| {
-                    janela.ui.mensagem = None;
-                    cx.notify();
-                });
-            })
+        let Some((id, duracao)) = self.ui.prazo_mensagem() else {
+            return;
+        };
+        if self.fechar_mensagem.as_ref().is_some_and(|(i, _)| *i == id) {
+            return;
+        }
+        let tarefa = cx.spawn(async move |janela, cx| {
+            cx.background_executor().timer(duracao).await;
+            let _ = janela.update(cx, |janela, cx| {
+                janela.ui.fechar_mensagem(id);
+                cx.notify();
+            });
         });
+        self.fechar_mensagem = Some((id, tarefa));
     }
 
     fn mensagem_flutuante(
@@ -189,7 +189,7 @@ impl Janela {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let atual = if let Some(comando) = &self.ui.ocupado {
+        let atual = if let Some(comando) = self.ui.ocupado_visivel() {
             Some(MensagemFlutuante {
                 tipo: None,
                 texto: if *comando == Comando::Reescanear {
@@ -329,7 +329,7 @@ impl Janela {
                             div()
                                 .min_w_0()
                                 .flex_1()
-                                .truncate()
+                                .line_clamp(4)
                                 .opacity(0.35 + 0.65 * mistura)
                                 .child(texto),
                         ),

@@ -122,6 +122,8 @@ pub(super) fn montar_dados<S: DriverStore>(
         adiamento: None,
         atualizacao: Default::default(),
         autonomia_pausada: false,
+        motivo_pausa: None,
+        restauracao: None,
     };
 
     // O modo local só lê o estado compartilhado do driver.

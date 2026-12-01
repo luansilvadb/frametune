@@ -22,11 +22,16 @@ pub enum Resposta {
     Historico {
         entradas: Vec<EntradaHistorico>,
     },
-    /// Resposta de `RestaurarOriginal` (v4).
+    /// Resposta de `RestaurarOriginal` (v4). Concluída (salva e conferida por
+    /// releitura) só com `adiada` e `falha` em `None`.
     Restauracao {
         /// `Some` = jogo aberto: a restauração ficou pendente e roda quando
         /// o jogo fechar (não é erro).
         adiada: Option<Adiamento>,
+        /// `Some` = parcial ou falhou: continua pendente, com novas tentativas
+        /// (v9).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        falha: Option<FalhaRestauracao>,
     },
     /// Resposta de `DefinirPreferencias` e de `DestravarSetting` quando o
     /// pedido foi aceito (gravado no estado), mas a aplicação no driver ficou
@@ -49,6 +54,8 @@ pub enum Resposta {
     },
     /// Resposta de `ObterPartida` (v8).
     Partida(Partida),
+    /// Resposta de `ObterMapa` (v9).
+    Mapa(Box<crate::PaginaMapa>),
     Encerrar,
     Ok,
     Erro {
@@ -120,10 +127,67 @@ pub struct Estado {
     pub adiamento: Option<Adiamento>,
     /// Atualização automática do próprio nv-tuner (v6).
     pub atualizacao: EstadoAtualizacao,
-    /// Ajustes automáticos desligados pelo usuário ("Desfazer tudo") até
-    /// "Voltar a ajustar" (v8). Persistido pelo serviço.
+    /// Ajustes automáticos desligados (v8): por "Desfazer tudo", reset externo
+    /// ou registro do serviço perdido (ver `motivo_pausa`), até religar.
+    /// Persistido pelo serviço.
     #[serde(default)]
     pub autonomia_pausada: bool,
+    /// Por que os ajustes automáticos estão desligados (v9); `Some` se e só se
+    /// `autonomia_pausada`.
+    #[serde(default)]
+    pub motivo_pausa: Option<MotivoPausa>,
+    /// "Desfazer tudo" pedido e ainda não concluído (v9): por jogo aberto
+    /// (`adiamento` com a ação `restaurar_original`) ou por erro (`falha`).
+    #[serde(default)]
+    pub restauracao: Option<RestauracaoPendente>,
+}
+
+/// Por que os ajustes automáticos estão desligados (v9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotivoPausa {
+    /// A pessoa pediu "Desfazer tudo".
+    Desfazer,
+    /// Muitos ajustes voltaram ao padrão juntos sem troca de versão do driver
+    /// (ex.: "Restaurar" no app da NVIDIA): nada foi regravado nem travado.
+    /// `AplicarAgora` reaplica; o serviço retoma sozinho se a leitura seguinte
+    /// mostrar tudo como antes (nada é regravado) ou se a versão nova do driver
+    /// aparecer em até 24 horas (reaplica).
+    ResetExterno,
+    /// O registro do serviço se perdeu e não se sabe se os ajustes estavam
+    /// pausados: nada é gravado no driver até `AplicarAgora`.
+    EstadoPerdido,
+}
+
+/// "Desfazer tudo" pedido e ainda não concluído (v9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestauracaoPendente {
+    /// Desde quando (segundos Unix, UTC).
+    pub desde_unix: u64,
+    /// Última tentativa que falhou; `None` = ainda não falhou.
+    pub falha: Option<FalhaRestauracao>,
+}
+
+/// Tentativa de "Desfazer tudo" que não concluiu (v9). Parcial se
+/// `desfeitos > 0`. Persistida pelo serviço até a restauração concluir.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FalhaRestauracao {
+    /// Ajustes já desfeitos e conferidos desde que o pedido foi feito.
+    pub desfeitos: u32,
+    /// Ajustes que ainda não voltaram; 0 = não deu nem para saber quantos (a
+    /// tentativa falhou antes).
+    pub falhas: u32,
+    /// Motivo, para exibição (o da primeira falha).
+    pub motivo: String,
+    /// Tentativas que já falharam.
+    pub tentativas: u32,
+    /// As tentativas rápidas acabaram: o serviço segue tentando no intervalo de
+    /// verificação, e `AplicarAgora` cancela a restauração e religa.
+    pub esgotada: bool,
+    /// Quando foi (segundos Unix, UTC).
+    pub quando_unix: u64,
 }
 
 /// Estado da atualização automática (v6).
@@ -235,12 +299,12 @@ pub enum AcaoAdiada {
 }
 
 impl Estado {
-    /// A restauração está bloqueada (snapshot original ilegível)? Devolve o
-    /// aviso que explica o motivo.
+    /// A restauração está bloqueada (snapshot original ilegível, sem o registro
+    /// do que o app gravou)? Devolve o aviso que explica o motivo.
     pub fn restauracao_bloqueada(&self) -> Option<&Aviso> {
-        self.avisos
-            .iter()
-            .find(|a| a.codigo == codigo_aviso::SNAPSHOT_INDISPONIVEL)
+        self.avisos.iter().find(|a| {
+            a.codigo == codigo_aviso::SNAPSHOT_INDISPONIVEL && a.nivel == NivelAviso::Erro
+        })
     }
 }
 

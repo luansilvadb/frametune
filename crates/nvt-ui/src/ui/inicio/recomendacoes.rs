@@ -2,7 +2,8 @@
 
 use super::*;
 
-pub(crate) fn recomendacoes(
+pub(in crate::ui) fn recomendacoes(
+    oferta: &Oferta,
     janela: &Janela,
     window: &mut Window,
     cx: &mut Context<Janela>,
@@ -27,7 +28,6 @@ pub(crate) fn recomendacoes(
         .filter(|s| mostra_saude(Some(s)));
     let v = janela.veredito();
     let texto = t::veredito(v);
-    let b = botoes(v, fatos);
     let tema = cx.theme().clone();
     let otimizado_com_pausa = fatos.agente_ausente && *v == Veredito::Otimizado;
     let (icone, cor) = if otimizado_com_pausa {
@@ -39,7 +39,7 @@ pub(crate) fn recomendacoes(
     // A aplicação de recomendações fica junto do resumo dos ajustes.
     let mut acoes = h_flex().gap(px(tema::ESP_3)).items_center().flex_wrap();
     let mut motivo = None;
-    if let Some(a) = b.aplicar {
+    if let Some(a) = oferta.aplicar {
         let desabilitado = match a {
             BotaoAplicar::Habilitado => false,
             BotaoAplicar::Desabilitado(m) => {
@@ -53,12 +53,14 @@ pub(crate) fn recomendacoes(
                 .large()
                 .h(px(tema::ALTURA_BOTAO))
                 .label(t::BOTAO_APLICAR_RECOMENDADAS)
-                .indisponivel(desabilitado || ocupado.is_some())
+                .indisponivel(desabilitado || !oferta.livre)
                 .loading(ocupado == Some(AcaoInicio::AplicarRecomendadas))
-                .on_click(cx.listener(|_, _, _, cx| executar(AcaoInicio::AplicarRecomendadas, cx))),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    executar(AcaoInicio::AplicarRecomendadas, this, cx)
+                })),
         );
     }
-    let tem_acoes = b.aplicar.is_some();
+    let tem_acoes = oferta.aplicar.is_some();
 
     let cor_resultado = |tom: Tom| match tom {
         Tom::Sucesso => tema.success,
@@ -100,7 +102,7 @@ pub(crate) fn recomendacoes(
                 }),
         )
         .when(tem_acoes, |c| c.child(acoes))
-        .when(fatos.agente_ausente && !b.voltar, |c| {
+        .when(fatos.agente_ausente && !oferta.voltar, |c| {
             c.child(
                 h_flex()
                     .items_start()

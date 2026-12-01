@@ -107,6 +107,10 @@ fn todas_requisicoes() -> Vec<Requisicao> {
         },
         Requisicao::ObterPartida { id: 1 },
         Requisicao::ApagarPartidas,
+        Requisicao::ObterMapa { inicio: 0 },
+        Requisicao::ObterMapa {
+            inicio: crate::INICIO_MAPA_MAX,
+        },
         Requisicao::MarcarAtualizacaoVista {
             versao: "1.4.0".into(),
         },
@@ -135,7 +139,8 @@ fn todas_requisicoes() -> Vec<Requisicao> {
             | Requisicao::MarcarInicioVisto { .. }
             | Requisicao::ListarPartidas { .. }
             | Requisicao::ObterPartida { .. }
-            | Requisicao::ApagarPartidas => {}
+            | Requisicao::ApagarPartidas
+            | Requisicao::ObterMapa { .. } => {}
         }
     }
     v
@@ -355,7 +360,12 @@ fn todas_respostas() -> Vec<Resposta> {
             ],
             adiamento: Some(adiamento(AcaoAdiada::TratarDeriva)),
             atualizacao: atualizacao_exemplo(),
-            autonomia_pausada: false,
+            autonomia_pausada: true,
+            motivo_pausa: Some(MotivoPausa::ResetExterno),
+            restauracao: Some(RestauracaoPendente {
+                desde_unix: 1_790_000_000,
+                falha: Some(falha_restauracao()),
+            }),
         }),
         Resposta::Estado(Estado {
             agente: EstadoAgente::default(),
@@ -371,6 +381,8 @@ fn todas_respostas() -> Vec<Resposta> {
             adiamento: None,
             atualizacao: EstadoAtualizacao::default(),
             autonomia_pausada: false,
+            motivo_pausa: None,
+            restauracao: None,
         }),
         Resposta::Plano(Plano {
             sistema: ResumoSistema::default(),
@@ -422,9 +434,17 @@ fn todas_respostas() -> Vec<Resposta> {
             jogos: vec![jogo_exemplo()],
             adiada: None,
         }),
-        Resposta::Restauracao { adiada: None },
+        Resposta::Restauracao {
+            adiada: None,
+            falha: None,
+        },
         Resposta::Restauracao {
             adiada: Some(adiamento(AcaoAdiada::RestaurarOriginal)),
+            falha: None,
+        },
+        Resposta::Restauracao {
+            adiada: None,
+            falha: Some(falha_restauracao()),
         },
         Resposta::Historico {
             entradas: vec![EntradaHistorico {
@@ -477,6 +497,7 @@ fn todas_respostas() -> Vec<Resposta> {
             resumos: vec![crate::saude::testes::partida().resumo],
         },
         Resposta::Partida(crate::saude::testes::partida()),
+        Resposta::Mapa(Box::new(crate::mapa::testes::pagina())),
         Resposta::erro(CodigoErro::RecursoAusente, "ainda não implementado"),
         Resposta::Encerrar,
         Resposta::EstadoAtualizacao(Default::default()),
@@ -496,6 +517,7 @@ fn todas_respostas() -> Vec<Resposta> {
             | Resposta::Saude(_)
             | Resposta::Partidas { .. }
             | Resposta::Partida(_)
+            | Resposta::Mapa(_)
             | Resposta::Encerrar
             | Resposta::Ok
             | Resposta::Erro { .. } => {}
@@ -541,6 +563,53 @@ fn ajustes_exemplo() -> [crate::AjusteUsuario; 4] {
     ]
 }
 
+fn falha_restauracao() -> FalhaRestauracao {
+    FalhaRestauracao {
+        desfeitos: 12,
+        falhas: 3,
+        motivo: "DRS: falha".into(),
+        tentativas: 4,
+        esgotada: true,
+        quando_unix: 1_790_000_700,
+    }
+}
+
+#[test]
+fn formato_json_v9() {
+    use serde_json::{from_value, json, to_value};
+    assert_eq!(
+        to_value(Resposta::Restauracao {
+            adiada: None,
+            falha: Some(falha_restauracao()),
+        })
+        .unwrap(),
+        json!({
+            "tipo": "restauracao", "adiada": null,
+            "falha": {
+                "desfeitos": 12, "falhas": 3, "motivo": "DRS: falha", "tentativas": 4,
+                "esgotada": true, "quando_unix": 1_790_000_700
+            }
+        })
+    );
+    for (m, s) in [
+        (MotivoPausa::Desfazer, "desfazer"),
+        (MotivoPausa::ResetExterno, "reset_externo"),
+        (MotivoPausa::EstadoPerdido, "estado_perdido"),
+    ] {
+        assert_eq!(to_value(m).unwrap(), json!(s));
+        assert_eq!(from_value::<MotivoPausa>(json!(s)).unwrap(), m);
+    }
+    let j = to_value(&todas_respostas()[0]).unwrap();
+    assert_eq!(j["motivo_pausa"], json!("reset_externo"));
+    assert_eq!(j["restauracao"]["falha"]["falhas"], json!(3));
+    let a = Aviso::restauracao_incompleta(&falha_restauracao());
+    assert_eq!(a.codigo, codigo_aviso::RESTAURACAO_INCOMPLETA);
+    assert!(a.mensagem.contains("3 ajuste(s)"), "{}", a.mensagem);
+    let mut extra = to_value(falha_restauracao()).unwrap();
+    extra["extra"] = json!(1);
+    assert!(from_value::<FalhaRestauracao>(extra).is_err());
+}
+
 fn adiamento(acao: AcaoAdiada) -> Adiamento {
     Adiamento {
         processos: vec!["cs2.exe".into(), "EasyAntiCheat_EOS.exe".into()],
@@ -575,7 +644,11 @@ fn formato_json_v4() {
     extra["extra"] = json!(1);
     assert!(from_value::<Adiamento>(extra).is_err());
     assert_eq!(
-        to_value(Resposta::Restauracao { adiada: None }).unwrap(),
+        to_value(Resposta::Restauracao {
+            adiada: None,
+            falha: None
+        })
+        .unwrap(),
         json!({"tipo": "restauracao", "adiada": null})
     );
     let mut sem_lista = adiamento(AcaoAdiada::AplicarPlano);
@@ -637,9 +710,10 @@ fn formato_json_v4() {
 }
 
 #[test]
-fn mensagens_da_v4_a_v7_sao_recusadas() {
+fn mensagens_da_v4_a_v8_sao_recusadas() {
     for (versao, payload) in [
-        (7, &br#"{"versao":7,"corpo":{"tipo":"obter_estado"}}"#[..]),
+        (8, &br#"{"versao":8,"corpo":{"tipo":"obter_estado"}}"#[..]),
+        (7, br#"{"versao":7,"corpo":{"tipo":"obter_estado"}}"#),
         (6, br#"{"versao":6,"corpo":{"tipo":"obter_estado"}}"#),
         (6, br#"{"versao":6,"corpo":{"tipo":"ok"}}"#),
         (6, br#"{"versao":6,"corpo":{"tipo":"formatar_disco"}}"#),
@@ -654,7 +728,7 @@ fn mensagens_da_v4_a_v7_sao_recusadas() {
             decodificar::<Requisicao>(payload),
             Err(crate::ErroIpc::VersaoIncompativel {
                 recebida,
-                esperada: 8
+                esperada: 9
             }) if recebida == versao
         ));
         assert!(matches!(
@@ -863,10 +937,10 @@ fn formato_json_estavel() {
     .unwrap();
     assert_eq!(
         json,
-        r#"{"versao":8,"corpo":{"tipo":"travar_setting","perfil":"WARDOGS","setting":"dlss_preset"}}"#
+        r#"{"versao":9,"corpo":{"tipo":"travar_setting","perfil":"WARDOGS","setting":"dlss_preset"}}"#
     );
     let json = String::from_utf8(codificar(&Resposta::Ok).unwrap()).unwrap();
-    assert_eq!(json, r#"{"versao":8,"corpo":{"tipo":"ok"}}"#);
+    assert_eq!(json, r#"{"versao":9,"corpo":{"tipo":"ok"}}"#);
 }
 
 #[test]

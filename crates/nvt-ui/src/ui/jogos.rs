@@ -226,13 +226,10 @@ pub(super) fn render(
         selecao.mostrar_recomendacoes = !selecao.mostrar_recomendacoes;
         cx.notify();
     });
-    // Com ajustes aplicados (ou pausados) o topo mostra o switch da
-    // otimização; o painel de recomendações só abre por "Otimizar sistema",
-    // então nesse estado fica oculto.
-    let (acao, mostrar_recomendacoes) = match super::inicio::controle_otimizacao(janela, window, cx)
-    {
-        Some(controle) => (controle, false),
-        None => (
+    let oferta = super::inicio::Oferta::da_janela(janela, cx);
+    let acao = match super::inicio::controle_otimizacao(&oferta, janela, window, cx) {
+        Some(controle) => controle,
+        None => {
             // Mesma altura da busca: a barra se lê como uma linha só (Material 3).
             ripple(
                 "onda-otimizar",
@@ -251,9 +248,8 @@ pub(super) fn render(
                 window,
                 cx,
             )
-            .into_any_element(),
-            mostrar_recomendacoes,
-        ),
+            .into_any_element()
+        }
     };
     // Barra de busca do Material 3: pílula solta, sem cartão em volta.
     let barra = div().w_full().child(
@@ -277,13 +273,13 @@ pub(super) fn render(
     );
     let recomendacoes = recolhivel(
         "painel-otimizacao",
-        mostrar_recomendacoes,
+        oferta.painel_aberto(mostrar_recomendacoes),
         window,
         cx,
         |window, cx| {
             div()
                 .pt(px(tema::ESP_3))
-                .child(super::inicio::recomendacoes(janela, window, cx))
+                .child(super::inicio::recomendacoes(&oferta, janela, window, cx))
                 .into_any_element()
         },
     );

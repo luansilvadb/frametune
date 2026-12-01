@@ -12,6 +12,7 @@
 
 pub mod config_jogo;
 mod erro;
+pub mod mapa;
 #[cfg(windows)]
 pub mod pipe;
 pub mod protocolo;
@@ -21,13 +22,14 @@ pub mod usuario;
 
 pub use config_jogo::*;
 pub use erro::ErroIpc;
+pub use mapa::*;
 pub use protocolo::*;
 pub use quadro::{TAMANHO_MAXIMO, codificar, decodificar, enviar, ler_quadro, receber};
 pub use saude::*;
 pub use usuario::*;
 
 /// Versão do protocolo; incrementada a cada mudança incompatível.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// Nome do named pipe usado pelo serviço.
 pub const NOME_PIPE: &str = r"\\.\pipe\nv-tuner";

@@ -13,7 +13,7 @@ use nvt_ipc::{
     TarefaUsuario,
 };
 
-use crate::config_jogo::final_jogo;
+use crate::config_jogo::{acao_comum, final_jogo};
 use crate::estado::{Backup, Destino, Intencao, Operacao, Trabalho};
 use crate::valores::{atingiu, iguais, mouse, mudanca, valido, valores};
 use crate::{EscritaUsuario, Estado, LeituraUsuario, Persistencia, ValorLido};
@@ -24,6 +24,7 @@ mod testes;
 
 mod aplicacao;
 mod consulta;
+mod geracao;
 mod relato;
 mod snapshots;
 
@@ -68,6 +69,10 @@ pub struct Agente<A, T> {
     indisponivel_desde: Option<Instant>,
     /// Primeira observação da instalação ausente, zerada ao vê-la presente.
     ausente_desde: Cell<Option<Instant>>,
+    /// Resultados já relatados da geração pendente.
+    relatados: geracao::Relatados,
+    /// Espera entre tentativas da geração pendente.
+    recuo: Option<geracao::Recuo>,
 }
 
 /// Envelope de outra versão (serviço novo ou antigo no meio de um upgrade):
@@ -97,6 +102,12 @@ fn resultado(
 
 fn confirmado(r: &ResultadoUsuario) -> bool {
     matches!(r.status, StatusMudanca::Aplicada | StatusMudanca::JaNoValor)
+}
+
+/// Resultado que encerra a restauração por geração: voltou, já estava no
+/// original ou ficou travado com um valor que não é do app.
+fn encerrado(r: &ResultadoUsuario) -> bool {
+    confirmado(r) || r.status == StatusMudanca::Travada
 }
 
 /// Mensagem de `--restaurar` bloqueado por arquivo de jogo; os backups ficam.
@@ -130,6 +141,8 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte> Agente<A, T> {
             falhas: 0,
             indisponivel_desde: None,
             ausente_desde: Cell::new(None),
+            relatados: geracao::Relatados::default(),
+            recuo: None,
             #[cfg(windows)]
             jogo: None,
             #[cfg(windows)]
@@ -233,13 +246,18 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte> Agente<A, T> {
             .trabalho
             .as_ref()
             .is_some_and(|t| t.pronto && !t.confirmado);
+        let mesmos_fatos = exec.agente.fatos_enviados.as_ref() == Some(&fatos);
         if !restaurar
             && (agora < exec.agente.retentar_em
                 || (!relato_pendente
                     && agora < exec.agente.proxima_consulta
-                    && exec.agente.fatos_enviados.as_ref() == Some(&fatos)))
+                    && mesmos_fatos
+                    && !exec.portao_mudou()))
         {
             return Ok(Controle::Continuar);
+        }
+        if !mesmos_fatos {
+            exec.reiniciar_recuo();
         }
 
         let sessao = exec.sessao();
@@ -253,12 +271,21 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte> Agente<A, T> {
                 ProgressoTarefa::EmExecucao
             },
         });
-        let geracao_restaurada = sessao.geracao;
-        let resposta = exec.agente.transporte.trocar(&Requisicao::AgenteConsultar {
+        let geracao_alegada = sessao.geracao;
+        let consulta = |geracao_restaurada| Requisicao::AgenteConsultar {
             fatos: fatos.clone(),
-            ultima_tarefa,
+            ultima_tarefa: ultima_tarefa.clone(),
             geracao_restaurada,
-        });
+        };
+        let mut resposta = exec.agente.transporte.trocar(&consulta(geracao_alegada));
+        // O serviço não aceita a geração alegada: ou reiniciou no meio da
+        // confirmação, ou a contagem dele recomeçou. Só o plano diz qual.
+        let alegacao_recusada = geracao_alegada > 0
+            && matches!(&resposta, Ok(Resposta::Erro { codigo, .. })
+                if *codigo == nvt_ipc::CodigoErro::RequisicaoInvalida);
+        if alegacao_recusada {
+            resposta = exec.agente.transporte.trocar(&consulta(0));
+        }
         let incompativel = match &resposta {
             Ok(Resposta::Erro { codigo, .. }) => *codigo == nvt_ipc::CodigoErro::VersaoIncompativel,
             Ok(_) => false,
@@ -285,7 +312,19 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte> Agente<A, T> {
             Resposta::PlanoAgente(plano) => plano,
             _ => return Err(erro("consulta sem plano atual do serviço")),
         };
+        if plano.geracao_restauracao < exec.estado.geracao_vista
+            && (alegacao_recusada || geracao_alegada == 0)
+        {
+            exec.recomecar_geracoes(plano.geracao_restauracao)?;
+        } else if alegacao_recusada && !restaurar {
+            // Serviço reiniciado no meio: voltar a pedir a geração só repete a
+            // confirmação, nada já restaurado é regravado.
+            exec.sessao_mut().geracao = geracao_alegada - 1;
+            exec.salvar()?;
+        }
+        let geracao_restaurada = exec.sessao().geracao;
         exec.validar_plano(&plano)?;
+        exec.conferir_reinicio(plano.revisao);
         exec.vigiados = Some(plano.processos_vigiados);
         exec.estado.geracao_vista = plano.geracao_restauracao;
         exec.sessao_mut().revisao = plano.revisao;
@@ -304,91 +343,53 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte> Agente<A, T> {
         if restaurar {
             let resultados = exec.restaurar_snapshot(None, None)?;
             let jogo = exec.restaurar_jogo(None, None)?;
-            if let Some(r) = resultados.values().find(|r| !confirmado(r)) {
-                return Ok(Controle::Bloqueado(format!(
-                    "{:?}: {}",
-                    r.destino,
-                    r.detalhe.as_deref().unwrap_or("restauração pendente")
-                )));
-            }
-            return Ok(jogo
-                .iter()
-                .find(|r| !final_jogo(r))
-                .map_or(Controle::Restaurado, |r| {
-                    Controle::Bloqueado(bloqueio_jogo(r))
-                }));
+            // Tudo o que podia voltar já voltou; o motivo lista o que faltou.
+            let faltou: Vec<_> = resultados
+                .values()
+                .filter(|r| !confirmado(r))
+                .map(|r| {
+                    let detalhe = r.detalhe.as_deref().unwrap_or("restauração pendente");
+                    format!("{:?}: {detalhe}", r.destino)
+                })
+                .chain(jogo.iter().filter(|r| !final_jogo(r)).map(bloqueio_jogo))
+                .collect();
+            return Ok(if faltou.is_empty() {
+                Controle::Restaurado
+            } else {
+                Controle::Bloqueado(faltou.join("; "))
+            });
         }
 
         if exec.enviar_pendente(tarefa.as_ref())? == Controle::Encerrar {
             return Ok(Controle::Encerrar);
         }
-        let ref_restauracao = tarefa
-            .as_ref()
-            .filter(|t| t.acoes.contains(&AcaoUsuario::RestaurarSnapshot))
-            .map(|t| &t.tarefa);
         if nova_geracao {
-            if let Some(referencia) = ref_restauracao {
-                exec.iniciar(referencia)?;
-            }
-            let resultados =
-                exec.restaurar_snapshot(Some(plano.geracao_restauracao), ref_restauracao)?;
-            let jogo = exec.restaurar_jogo(Some(plano.geracao_restauracao), ref_restauracao)?;
-            if resultados.values().all(confirmado) && jogo.iter().all(final_jogo) {
-                if ref_restauracao.is_some() {
-                    let trabalho = exec
-                        .sessao_mut()
-                        .trabalho
-                        .as_mut()
-                        .expect("tarefa iniciada");
-                    if !trabalho.pronto
-                        && trabalho.resultados.iter().all(confirmado)
-                        && trabalho.resultados_jogo.iter().all(final_jogo)
-                    {
-                        trabalho.geracao_concluida = Some(plano.geracao_restauracao);
-                    }
-                } else {
-                    exec.sessao_mut().geracao = plano.geracao_restauracao;
-                    exec.salvar()?;
-                }
-            } else if ref_restauracao.is_none() {
-                // Sem tarefa de restauração para relatar. A consulta seguinte tenta novamente.
-                exec.agente.proxima_consulta = agora + Duration::from_secs(5);
+            if relato_pendente && tarefa.is_none() && plano.tarefa_jogo.is_none() {
+                // Com relato pendente o serviço não oferece tarefas: restaurar
+                // agora concluiria a geração sem a tarefa que ele espera.
                 exec.agente.fatos_enviados = Some(fatos);
+                exec.agente.proxima_consulta = agora + Duration::from_secs(2);
                 return Ok(Controle::Continuar);
             }
+            let jogo = plano.tarefa_jogo.as_ref();
+            let r = exec.restaurar_geracao(plano.geracao_restauracao, tarefa, jogo, agora)?;
+            exec.agente.fatos_enviados = Some(fatos);
+            return Ok(r);
         }
+        exec.agente.recuo = None;
 
-        // A tarefa de jogo corre junto da tarefa Windows de mesma referência ou,
-        // sem tarefa Windows, sozinha; com referências diferentes, espera a seguinte.
-        let referencia = tarefa
-            .as_ref()
-            .map(|t| t.tarefa)
-            .or(plano.tarefa_jogo.as_ref().map(|t| t.tarefa));
-        let tarefa_jogo = plano.tarefa_jogo.filter(|t| Some(t.tarefa) == referencia);
-        if let Some(referencia) = referencia {
-            let geracao_ok = exec.sessao().geracao == plano.geracao_restauracao;
-            if (geracao_ok && !nova_geracao) || ref_restauracao.is_some() {
-                exec.iniciar(&referencia)?;
-                if !exec.sessao().trabalho.as_ref().is_some_and(|t| t.pronto) {
-                    for acao in tarefa.into_iter().flat_map(|t| t.acoes) {
-                        exec.executar(acao, &referencia, plano.geracao_restauracao)?;
-                    }
-                    for acao in tarefa_jogo.iter().flat_map(|t| &t.acoes) {
-                        exec.executar_jogo(acao, &referencia, plano.geracao_restauracao)?;
-                    }
-                    if exec.tem_intencao(&referencia) || exec.tem_intencao_jogo(&referencia) {
+        // Cada tarefa é relatada com a própria referência e nenhuma espera o
+        // sucesso da outra.
+        if tarefa.is_some() || plano.tarefa_jogo.is_some() {
+            if exec.sessao().geracao == plano.geracao_restauracao {
+                let (windows, jogo) = (tarefa, plano.tarefa_jogo);
+                match exec.executar_tarefas(windows, jogo, plano.geracao_restauracao)? {
+                    Some(Controle::Encerrar) => return Ok(Controle::Encerrar),
+                    Some(_) => {}
+                    None => {
                         exec.agente.fatos_enviados = Some(fatos);
                         exec.agente.proxima_consulta = agora + Duration::from_secs(5);
                         return Ok(Controle::Continuar);
-                    }
-                    exec.sessao_mut()
-                        .trabalho
-                        .as_mut()
-                        .expect("tarefa iniciada")
-                        .pronto = true;
-                    exec.salvar()?;
-                    if exec.enviar_pendente(None)? == Controle::Encerrar {
-                        return Ok(Controle::Encerrar);
                     }
                 }
             }
@@ -398,9 +399,7 @@ impl<A: LeituraUsuario + EscritaUsuario, T: Transporte> Agente<A, T> {
         }
 
         exec.agente.fatos_enviados = Some(fatos);
-        // Uma geração confirmada e resultados pendentes aparecem na próxima consulta.
-        exec.agente.proxima_consulta =
-            agora + Duration::from_secs(if nova_geracao { 2 } else { 60 });
+        exec.agente.proxima_consulta = agora + Duration::from_secs(60);
         Ok(Controle::Continuar)
     }
 }

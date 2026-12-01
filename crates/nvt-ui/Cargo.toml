@@ -22,6 +22,9 @@ serde_json.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Services", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+[dev-dependencies]
+toml.workspace = true
+
 [build-dependencies]
 embed-resource.workspace = true
 

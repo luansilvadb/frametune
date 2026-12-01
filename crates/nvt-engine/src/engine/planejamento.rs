@@ -14,6 +14,14 @@ fn chave_perfil(p: &ProfileRef) -> Option<String> {
     }
 }
 
+/// Perfil de jogo com erro nesta aplicação?
+fn perfil_falho(falhos: &BTreeSet<String>, p: &ProfileRef) -> bool {
+    match p {
+        ProfileRef::Base => false,
+        ProfileRef::Named(n) => falhos.contains(&n.to_lowercase()),
+    }
+}
+
 /// Índice (perfil -> id -> valor) do snapshot original seguido dos perfis
 /// adicionais; em repetição vale a primeira entrada, como na busca linear.
 type IndiceOriginal<'a> = HashMap<Option<String>, HashMap<u32, &'a SettingValue>>;
@@ -250,10 +258,26 @@ impl<S: DriverStore> Engine<S> {
         // O valor de antes da gestão (registrado na primeira gravação do app)
         // vale mais que o snapshot inicial: o usuário pode ter mudado a
         // setting depois do snapshot e antes de o app passar a geri-la.
-        let original = match e.antes_da_gestao {
-            Some(ValorAntes::Valor(v)) => Original::Valor(SettingValue::Dword(v)),
-            Some(ValorAntes::Inexistente) => Original::Ausente,
-            None => self.original_de(&e.perfil, e.id, indice),
+        let prov = &self.armazem.proveniencia;
+        let original = match prov.entrada(&e.perfil, e.id) {
+            // Mudada depois por outra pessoa: fica como está.
+            Some(p)
+                if p.gravados.is_empty()
+                    || (propria.is_some() && !p.valor_do_app(lido.as_ref())) =>
+            {
+                Original::Desconhecido
+            }
+            Some(p) => match &p.original {
+                ValorOriginal::Valor(v) => Original::Valor(v.clone()),
+                ValorOriginal::Inexistente => Original::Ausente,
+            },
+            // Só adotada (já estava no valor do plano): o app nunca a gravou.
+            None if !prov.desconhecida => Original::Desconhecido,
+            None => match e.antes_da_gestao {
+                Some(ValorAntes::Valor(v)) => Original::Valor(SettingValue::Dword(v)),
+                Some(ValorAntes::Inexistente) => Original::Ausente,
+                None => self.original_de(&e.perfil, e.id, indice),
+            },
         };
         let acao = match original {
             Original::Desconhecido => AcaoReversao::SoDeixarDeVigiar,
@@ -279,7 +303,7 @@ impl<S: DriverStore> Engine<S> {
     /// senão vale o snapshot original (ou o original do perfil adicional).
     /// O índice é montado na primeira consulta e reaproveitado no resto do
     /// planejamento.
-    fn original_de<'a>(
+    pub(super) fn original_de<'a>(
         &'a self,
         perfil: &ProfileRef,
         id: u32,
@@ -363,6 +387,7 @@ impl<S: DriverStore> Engine<S> {
             return Ok(rel);
         }
         self.exigir_gravacao()?;
+        self.conferir_legado(diff);
         for m in &diff.mudancas {
             self.validar(m.mudanca.id, Some(m.mudanca.valor))?;
         }
@@ -375,19 +400,36 @@ impl<S: DriverStore> Engine<S> {
         let agora = agora_iso();
         // Perfis de jogo com erro nesta aplicação: o resto deles é pulado.
         let mut falhos: BTreeSet<String> = BTreeSet::new();
-        let falho = |f: &BTreeSet<String>, p: &ProfileRef| match p {
-            ProfileRef::Base => false,
-            ProfileRef::Named(n) => f.contains(&n.to_lowercase()),
-        };
+        // Write-ahead: uma queda depois de o driver salvar não pode deixar um
+        // perfil criado pelo app parecendo de outra pessoa.
+        let mut novos: BTreeSet<String> = BTreeSet::new();
+        for c in &diff.criar {
+            if !self.armazem.estado.criado_pelo_app(&c.nome) {
+                self.armazem.estado.perfis_criados.push(c.clone());
+                novos.insert(c.nome.to_lowercase());
+            }
+        }
+        if !novos.is_empty()
+            && let Err(e) = self.armazem.salvar()
+        {
+            self.armazem
+                .estado
+                .perfis_criados
+                .retain(|p| !novos.contains(&p.nome.to_lowercase()));
+            return Err(e);
+        }
         for c in &diff.criar {
             if let Err(e) = self.criar_perfil_e_app(&licenca, c) {
                 rel.erros
                     .push(format!("criação do perfil “{}” falhou: {e}", c.nome));
                 falhos.insert(c.nome.to_lowercase());
+                if novos.contains(&c.nome.to_lowercase()) {
+                    self.armazem
+                        .estado
+                        .perfis_criados
+                        .retain(|p| p.nome != c.nome);
+                }
                 continue;
-            }
-            if !self.armazem.estado.criado_pelo_app(&c.nome) {
-                self.armazem.estado.perfis_criados.push(c.clone());
             }
             self.registrar(RegistroHistorico {
                 data: agora.clone(),
@@ -405,60 +447,64 @@ impl<S: DriverStore> Engine<S> {
             rel.perfis_criados.push(c.clone());
         }
 
-        // Valor de antes da gestão, lido antes da primeira gravação do app em
-        // cada (perfil, setting) ainda não gerida.
-        let antes_da_gestao: Vec<Option<ValorAntes>> = diff
-            .mudancas
-            .iter()
-            .map(|m| self.valor_antes_da_gestao(&m.perfil, m.mudanca.id))
-            .collect();
-        for m in &diff.mudancas {
-            if falho(&falhos, &m.perfil) {
-                continue;
+        let antes = self.armazem.proveniencia.clone();
+        let gravado = self.gravar_diff(&licenca, diff, &mut falhos, &mut rel);
+        let revertidas = match gravado {
+            Ok(r) => r,
+            Err(e) => {
+                // O driver não salvou nada: as intenções deixam de valer (se
+                // não der para gravar isso, a conciliação as descarta).
+                self.armazem.proveniencia = antes;
+                let _ = self.armazem.salvar_proveniencia();
+                return Err(e);
             }
-            let gravado = self.gravar_com(&licenca, &m.perfil, m.mudanca.id, m.mudanca.valor);
-            let n = nome_perfil(&m.perfil);
-            let msg =
-                |e: &ErroEngine| format!("gravação de {} em “{n}” falhou: {e}", m.mudanca.setting);
-            if isolar(&m.perfil, gravado, &mut rel.erros, msg)?.is_none() {
-                falhos.insert(n.to_lowercase());
-            }
-        }
-        let mut revertidas: Vec<&Reversao> = Vec::new();
-        for r in &diff.reverter {
-            let e = &r.esperado;
-            if falho(&falhos, &e.perfil) {
-                continue;
-            }
-            let feito = match &r.acao {
-                AcaoReversao::Gravar(v) => self.gravar_valor_original(&licenca, &e.perfil, e.id, v),
-                AcaoReversao::Remover { predefinido_valido } => {
-                    self.remover_permitido(&licenca, &e.perfil, e.id, *predefinido_valido)
-                }
-                AcaoReversao::SoDeixarDeVigiar => Ok(()),
-            };
-            let msg = |err: &ErroEngine| {
-                format!(
-                    "reversão de {} em “{}” falhou: {err}",
-                    e.setting,
-                    nome_perfil(&e.perfil)
-                )
-            };
-            if isolar(&e.perfil, feito, &mut rel.erros, msg)?.is_some() {
-                revertidas.push(r);
-            }
-        }
-        self.store.escrita(&licenca).salvar()?;
+        };
+        self.salvar_driver(&licenca)?;
         rel.aplicada = true;
 
         for r in revertidas {
             let e = &r.esperado;
+            let (lido, sumiu) = match self.store.ler_setting(&e.perfil, e.id) {
+                Ok(s) => (s, false),
+                Err(err) if perfil_ausente(&err) => (None, true),
+                // Sem conferir, não conta como revertida.
+                Err(err) => {
+                    rel.erros.push(format!(
+                        "releitura de {} em “{}” falhou: {err}",
+                        e.setting,
+                        nome_perfil(&e.perfil)
+                    ));
+                    continue;
+                }
+            };
+            let voltou = self
+                .armazem
+                .proveniencia
+                .entrada(&e.perfil, e.id)
+                .is_none_or(|p| p.original.confere(lido.as_ref()));
+            if r.acao != AcaoReversao::SoDeixarDeVigiar && !voltou {
+                // Não voltou de fato: continua vigiada e com o original.
+                self.armazem
+                    .proveniencia
+                    .marcar_revertendo(&e.perfil, e.id, false);
+                rel.erros.push(format!(
+                    "reversão de {} em “{}” não conferiu na releitura",
+                    e.setting,
+                    nome_perfil(&e.perfil)
+                ));
+                continue;
+            }
             self.armazem.estado.remover_esperado(&e.perfil, e.id);
+            if voltou || sumiu {
+                self.armazem.proveniencia.remover(&e.perfil, e.id);
+            } else {
+                self.armazem.proveniencia.assumida(&e.perfil, e.id);
+            }
             rel.revertidas.push(e.clone());
             if r.acao == AcaoReversao::SoDeixarDeVigiar {
                 continue;
             }
-            let depois = self.ler_u32(&e.perfil, e.id).unwrap_or(None);
+            let depois = lido.and_then(|s| s.value.as_u32());
             self.registrar(RegistroHistorico {
                 data: agora.clone(),
                 perfil: nome_perfil(&e.perfil),
@@ -469,14 +515,15 @@ impl<S: DriverStore> Engine<S> {
                 origem: OrigemRegistro::Plano {
                     origem: e.origem.clone(),
                 },
-                motivo: "saiu do plano (preferência, teto de qualidade ou regra): \
-                         revertida ao valor original"
-                    .into(),
+                motivo: format!(
+                    "{MOTIVO_SAIU_DO_PLANO} (preferência, teto de qualidade ou regra): \
+                     revertida ao valor original"
+                ),
             });
         }
 
-        for (m, antes) in diff.mudancas.iter().zip(&antes_da_gestao) {
-            if falho(&falhos, &m.perfil) {
+        for m in &diff.mudancas {
+            if perfil_falho(&falhos, &m.perfil) {
                 continue;
             }
             let msg = |e: &ErroEngine| {
@@ -491,7 +538,11 @@ impl<S: DriverStore> Engine<S> {
                 continue;
             };
             if lido == Some(m.mudanca.valor) {
-                self.armazem.estado.registrar_esperado(m.esperado(*antes));
+                self.armazem
+                    .proveniencia
+                    .confirmar(&m.perfil, m.mudanca.id, m.mudanca.valor);
+                let antes = self.valor_antes_da_gestao(&m.perfil, m.mudanca.id);
+                self.armazem.estado.registrar_esperado(m.esperado(antes));
                 self.registrar(RegistroHistorico {
                     data: agora.clone(),
                     perfil: nome_perfil(&m.perfil),
@@ -506,31 +557,169 @@ impl<S: DriverStore> Engine<S> {
                 });
                 rel.verificadas.push(m.clone());
             } else {
+                self.gravacao_divergente(&m.perfil, m.mudanca.id);
                 rel.falhas.push((m.clone(), lido));
             }
         }
-        // Conformes também passam a ser vigiadas pela detecção de deriva.
-        for m in &diff.conformes {
-            if falho(&falhos, &m.perfil) {
-                continue;
-            }
-            let antes_da_gestao = self.valor_antes_da_gestao(&m.perfil, m.mudanca.id);
-            self.armazem
-                .estado
-                .registrar_esperado(m.esperado(antes_da_gestao));
-        }
+        self.registrar_conformes(diff, &falhos);
         self.armazem.estado.driver_visto = Some(self.store.versao_driver()?.raw);
         self.armazem.salvar()?;
         Ok(rel)
     }
 
+    /// Conformes também passam a ser vigiadas pela detecção de deriva.
+    fn registrar_conformes(&mut self, diff: &Diff, falhos: &BTreeSet<String>) {
+        for m in &diff.conformes {
+            if perfil_falho(falhos, &m.perfil) {
+                continue;
+            }
+            let antes_da_gestao = self.valor_antes_da_gestao(&m.perfil, m.mudanca.id);
+            self.confirmar_conforme(m);
+            self.armazem
+                .estado
+                .registrar_esperado(m.esperado(antes_da_gestao));
+        }
+    }
+
+    /// Com o diff vazio, só passa a vigiar o que já está no valor do plano.
+    /// Não toca no driver.
+    pub fn vigiar_conformes(&mut self, diff: &Diff) -> Resultado<()> {
+        self.exigir_gravacao()?;
+        self.conferir_legado(diff);
+        let estado = self.armazem.estado.clone();
+        let proveniencia = self.armazem.proveniencia.clone();
+        self.registrar_conformes(diff, &BTreeSet::new());
+        self.lembrar_driver();
+        if self.armazem.estado != estado || self.armazem.proveniencia != proveniencia {
+            self.armazem.salvar()?;
+        }
+        Ok(())
+    }
+
+    /// Registra as intenções na proveniência (write-ahead) e faz as gravações e
+    /// reversões do diff na sessão, sem salvar no driver. Perfil de jogo com
+    /// erro entra em `falhos`; erro no global é devolvido.
+    fn gravar_diff<'d>(
+        &mut self,
+        licenca: &Licenca,
+        diff: &'d Diff,
+        falhos: &mut BTreeSet<String>,
+        rel: &mut Aplicacao,
+    ) -> Resultado<Vec<&'d Reversao>> {
+        // O original e o valor que vai ser gravado em cada (perfil, setting),
+        // e o que vai voltar ao original. `None` = sem intenção registrada.
+        let mut previstas: Vec<Option<Option<EntradaProveniencia>>> =
+            Vec::with_capacity(diff.mudancas.len());
+        for m in &diff.mudancas {
+            let n = nome_perfil(&m.perfil);
+            if perfil_falho(falhos, &m.perfil) {
+                previstas.push(None);
+                continue;
+            }
+            let lido = self.vai_gravar(&m.esperado(None));
+            let msg =
+                |e: &ErroEngine| format!("leitura de {} em “{n}” falhou: {e}", m.mudanca.setting);
+            let prevista = isolar(&m.perfil, lido, &mut rel.erros, msg)?;
+            if prevista.is_none() {
+                falhos.insert(n.to_lowercase());
+            }
+            previstas.push(prevista);
+        }
+        for r in &diff.reverter {
+            let e = &r.esperado;
+            if r.acao != AcaoReversao::SoDeixarDeVigiar && !perfil_falho(falhos, &e.perfil) {
+                self.armazem
+                    .proveniencia
+                    .marcar_revertendo(&e.perfil, e.id, true);
+            }
+        }
+        self.armazem.salvar_proveniencia()?;
+
+        for (m, prevista) in diff.mudancas.iter().zip(previstas) {
+            let (perfil, id) = (&m.perfil, m.mudanca.id);
+            let n = nome_perfil(perfil);
+            if !perfil_falho(falhos, perfil) {
+                let gravado = self.gravar_com(licenca, perfil, id, m.mudanca.valor);
+                let msg = |e: &ErroEngine| {
+                    format!("gravação de {} em “{n}” falhou: {e}", m.mudanca.setting)
+                };
+                if isolar(perfil, gravado, &mut rel.erros, msg)?.is_some() {
+                    continue;
+                }
+                falhos.insert(n.to_lowercase());
+            }
+            // Não foi gravada: a intenção deixa de valer.
+            if let Some(antes) = prevista {
+                self.armazem.proveniencia.repor(perfil, id, antes);
+            }
+        }
+        let mut revertidas: Vec<&Reversao> = Vec::new();
+        for r in &diff.reverter {
+            let e = &r.esperado;
+            if perfil_falho(falhos, &e.perfil) {
+                self.armazem
+                    .proveniencia
+                    .marcar_revertendo(&e.perfil, e.id, false);
+                continue;
+            }
+            let feito = match &r.acao {
+                AcaoReversao::Gravar(v) => self.gravar_valor_original(licenca, &e.perfil, e.id, v),
+                AcaoReversao::Remover { predefinido_valido } => {
+                    self.remover_permitido(licenca, &e.perfil, e.id, *predefinido_valido)
+                }
+                AcaoReversao::SoDeixarDeVigiar => Ok(()),
+            };
+            let msg = |err: &ErroEngine| {
+                format!(
+                    "reversão de {} em “{}” falhou: {err}",
+                    e.setting,
+                    nome_perfil(&e.perfil)
+                )
+            };
+            if isolar(&e.perfil, feito, &mut rel.erros, msg)?.is_some() {
+                revertidas.push(r);
+            } else {
+                self.armazem
+                    .proveniencia
+                    .marcar_revertendo(&e.perfil, e.id, false);
+            }
+        }
+        Ok(revertidas)
+    }
+
+    /// Conforme com um valor do app ainda não confirmado (queda entre o driver
+    /// salvar e o estado ser gravado): está confirmado.
+    fn confirmar_conforme(&mut self, m: &MudancaPlanejada) {
+        let (perfil, id) = (&m.perfil, m.mudanca.id);
+        let valor = m.mudanca.valor;
+        let Some(p) = self.armazem.proveniencia.entrada(perfil, id) else {
+            return;
+        };
+        // Já confirmado, ou o plano leu um valor que não é do app: sem reler.
+        if (p.gravados == [valor] && !p.a_conciliar()) || !p.gravados.contains(&valor) {
+            return;
+        }
+        if let Ok(lido) = self.store.ler_setting(perfil, id)
+            && p.valor_do_app(lido.as_ref())
+        {
+            self.armazem.proveniencia.confirmar(perfil, id, valor);
+        }
+    }
+
     /// Valor de (perfil, id) imediatamente antes de o app passar a geri-la.
+    /// Já gravada pelo app: o original da [`crate::Proveniencia`].
     /// Já gerida: o registrado ([`Estado::registrar_esperado`] o preserva).
-    /// Perfil criado pelo app ou inexistente: [`ValorAntes::Inexistente`].
+    /// Perfil inexistente (ou criado pelo app, com a proveniência
+    /// desconhecida): [`ValorAntes::Inexistente`].
     /// Valor próprio do perfil: [`ValorAntes::Valor`]; herdado, predefinido
     /// ou padrão do driver: [`ValorAntes::Inexistente`]. Erro de leitura ou
     /// valor que não é DWORD: `None` (a reversão usa o snapshot).
     fn valor_antes_da_gestao(&self, perfil: &ProfileRef, id: u32) -> Option<ValorAntes> {
+        if let Some(p) = self.armazem.proveniencia.entrada(perfil, id)
+            && !p.gravados.is_empty()
+        {
+            return p.original.antes_da_gestao();
+        }
         if let Some(e) = self
             .armazem
             .estado
@@ -541,6 +730,7 @@ impl<S: DriverStore> Engine<S> {
             return e.antes_da_gestao;
         }
         if let ProfileRef::Named(n) = perfil
+            && self.armazem.proveniencia.desconhecida
             && self.armazem.estado.criado_pelo_app(n)
         {
             return Some(ValorAntes::Inexistente);
@@ -575,6 +765,9 @@ impl<S: DriverStore> Engine<S> {
     fn garantir_snapshot(&mut self, diff: &Diff, exes: &[&str]) -> Resultado<bool> {
         if self.armazem.snapshot_original().is_none() {
             let snap = self.store.capturar(exes)?;
+            // Antes do snapshot: com ele e sem registro, uma queda aqui faria
+            // parecer que o app já gravou algo e o registro se perdeu.
+            self.armazem.salvar_proveniencia()?;
             return self.armazem.guardar_snapshot_original(snap);
         }
         let mut mudou = false;

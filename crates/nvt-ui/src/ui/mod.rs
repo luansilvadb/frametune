@@ -8,5 +8,7 @@ mod jogos;
 mod movimento;
 #[cfg(feature = "medicao-partidas")]
 mod partidas;
+#[cfg(test)]
+mod travas;
 
 pub use estrutura::{Janela, Secao};

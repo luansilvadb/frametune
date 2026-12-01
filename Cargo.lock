@@ -4624,11 +4624,14 @@ dependencies = [
  "clap",
  "embed-resource",
  "minisign",
+ "nvt-agente",
  "nvt-atualizacao",
  "nvt-core",
+ "nvt-detect",
  "nvt-drs",
  "nvt-engine",
  "nvt-ipc",
+ "nvt-jogocfg",
  "nvt-manutencao",
  "nvt-medicao",
  "nvt-windows",
@@ -4653,6 +4656,7 @@ dependencies = [
  "nvt-engine",
  "nvt-ipc",
  "serde_json",
+ "toml 1.2.3+spec-1.1.0",
  "windows-sys 0.61.2",
 ]
 
