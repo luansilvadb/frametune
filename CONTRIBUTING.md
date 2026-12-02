@@ -203,7 +203,7 @@ próxima vez que o app for aberto.
      - Item com uma frase de até 15 palavras.
        Assunto de commit com até 50 caracteres.
      - Diga o que mudou, não o porquê nem o como.
-     - Números de medição ficam no doc de `regras/`, linkado pelo item.
+     - Sem números de medição nem links para eles. O detalhe fica em `regras/`.
      - Sem negrito, rótulo com dois-pontos, parênteses explicativos,
        ponto-e-vírgula ou listas longas.
      - Sem subtítulos: uma lista só por versão, cada item claro sozinho.

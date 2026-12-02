@@ -9,21 +9,21 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 - O simulador de medição roda em DirectX 11, DirectX 12 e Vulkan.
 - O veredito da medição prioriza frametime estável, depois latência e FPS.
-- Seis settings DRS globais ficam de fora, sem ganho de frametime nas [medições](https://github.com/luansilvadb/nv-tuner/blob/v0.9.1/regras/candidatos-drs.md).
-- P-State 0 forçado fica de fora pelo consumo extra, conforme as [medições](https://github.com/luansilvadb/nv-tuner/blob/v0.9.1/regras/candidatos-atlas.md).
+- Seis settings DRS globais ficam de fora, sem ganho de frametime.
+- P-State 0 forçado fica de fora pelo consumo extra.
 
 ## [0.9.0] - 2026-12-02
 
-- Filtragem de textura em alto desempenho entra no perfil global, com ganho nas [medições](https://github.com/luansilvadb/nv-tuner/blob/v0.9.0/regras/candidatos-atlas.md).
+- Filtragem de textura em alto desempenho entra no perfil global, com ganho medido.
 - Nova medição automática dos candidatos com simulador 3D, só para desenvolvimento.
 - O modo Ultra de baixa latência agora limita a fila a 1 frame.
-- Energia em desempenho máximo e shader cache ilimitado ficam de fora, sem ganho nas [medições](https://github.com/luansilvadb/nv-tuner/blob/v0.9.0/regras/candidatos-atlas.md).
+- Energia em desempenho máximo e shader cache ilimitado ficam de fora, sem ganho medido.
 
 ## [0.8.0] - 2026-12-02
 
 - O app põe o monitor principal no maior Hz e em RGB completo.
 - Desfazer tudo também volta o Hz e a faixa RGB.
-- Os [candidatos do guia do AtlasOS](https://github.com/luansilvadb/nv-tuner/blob/v0.8.0/regras/candidatos-atlas.md) aguardam medição.
+- Os candidatos do guia do AtlasOS aguardam medição.
 - O nv-tuner passa a ser a pós-configuração NVIDIA do AtlasOS, sem exigi-lo.
 - A tarefa do logon aplica só o driver.
 - A escolha de perfil de qualidade saiu e toda regra estável passa a valer.
