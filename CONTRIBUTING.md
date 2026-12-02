@@ -30,6 +30,24 @@ Resumo:
 
 ## Código
 
+Requer Rust stable (MSVC), Windows SDK para a interface e .NET SDK 8+ para o
+MSI (`instalador\build-msi.ps1`, saída em `target\dist\`).
+
+O app é um executável só, `nv-tuner.exe`:
+
+| Módulo | Papel |
+|---|---|
+| `nucleo` | Settings, regras, preferências e avaliador |
+| `deteccao` | GPU e jogos instalados, só leitura |
+| `motor` | Plano, gravação conferida e Desfazer tudo |
+| `atualizacao` | Atualização assinada, conferida ao abrir |
+| `app` | Junta tudo para a janela e o `--aplicar` |
+| `janela` | Interface em GPUI |
+
+Outros crates: `nvt-drs` (NVAPI DRS), `nvt-atualizacao` (verificador do
+manifesto), `nvt-assinar` (assinatura das releases), `nvt-sim` e `nvt-medir`
+(medição). O estado fica em `%ProgramData%\nv-tuner\nv-tuner.json`.
+
 Antes de abrir o PR, rode (o CI roda o mesmo):
 
 ```powershell
