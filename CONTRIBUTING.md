@@ -206,7 +206,7 @@ próxima vez que o app for aberto.
      - Números de medição ficam no doc de `regras/`, linkado pelo item.
      - Sem negrito, rótulo com dois-pontos, parênteses explicativos,
        ponto-e-vírgula ou listas longas.
-     - Subtítulos: Adicionado, Alterado, Removido, Corrigido, Descartado.
+     - Sem subtítulos: uma lista só por versão, cada item claro sozinho.
    - Imagens: use URL `raw.githubusercontent.com/.../vX.Y.Z/...` da própria tag.
    - Sem a seção `## [X.Y.Z]`, o workflow falha antes de criar a release.
 2. **Versão.** Suba `version` em `[workspace.package]` do `Cargo.toml` para
