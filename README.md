@@ -26,11 +26,3 @@ Windows 10/11 x64, GPU NVIDIA e conta de administrador.
 3. Abra o nv-tuner pelo Menu Iniciar.
 
 Use Desfazer tudo antes de desinstalar. Quem vem da v0.5 ou anterior deve fazer isso na versão antiga.
-
-## Desenvolvimento
-
-```powershell
-cargo test --workspace
-```
-
-Arquitetura, regras e lançamento estão no [CONTRIBUTING.md](CONTRIBUTING.md).
