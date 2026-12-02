@@ -68,7 +68,7 @@ SOFTWARE.
    (Longbridge) — licença Apache License 2.0
    https://github.com/zed-industries/zed
    https://github.com/longbridge/gpui-component
-   Uso: framework de interface do nvt-ui, ligado estaticamente ao executável.
+   Uso: framework de interface do nv-tuner, ligado estaticamente ao executável.
 ------------------------------------------------------------------------------
 
 Copyright 2022-2026 Zed Industries, Inc.

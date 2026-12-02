@@ -1,5 +1,5 @@
 // Recurso Win32 comum aos executáveis (ícone ID 1 + VERSIONINFO), incluído
-// pelos build.rs de nvt-ui e nvt-service com `include!`. Requer a
+// pelo build.rs do nv-tuner com `include!`. Requer a
 // build-dependency `embed-resource`.
 
 /// Gera o .rc em OUT_DIR e o vincula aos binários do pacote (só no Windows).

@@ -9,28 +9,27 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 
 ## [Não lançado]
 
-### Adicionado
-
-- `nvt-service mapa` mostra tudo o que o app faz e o que está valendo neste PC, com o motivo de cada ajuste. Só lê, e funciona com o serviço parado.
-- Registro das funcionalidades em `regras/funcionalidades.toml`, com travas nos testes: o que entrar no código sem entrar no registro faz o `cargo test` falhar.
+*Um app só*
 
 ### Alterado
 
-- Restaurar as configurações da NVIDIA fora do nv-tuner agora pausa os ajustes, em vez de eles voltarem sozinhos. Com versão nova do driver, continuam sendo recolocados.
-- Com os ajustes pausados por isso, o botão **Desfazer tudo** aparece ao lado do interruptor, sem precisar religar antes.
+- O nv-tuner virou um programa só, `nv-tuner.exe`: sem serviço do Windows, sem agente e sem comunicação entre processos. Ele pede administrador ao abrir.
+- A cada logon, uma tarefa agendada roda `nv-tuner --aplicar` e recoloca os ajustes do driver.
+- O plano do app sempre vence: um ajuste mudado no Painel NVIDIA volta no próximo logon. Para outro resultado, mude a preferência no app ou use **Desfazer tudo**.
+- A atualização é conferida só ao abrir o app, e **Atualizar** instala na hora.
+- Uma tela só: estado, preferências (aplicadas na hora), jogos com o que ajustar dentro de cada um e **Desfazer tudo**.
+- O estado fica num arquivo só, `%ProgramData%
+v-tuner
+v-tuner.json`. O estado das versões anteriores não é lido: use **Desfazer tudo** na versão antiga antes de trocar.
 
-### Corrigido
+### Removido
 
-- **Desfazer tudo** volta só o que o app gravou e ainda está com o valor dele; o que você mudou depois fica.
-- Um erro num perfil não impede mais o **Desfazer tudo** nos outros: a tela diz o que faltou, e o serviço continua tentando.
-- A mensagem de resultado de uma ação não some mais quase na hora.
-- O agente não fica mais preso ao desfazer ajustes do Windows e de arquivos de jogo ao mesmo tempo.
-- Uma queda no meio da gravação não faz mais o app esquecer o que mudou no driver.
-- Se o arquivo que guarda a pausa se perder, os ajustes ficam pausados até você religar, em vez de voltarem sozinhos.
-- Uma atualização que falha no meio não deve mais deixar o PC sem o nv-tuner: o Windows Installer traz a versão anterior de volta, salvo se o rollback estiver desligado no Windows. Ainda não testado numa instalação real.
-- Depois de uma atualização que falhou, o agente volta a abrir e a nova tentativa espera a próxima verificação regular.
-- Um jogo já aberto quando o serviço inicia é levado em conta antes de gravar no driver, mesmo que o app ainda não o conheça. Se a pasta de um jogo não puder ser listada por inteiro, o app espera até cerca de dois minutos e meio.
-- Quando não dá para confirmar que não há jogo aberto, os comandos dizem só isso, em vez de culpar a lista de processos.
+- Ajustes do Windows e edição de arquivos de jogo.
+- Regras experimentais e o aceite delas.
+- Respeito a mudanças manuais (travas), detecção de reset do driver e pausa.
+- Saúde do PC, limpeza de temporários, medição de partidas e o build de teste.
+- `nvt-service mapa` e o registro de funcionalidades.
+- Restauração pela desinstalação (`RESTAURAR_PERFIL=1`): use **Desfazer tudo** antes de desinstalar.
 
 ## [0.5.0] - 2026-11-30
 

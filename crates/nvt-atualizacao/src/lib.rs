@@ -1,8 +1,8 @@
-//! Núcleo puro da atualização automática do nv-tuner.
+//! Núcleo puro da atualização do nv-tuner: chave, manifesto assinado, versões e
+//! URLs permitidas.
 //!
-//! Sem Windows, sem rede e sem E/S: só funções sobre bytes e estruturas. O serviço
-//! (`nvt-service::atualizacao`) e a ferramenta `nvt-assinar` usam o mesmo verificador
-//! (U-16).
+//! Sem Windows, sem rede e sem E/S: só funções sobre bytes e estruturas. O app
+//! (`nv-tuner`) e a ferramenta `nvt-assinar` usam o mesmo verificador (U-16).
 
 // Segunda camada de U-15a; a primeira é o `build.rs` (perfil/opt-level).
 #[cfg(all(feature = "laboratorio", not(debug_assertions)))]
@@ -11,8 +11,6 @@ compile_error!(
 );
 
 pub mod chave;
-pub mod estado;
-pub mod log_msi;
 pub mod manifesto;
 pub mod politica;
 pub mod versao;
@@ -21,18 +19,11 @@ pub mod versao;
 mod teste;
 
 pub use chave::{CHAVE_OFICIAL, Chave, PUB_OFICIAL, chave_oficial_provisoria};
-pub use estado::{
-    AtualizacaoConcluida, Contexto, Efeito, EstadoPersistido, Evento, FalhaDownload,
-    FalhaRegistrada, Fase, MotivoAdiamento, PedidoDownload, PedidoLancamento, SessaoAgente,
-    UltimoResultado, transicao,
-};
 pub use manifesto::{
     ErroVerificacao, Manifesto, comentario_manifesto, comentario_msi, gerar_manifesto_json,
     nome_log, nome_msi, sha256_hex, url_msi, verificar_manifesto, verificar_manifesto_oficial,
 };
-pub use politica::{
-    Decisao, ErroUrl, ResultadoMsi, UrlPermitida, interpretar_codigo_msi, politica_url,
-};
+pub use politica::{ErroUrl, UrlPermitida, politica_url};
 pub use versao::Versao;
 
 /// Nome exato do produto no manifesto.
@@ -89,8 +80,6 @@ pub const MAX_REDIRECIONAMENTOS: u8 = 5;
 pub const LIMITE_MANIFESTO: usize = 16 * 1024;
 pub const LIMITE_ASSINATURA: usize = 4 * 1024;
 pub const LIMITE_MSI: u64 = 64 * 1024 * 1024;
-/// Quanto do fim do log `/l*v` é lido (U-35).
-pub const LIMITE_LOG_MSI: u64 = 8 * 1024 * 1024;
 
 /// URL e chave de ensaio para o laboratório (§13). Só existem com a feature
 /// `laboratorio`, que não compila em release; valores vêm do ambiente de compilação.

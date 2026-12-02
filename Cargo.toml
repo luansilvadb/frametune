@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/nv-tuner", "crates/nvt-drs", "crates/nvt-atualizacao", "crates/nvt-assinar"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -12,14 +12,8 @@ publish = false
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-nvt-ipc = { path = "crates/nvt-ipc" }
 nvt-atualizacao = { path = "crates/nvt-atualizacao" }
-nvt-core = { path = "crates/nvt-core" }
-nvt-detect = { path = "crates/nvt-detect" }
 nvt-drs = { path = "crates/nvt-drs" }
-nvt-engine = { path = "crates/nvt-engine" }
-nvt-manutencao = { path = "crates/nvt-manutencao" }
-nvt-windows = { path = "crates/nvt-windows" }
 embed-resource = "3"
 minisign = "=0.7.9"
 minisign-verify = "=0.3.0"

@@ -126,43 +126,6 @@ gsync_app_state = "permitir"
 vsync = "force_on"
 
 [[regra]]
-id = "sincronismo-gsync-limite"
-descricao = "Com G-SYNC e VRR ativo, limite de FPS igual ao limite automático do driver"
-status = "experimental"
-escopo = "global"
-impacto_visual = "nenhum"
-prioridade = 60
-motivo = "Mantém o FPS dentro da janela de VRR nos casos em que o limite automático do modo G-SYNC (G-SYNC + V-Sync + Ultra/Reflex) não existe (Vulkan/OpenGL sem Reflex, baixa latência travada pelo usuário) e coincide com ele onde existe, em vez de ficar acima. Sem refresh conhecido ou com VRR desligado, nenhum limite é gravado."
-evidencia = "Blur Busters G-SYNC 101 (limite pelo menos 3 FPS abaixo do refresh); valores do limite automático do driver ~59/116/138/224 FPS a 60/120/144/240 Hz; heurística Hz − Hz²/3600 (Wccftech; fórum Blur Busters, sem fórmula oficial); laboratório: 224,3 FPS a 240 Hz com G-SYNC + V-Sync + Ultra. Experimental até as medições L1-2 e L1-3."
-
-[regra.quando]
-sincronismo = ["gsync"]
-refresh_conhecido = true
-vrr_ativo = true
-
-[regra.aplicar]
-limite_fps = { limite_vrr = true }
-
-[[regra]]
-id = "gsync-reflex-sem-limite-driver"
-descricao = "Com G-SYNC, jogo competitivo com Reflex sem limitador de FPS do driver"
-status = "experimental"
-escopo = "por_jogo"
-impacto_visual = "nenhum"
-prioridade = 60
-motivo = "Com Reflex + V-Sync + G-SYNC, o próprio Reflex limita o FPS abaixo do refresh; o limitador do jogo ou o Reflex fica de meio a um quadro à frente do Max Frame Rate do driver. Só age sem limite de FPS definido pelo usuário."
-evidencia = "Blur Busters G-SYNC 101: limitador do jogo/Reflex tem de ½ a 1 quadro a menos de latência que o Max Frame Rate do driver; NVIDIA: com Reflex + V-Sync + G-SYNC o Reflex limita o FPS automaticamente. Experimental até a medição L1-5."
-
-[regra.quando]
-sincronismo = ["gsync"]
-jogo_reflex = true
-jogo_competitivo = true
-limite_fps_definido = false
-
-[regra.aplicar]
-limite_fps = "off"
-
-[[regra]]
 id = "sincronismo-vsync"
 descricao = "V-Sync tradicional forçado no driver, com G-SYNC desligado"
 status = "estavel"
@@ -210,28 +173,3 @@ dlss_override = "on"
 dlss_perfil_preset = "personalizado"
 dlss_preset = "e"
 
-[[regra]]
-id = "dlss-preset-e-ampere"
-descricao = "DLSS-SR com preset E (CNN) forçado pelo driver em RTX 30"
-status = "experimental"
-escopo = "por_jogo"
-impacto_visual = "leve"
-prioridade = 50
-motivo = "Ampere também não tem FP8 nos Tensor Cores, então o raciocínio da regra de Turing deve valer, mas com mais folga de Tensor Cores o ganho pode ser menor."
-evidencia = "Extrapolação da medição em Turing (WARDOGS, +16,8% FPS); ainda sem medição em Ampere."
-
-[regra.quando]
-arquitetura = ["ampere"]
-tem_tensor_cores = true
-jogo_dlss = true
-
-# Ada e Blackwell têm FP8 nos Tensor Cores: a regra não falha por engano,
-# a GPU simplesmente não precisa do ajuste. Jogo sem DLSS e GPU sem Tensor
-# Cores já têm motivo padrão.
-[regra.motivo_quando_nao_aplica]
-arquitetura = { ada = "arquitetura_nao_precisa", blackwell = "arquitetura_nao_precisa" }
-
-[regra.aplicar]
-dlss_override = "on"
-dlss_perfil_preset = "personalizado"
-dlss_preset = "e"

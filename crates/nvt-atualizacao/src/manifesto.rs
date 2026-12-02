@@ -7,7 +7,6 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::chave::Chave;
-use crate::estado::UltimoResultado;
 use crate::versao::Versao;
 use crate::{LIMITE_ASSINATURA, LIMITE_MANIFESTO, LIMITE_MSI, PRODUTO};
 
@@ -60,24 +59,6 @@ pub enum ErroVerificacao {
     NomeMsiInvalido,
     TamanhoInvalido,
     Sha256Invalido,
-}
-
-impl ErroVerificacao {
-    /// Classificação persistida em `ultimo_resultado`.
-    pub fn resultado(&self) -> UltimoResultado {
-        use ErroVerificacao::*;
-        match self {
-            ChaveProvisoria
-            | ChaveInvalida
-            | AssinaturaGrande
-            | AssinaturaMalformada
-            | AssinaturaLegada
-            | ChaveDiferente
-            | AssinaturaInvalida
-            | ComentarioDiferente { .. } => UltimoResultado::ErroAssinatura,
-            _ => UltimoResultado::ErroManifesto,
-        }
-    }
 }
 
 impl fmt::Display for ErroVerificacao {
@@ -348,8 +329,7 @@ mod testes {
         let p = par();
         let (m, s) = assinado(&json("0.1.0"), &comentario_manifesto(Versao::nova(0, 1, 0)));
         for sig in [&s[..s.len() / 2], &b""[..], &vec![b'a'; 5000][..]] {
-            let e = verificar_manifesto(&m, sig, &p.chave()).unwrap_err();
-            assert_eq!(e.resultado(), UltimoResultado::ErroAssinatura, "{e}");
+            assert!(verificar_manifesto(&m, sig, &p.chave()).is_err());
         }
     }
 
@@ -405,7 +385,6 @@ mod testes {
             let (m, s) = assinado(&corpo, &c);
             let e = verificar_manifesto(&m, &s, &p.chave()).unwrap_err();
             assert!(ok(&e), "{corpo}: {e:?}");
-            assert_eq!(e.resultado(), UltimoResultado::ErroManifesto);
         }
         let (m, s) = assinado(&json("0.1.0").replace("0.1.0", "0.1"), &c);
         assert_eq!(

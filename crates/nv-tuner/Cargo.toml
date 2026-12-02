@@ -1,0 +1,42 @@
+[package]
+name = "nv-tuner"
+description = "nv-tuner: ajusta o perfil do driver NVIDIA a partir de regras (app único)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "nv_tuner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nv-tuner"
+path = "src/main.rs"
+
+[dependencies]
+nvt-drs.workspace = true
+nvt-atualizacao.workspace = true
+pelite = "0.10.0"
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+winreg.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# GPUI + gpui-component. gpui-kit 0.11.0 fixa gpui-pre =0.3.14.
+gpui-kit = "=0.11.0"
+
+[build-dependencies]
+embed-resource.workspace = true
+
+[lints]
+workspace = true

@@ -3,22 +3,15 @@
 # Campos:
 #   id                   kebab-case, único
 #   executaveis          nomes de exe (comparação sem diferenciar maiúsculas)
-#   steam_appid          opcional; se informado pelo chamador e diferente, não casa
+#   steam_appid          opcional; se informado e diferente, não casa
 #   anticheat            vac | vanguard | eac | battleye | eac_battleye | ricochet
 #                        | blizzard | netease | proprio
 #   processos_protegidos processos vigiados além dos executáveis
-#   config               edicao | opcoes_inicializacao | orientar | proibido (fase 3)
-#   orientacoes          códigos de §7.3 (o texto fica na UI)
+#   orientacoes          códigos do que ajustar dentro do jogo (o texto fica na UI)
 #
-# Schema 2 (fase 3): [[arquivo]] lista os arquivos de
-# configuração do usuário que o agente pode editar, com cada chave e os valores
-# ou a faixa do menu (F3-02). Chave `a_confirmar = true` nunca é gravada: a
-# carga recusa regra que a use. [[regra]] (escopo config_jogo) são todas
-# experimentais (D9) e só valem com Aceitar. Jogos com config orientar/proibido
-# não podem ter [[arquivo]] nem regra (erro de carga).#
-# Itens marcados com "# a confirmar" estão por verificar em máquina real (§11).
+# Itens marcados com "# a confirmar" estão por verificar em máquina real.
 
-versao_schema = 2
+versao_schema = 3
 
 [[jogo]]
 id = "cs2"
@@ -30,7 +23,6 @@ limitador_nativo = true                      # fps_max
 anticheat = "vac"
 anticheat_kernel = false
 processos_protegidos = []
-config = "edicao"
 orientacoes = ["reflex_on_boost", "limitador_do_jogo", "tela_cheia", "vsync_jogo_off"]
 evidencia = "NVIDIA Reflex supported products; competitivo-jogos.md §2"
 
@@ -43,7 +35,6 @@ limitador_nativo = true
 anticheat = "vanguard"
 anticheat_kernel = true
 processos_protegidos = []                    # vgc.exe roda desde o boot: não entra (F1-06)
-config = "proibido"
 orientacoes = ["reflex_on_boost", "sem_limite_com_reflex", "tela_cheia"]
 evidencia = "NVIDIA Reflex supported products; competitivo-jogos.md §3"
 
@@ -56,7 +47,6 @@ limitador_nativo = true
 anticheat = "vanguard"
 anticheat_kernel = true
 processos_protegidos = []
-config = "proibido"
 orientacoes = ["limitador_do_jogo", "tela_cheia", "vsync_jogo_off"]
 evidencia = "competitivo-jogos.md §4; laboratório do projeto (DX11, sem Reflex)"
 
@@ -69,7 +59,6 @@ limitador_nativo = true
 anticheat = "eac_battleye"
 anticheat_kernel = true
 processos_protegidos = []
-config = "edicao"
 orientacoes = ["reflex_on_boost", "limitador_do_jogo", "tela_cheia", "modo_performance_opcional"]
 evidencia = "NVIDIA Reflex supported products; Epic; competitivo-jogos.md §5"
 
@@ -86,7 +75,6 @@ limitador_nativo = true                      # +fps_max
 anticheat = "eac"
 anticheat_kernel = true
 processos_protegidos = []
-config = "orientar"
 orientacoes = ["reflex_on_boost", "fps_max_launch_ea", "resolucao_adaptativa_off"]
 evidencia = "NVIDIA Reflex supported products; EA; competitivo-jogos.md §6"
 
@@ -99,7 +87,6 @@ limitador_nativo = true
 anticheat = "blizzard"
 anticheat_kernel = false                     # a confirmar
 processos_protegidos = []
-config = "orientar"
 orientacoes = ["reflex_on", "reflex_on_boost", "reduce_buffering"]
 evidencia = "NVIDIA Reflex supported products; competitivo-jogos.md §7"
 
@@ -116,7 +103,6 @@ limitador_nativo = true                      # FPSLimit
 anticheat = "battleye"
 anticheat_kernel = true
 processos_protegidos = []
-config = "edicao"
 orientacoes = ["reflex_on_boost", "fps_limit_cpu_100"]
 evidencia = "NVIDIA Reflex supported products; Ubisoft; competitivo-jogos.md §8"
 
@@ -131,7 +117,6 @@ limitador_nativo = true
 anticheat = "ricochet"
 anticheat_kernel = true
 processos_protegidos = []
-config = "proibido"
 orientacoes = ["reflex_on_boost", "limitador_do_jogo"]
 evidencia = "NVIDIA Reflex supported products; Activision (Ricochet); competitivo-jogos.md §9"
 
@@ -145,7 +130,6 @@ limitador_nativo = true
 anticheat = "eac"
 anticheat_kernel = true
 processos_protegidos = []
-config = "edicao"
 orientacoes = ["limitador_do_jogo", "vsync_jogo_off", "one_frame_thread_lag_off"]
 evidencia = "Epic (Easy Anti-Cheat no Rocket League); competitivo-jogos.md §10"
 
@@ -159,7 +143,6 @@ limitador_nativo = true
 anticheat = "battleye"
 anticheat_kernel = true
 processos_protegidos = []
-config = "orientar"
 orientacoes = ["reflex_on_boost", "limitador_do_jogo"]
 evidencia = "NVIDIA Reflex supported products; Krafton; competitivo-jogos.md §11"
 
@@ -173,7 +156,6 @@ limitador_nativo = true                      # fps_max (padrão 120)
 anticheat = "vac"
 anticheat_kernel = false
 processos_protegidos = []
-config = "opcoes_inicializacao"
 orientacoes = ["fps_max_padrao_baixo"]
 evidencia = "Valve (VAC); competitivo-jogos.md §12"
 
@@ -189,7 +171,6 @@ limitador_nativo = true
 anticheat = "netease"
 anticheat_kernel = true                      # a confirmar (relatos inconsistentes; conservador)
 processos_protegidos = []
-config = "proibido"
 orientacoes = ["reflex_on_boost", "limitador_do_jogo"]
 evidencia = "NetEase, lista de software proibido (2025-02-26); competitivo-jogos.md §13"
 
@@ -205,7 +186,6 @@ limitador_nativo = true                      # fps_max
 anticheat = "vac"
 anticheat_kernel = false
 processos_protegidos = []
-config = "opcoes_inicializacao"
 orientacoes = ["reflex_on", "limitador_do_jogo"]
 evidencia = "NVIDIA Reflex supported products; Valve; competitivo-jogos.md §14"
 
@@ -219,197 +199,5 @@ limitador_nativo = true                      # FrameRateLimit
 anticheat = "eac"                            # EAC + sistema próprio da Embark
 anticheat_kernel = true
 processos_protegidos = []
-config = "orientar"
 orientacoes = ["reflex_on", "limitador_do_jogo"]
 evidencia = "NVIDIA Reflex supported products; Embark; competitivo-jogos.md §15"
-
-# ── Fase 3: arquivos de configuração do usuário ─────────────────────────────
-
-[[arquivo]]
-id = "r6-game-settings"
-jogo = "r6-siege"
-raiz = "documentos"
-caminho = 'My Games\Rainbow Six - Siege\<conta>\GameSettings.ini'
-formato = "ini"
-processos_fechados = ["RainbowSix.exe", "RainbowSix_BE.exe"]
-evidencia = "Ubisoft, 100% CPU usage (FPSLimit em [DISPLAY], mínimo 30); pasta por conta: Ubisoft Support na Steam"
-
-[[arquivo.chave]]
-setting = "r6_fps_limit"
-secao = "DISPLAY"
-chave = "FPSLimit"
-tipo = "inteiro"
-# Mínimo 30 confirmado (Ubisoft: abaixo de 30 desliga o limitador). Teto sem
-# fonte: 360 é conservador (maior teto de menu documentado na pesquisa, o do
-# Fortnite pela Epic; há relato de travamento acima de 100). A medir em L3-1.
-faixa = { min = 30, max = 360 }
-
-[[arquivo.chave]]
-setting = "r6_reflex"
-secao = "DISPLAY"
-tipo = "inteiro"
-a_confirmar = true                           # chave de Reflex não confirmada
-
-[[arquivo]]
-id = "fortnite-game-user-settings"
-jogo = "fortnite"
-raiz = "local_app_data"
-caminho = 'FortniteGame\Saved\Config\WindowsClient\GameUserSettings.ini'
-formato = "ini"
-processos_fechados = ["FortniteClient-Win64-Shipping.exe"]
-evidencia = "Epic, How do I adjust my FPS (arquivo e teto 360)"
-
-[[arquivo.chave]]
-setting = "fortnite_frame_rate_limit"
-secao = "/Script/FortniteGame.FortGameUserSettings"   # a confirmar em amostra
-chave = "FrameRateLimit"
-tipo = "decimal"
-arredondar = "baixo"
-a_confirmar = true                           # falta a lista de valores do menu
-
-[[arquivo.chave]]
-setting = "fortnite_reflex"
-secao = "/Script/FortniteGame.FortGameUserSettings"
-tipo = "inteiro"
-a_confirmar = true                           # chave de Reflex não confirmada
-
-[[arquivo]]
-id = "rl-ta-system-settings"
-jogo = "rocket-league"
-raiz = "documentos"
-caminho = 'My Games\Rocket League\TAGame\Config\TASystemSettings.ini'
-formato = "ini"
-processos_fechados = ["RocketLeague.exe"]
-evidencia = "PCGH (arquivo TASystemSettings.ini); Steam Community (OneFrameThreadLag)"
-
-[[arquivo.chave]]
-setting = "rl_one_frame_thread_lag"
-secao = "SystemSettings"
-chave = "OneFrameThreadLag"
-tipo = "booleano"
-
-[[arquivo.chave]]
-setting = "rl_max_fps"
-secao = "SystemSettings"
-chave = "MaxSmoothedFrameRate"
-tipo = "inteiro"
-a_confirmar = true                           # chave gravada pelo menu e valores não confirmados
-
-[[arquivo]]
-id = "cs2-launch"
-jogo = "cs2"
-raiz = "steam_userdata"
-caminho = '<steamid3>\config\localconfig.vdf'
-formato = "lancamento"
-processos_fechados = ["cs2.exe", "steam.exe"]
-exige_steam_fechada = true
-evidencia = "totalcsgo (fps_max); gist frostworx (LaunchOptions em localconfig.vdf)"
-
-[[arquivo.chave]]
-setting = "cs2_fps_max"
-chave = "UserLocalConfigStore/Software/Valve/Steam/apps/730/LaunchOptions"
-token = "+fps_max"
-tipo = "token_lancamento"
-# +fps_max confirmado (totalcsgo; Prima). 0 = sem limite e exige V-Sync off:
-# o app nunca grava 0 (o mínimo da faixa impede). Faixa sem fonte: 60-360 é
-# conservadora (piso do menu do Dota 2, mesmo motor; teto igual ao do R6).
-# A medir em L3-3.
-faixa = { min = 60, max = 360 }
-
-[[arquivo]]
-id = "cs2-video"
-jogo = "cs2"
-raiz = "steam_userdata"
-caminho = '<steamid3>\730\local\cfg\cs2_video.txt'
-formato = "vdf"
-processos_fechados = ["cs2.exe", "steam.exe"]
-exige_steam_fechada = true
-evidencia = 'csdb.gg (cs2_video.txt em local\cfg)'
-
-[[arquivo.chave]]
-setting = "cs2_reflex"
-chave = "video.cfg/setting.r_low_latency"
-tipo = "inteiro"
-a_confirmar = true                           # valores e Steam Cloud não confirmados
-
-[[arquivo]]
-id = "dota2-launch"
-jogo = "dota2"
-raiz = "steam_userdata"
-caminho = '<steamid3>\config\localconfig.vdf'
-formato = "lancamento"
-processos_fechados = ["dota2.exe", "steam.exe"]
-exige_steam_fechada = true
-evidencia = "esportstales e Dexerto (padrão 120, menu até 240, +fps_max sobrepõe o menu)"
-
-[[arquivo.chave]]
-setting = "dota2_fps_max"
-chave = "UserLocalConfigStore/Software/Valve/Steam/apps/570/LaunchOptions"
-token = "+fps_max"
-tipo = "token_lancamento"
-faixa = { min = 60, max = 240 }              # faixa do menu
-
-[[arquivo]]
-id = "deadlock-launch"
-jogo = "deadlock"
-raiz = "steam_userdata"
-caminho = '<steamid3>\config\localconfig.vdf'
-formato = "lancamento"
-processos_fechados = ["deadlock.exe", "steam.exe"]
-exige_steam_fechada = true
-evidencia = "Steam Community (AppID 1422450)"
-
-[[arquivo.chave]]
-setting = "deadlock_fps_max"
-chave = "UserLocalConfigStore/Software/Valve/Steam/apps/1422450/LaunchOptions"
-token = "+fps_max"
-tipo = "token_lancamento"
-a_confirmar = true                           # +fps_max na inicialização e faixa do menu não confirmados
-
-# ── Fase 3: regras (todas experimentais, só com Aceitar) ────────────────────
-
-[[regra]]
-id = "jogo-limite-no-jogo-r6"
-descricao = "Limite de FPS no próprio Rainbow Six Siege"
-status = "experimental"
-escopo = "config_jogo"
-quando = { jogo = ["r6-siege"], limite_fps_definido = true }
-aplicar = { r6_fps_limit = { preferencia = "limite_fps" } }
-limite_no_jogo = true
-impacto_visual = "nenhum"
-motivo = "Usa o limitador do próprio jogo; o driver fica sem limite para não empilhar dois limitadores. Efeito na latência a medir."
-evidencia = "https://www.ubisoft.com/en-us/game/rainbow-six/siege/news-updates/7MPHeuO6hPcy49Mdc3rbDg/100-cpu-usage"
-
-[[regra]]
-id = "jogo-limite-launch-source2"
-descricao = "Limite de FPS nas opções de inicialização (+fps_max)"
-status = "experimental"
-escopo = "config_jogo"
-quando = { jogo = ["cs2", "dota2"], limite_fps_definido = true }
-aplicar = { cs2_fps_max = { preferencia = "limite_fps" }, dota2_fps_max = { preferencia = "limite_fps" } }
-limite_no_jogo = true
-impacto_visual = "nenhum"
-motivo = "fps_max é o limitador do motor; o driver fica sem limite para não empilhar dois limitadores. Efeito na latência a medir."
-evidencia = "https://totalcsgo.com/commands/fpsmax; https://primagames.com/tips/how-to-cap-fps-in-counter-strike;https://www.esportstales.com/dota-2/how-to-increase-fps-video-settings-launch-options"
-
-[[regra]]
-id = "jogo-dota2-fps-max-padrao"
-descricao = "Teto de FPS do Dota 2 acima do padrão 120"
-status = "experimental"
-escopo = "config_jogo"
-quando = { jogo = ["dota2"], limite_fps_definido = false, refresh_conhecido = true }
-aplicar = { dota2_fps_max = "refresh_limitado_ao_menu" }
-impacto_visual = "nenhum"
-motivo = "O padrão de 120 FPS segura máquinas boas; sobe até o refresh, no máximo 240 (menu). Nunca cria limite menor."
-evidencia = "https://www.esportstales.com/dota-2/how-to-increase-fps-video-settings-launch-options; https://dexerto.com/dota2/best-dota-2-launch-options-optimize-game-performance-1792226"
-
-[[regra]]
-id = "jogo-rl-one-frame-thread-lag-off"
-descricao = "Rocket League sem o quadro extra de fila (OneFrameThreadLag)"
-status = "experimental"
-escopo = "config_jogo"
-quando = { jogo = ["rocket-league"] }
-aplicar = { rl_one_frame_thread_lag = { booleano = false } }
-impacto_visual = "nenhum"
-motivo = "Desliga o quadro extra de fila; relatos de usuários indicam menos latência ao custo de algum FPS, ainda não medido."
-evidencia = "https://steamcommunity.com/app/252950/discussions/0/3192489717248185958"

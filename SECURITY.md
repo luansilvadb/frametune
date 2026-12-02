@@ -1,9 +1,9 @@
 # Segurança
 
-O nv-tuner instala um serviço do Windows que roda como SYSTEM e grava no
-perfil do driver NVIDIA, então problemas de segurança (escalada de
-privilégio pelo named pipe, pelo diretório `%ProgramData%\nv-tuner` ou pelo
-instalador, por exemplo) são levados a sério.
+O nv-tuner roda como administrador, grava no perfil do driver NVIDIA e
+instala uma tarefa agendada que roda como SYSTEM a cada logon, então problemas
+de segurança (escalada de privilégio pelo diretório `%ProgramData%\nv-tuner`,
+pela atualização ou pelo instalador, por exemplo) são levados a sério.
 
 ## Como reportar uma vulnerabilidade
 

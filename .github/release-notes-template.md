@@ -19,18 +19,14 @@
    Get-FileHash .\{{MSI}} -Algorithm SHA256
    ```
 3. Execute o MSI. O instalador **não é assinado**, então o Windows pode mostrar *"O Windows protegeu o computador"*: clique em **Mais informações → Executar assim mesmo**.
-4. Aceite o UAC (só na instalação). Abra o **nv-tuner** pelo Menu Iniciar.
+4. Aceite o UAC. Abra o **nv-tuner** pelo Menu Iniciar (ele pede administrador ao abrir, porque grava no driver).
 
-**Atualizando da {{TAG_ANTERIOR}}?** Basta instalar por cima: interface e serviço são atualizados juntos.
+**Atualizando da {{TAG_ANTERIOR}}?** Basta instalar por cima. O app confere atualizações sempre que é aberto.
 
 ## Como desfazer
 
-- **Remover o app:** *Configurações → Aplicativos*. O perfil do driver fica como está.
-- **Remover e voltar o driver ao estado original** (PowerShell como administrador):
-  ```powershell
-  msiexec /x {{MSI}} RESTAURAR_PERFIL=1
-  ```
-- Ou use **Restaurar original** dentro do app.
+- **Voltar o driver ao estado original:** clique em **Desfazer tudo** no app.
+- **Remover o app:** use antes o **Desfazer tudo** e depois *Configurações → Aplicativos*. Desinstalar sozinho deixa o perfil do driver como está.
 
 ## Requisitos
 

@@ -132,32 +132,12 @@ jobs:
       - name: Conferir feature laboratorio desligada (U-15a)
         shell: pwsh
         run: |
-          $arvore = cargo tree --locked -e features -i nvt-atualizacao -p nvt-service -p nvt-ui -p nvt-agente -p nvt-assinar --target all 2>&1 | Out-String
+          $arvore = cargo tree --locked -e features -i nvt-atualizacao -p nv-tuner -p nvt-assinar --target all 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0) { throw "cargo tree falhou:`n$arvore" }
           if ($arvore -match 'feature "laboratorio"') {
             throw "A feature 'laboratorio' de nvt-atualizacao está ativa no build de release:`n$arvore"
           }
           Write-Host 'Feature laboratorio desligada.'
-
-      - name: Conferir features de teste desligadas
-        shell: pwsh
-        run: |
-          # medicao-partidas e build-de-teste só existem no build de teste local do
-          # mantenedor (scripts/build-teste.ps1).
-          # Árvore invertida em cada crate que declara as features: a árvore direta do
-          # workspace não lista as features dos próprios membros.
-          $crates = @('nvt-medicao', 'nvt-manutencao', 'nvt-service', 'nvt-agente', 'nvt-ui') |
-            Where-Object { Test-Path "crates/$_/Cargo.toml" }
-          $arvore = ''
-          foreach ($c in $crates) {
-            $arvore += cargo tree --locked --workspace -e features -i $c --target all 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { throw "cargo tree -i $c falhou:`n$arvore" }
-          }
-          $ativas = @('medicao-partidas', 'build-de-teste') | Where-Object { $arvore -match ('feature "' + [regex]::Escape($_) + '"') }
-          if ($ativas) {
-            throw "Feature(s) de build de teste ativa(s) no build de release: $($ativas -join ', ')`n$arvore"
-          }
-          Write-Host 'Features medicao-partidas e build-de-teste desligadas.'
 
       - name: Compilar nvt-assinar (só para conferir a chave embutida)
         run: cargo build --release --locked -p nvt-assinar
@@ -226,7 +206,7 @@ jobs:
         run: dotnet tool restore
 
       - name: Compilar (release)
-        run: cargo build --release --locked -p nvt-service -p nvt-ui -p nvt-agente -p nvt-assinar
+        run: cargo build --release --locked -p nv-tuner -p nvt-assinar
 
       - name: Conferir chave oficial embutida (não provisória)
         shell: pwsh

@@ -17,10 +17,10 @@ Resumo:
    boa é medição (PresentMon, mediana de várias capturas, comparada com a
    variação entre sessões), informando GPU, driver e jogo, ou fonte oficial.
    Opinião ou “dica de fórum” não basta.
-3. **Status `experimental` até confirmação.** Toda regra nova entra como
-   `experimental` (só sugestão, fora do plano automático). Vira `estavel` só
-   com medição em pelo menos uma GPU da arquitetura alvo e sem regressão de
-   estabilidade (prioridade: estabilidade > latência > FPS).
+3. **Só regra confirmada entra.** O app aplica só regras `estavel`: uma regra
+   nova só é aceita com medição em pelo menos uma GPU da arquitetura alvo e
+   sem regressão de estabilidade (prioridade: estabilidade > latência > FPS).
+   Proposta ainda sem medição fica na issue ou no PR, não em `regras/`.
 4. **Impacto visual honesto** e condições explícitas, como descrito no guia.
 5. **Sem dados pessoais** em regras, evidências, logs ou capturas: nomes de
    usuário, caminhos da sua máquina, números de série, IDs de hardware.
@@ -41,19 +41,6 @@ testes não ignorados.
 
 Textos voltados ao usuário, documentação e mensagens de commit são em
 português do Brasil, com acentuação correta.
-
-## Registro do que o app faz
-
-`nvt-service mapa` mostra tudo o que o app faz e o que vale neste PC (só lê). Os
-dados estão em [`regras/funcionalidades.toml`](regras/funcionalidades.toml).
-
-- **Revisado:** troque `revisado = false` por `true` na entrada e compile de novo;
-  nunca faz o CI falhar. Só quem mantém o projeto marca.
-- **Trava:** `cargo test` falha com regra, pedido IPC, comando, opção, launcher, jogo,
-  processo vigiado, controle da tela ou ponto que grava, executa ou usa rede fora do
-  registro. Crie ou acerte a entrada e a chave em `cobre`; ponto novo também vai em
-  `PONTOS` (`crates/nvt-core/tests/pontos.rs`), e a mensagem diz a linha. Se mudou o
-  que se alcança na tela, acerte `ativacao` e `estado`.
 
 ## Chave de assinatura
 
@@ -180,7 +167,7 @@ minisign -Vm atualizacao.json -p nv-tuner-minisign.pub
 O comentário confiável exibido deve ser `nv-tuner msi versao=X.Y.Z sha256=<hash>`
 (e `nv-tuner atualizacao formato=1 versao=X.Y.Z` para o manifesto). Com o
 repositório, `cargo run -p nvt-assinar -- verificar --dir <pasta com os cinco
-arquivos>` usa o mesmo verificador do serviço.
+arquivos>` usa o mesmo verificador do app.
 
 ## Como lançar uma versão
 
@@ -200,8 +187,8 @@ em **rascunho** com os cinco arquivos; baixa os cinco para uma pasta limpa e rod
 `nvt-assinar verificar --dir`; espera o workflow `CI` do mesmo commit **na `main`**
 terminar com sucesso; e só então publica como **normal e Latest**. As notas saem
 de [`.github/release-notes-template.md`](.github/release-notes-template.md) + a
-seção da versão no [`CHANGELOG.md`](CHANGELOG.md). As máquinas instaladas pegam a
-versão nova na verificação seguinte (até ~6 h).
+seção da versão no [`CHANGELOG.md`](CHANGELOG.md). Cada máquina vê a versão nova na
+próxima vez que o app for aberto.
 
 1. **CHANGELOG.** Renomeie `## [Não lançado]` para `## [X.Y.Z] - AAAA-MM-DD`,
    crie um `## [Não lançado]` vazio acima e atualize os links do rodapé.
