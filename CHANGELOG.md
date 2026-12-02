@@ -9,6 +9,10 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 
 ## [Não lançado]
 
+### Descartado após medição
+
+- P-State 0 forçado, do guia do AtlasOS: no simulador, FPS +2,9% e latência praticamente igual, com a GPU no clock máximo mesmo parada (mais consumo e calor o tempo todo).
+
 ## [0.9.0] - 2026-12-02
 
 *Fila de frames curta*

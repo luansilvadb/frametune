@@ -124,7 +124,7 @@ base (nv-tuner aplicado); "melhor" e "pior" só com faixas separadas.
 | 3 | Filtragem de textura em alto desempenho | FPS +8,7%, frametime p99 −15,7%, CPU→tela média −8,2% e p99 −15,5% | **entrou** (`filtragem-alto-desempenho`) |
 | 4 | Low Latency On | CPU→tela −47%, mas pelo limite de 1 frame pré-renderizado (veja abaixo) | fora: o Ultra completo é melhor |
 | 4b | Ultra completo (Ultra + pre-rendered = 1) | CPU→tela média −47% e p99 −49%, 1% low +6%, FPS −2,1% | **entrou**: completa `baseline-baixa-latencia-ultra` |
-| 5 | P-State 0 | FPS +2,9%, 1% low +11,2% (faixas quase encostadas), CPU→tela −2,3%; GPU fica no clock máximo mesmo parada | decisão pendente (custo de energia e calor) |
+| 5 | P-State 0 | FPS +2,9%, 1% low +11,2% (faixas quase encostadas), CPU→tela −2,3%; GPU fica no clock máximo mesmo parada | fora: ganho pequeno e no limite do ruído para um custo permanente de energia e calor |
 
 **Low Latency.** A regra antiga ("Ultra") não gravava *Maximum pre-rendered
 frames* = 1, e a fila de frames continuava funda. Com o limite, On e Ultra
