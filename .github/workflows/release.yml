@@ -264,10 +264,9 @@ jobs:
           # Notas = template + seção "## [X.Y.Z]" do CHANGELOG.md (.github/scripts/notas-release.ps1).
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
-          $sha = ((Get-Content -Raw "$($env:MSI).sha256") -split '\s+')[0]
           $arquivo = Join-Path $env:RUNNER_TEMP "notas-$tag.md"
           $titulo = & ./.github/scripts/notas-release.ps1 -Tag $tag -Repo $env:GITHUB_REPOSITORY `
-            -MsiNome (Split-Path -Leaf $env:MSI) -Sha256 $sha -Saida $arquivo
+            -MsiNome (Split-Path -Leaf $env:MSI) -Saida $arquivo
           "arquivo=$arquivo" >> $env:GITHUB_OUTPUT
           "titulo=$titulo" >> $env:GITHUB_OUTPUT
           "## $titulo`n`nNotas: ``$arquivo``" >> $env:GITHUB_STEP_SUMMARY
