@@ -140,17 +140,6 @@ fn rotulo(texto: impl Into<SharedString>, tema: &Theme) -> Div {
         .child(texto.into())
 }
 
-fn logo() -> Img {
-    static LOGO: std::sync::OnceLock<std::sync::Arc<Image>> = std::sync::OnceLock::new();
-    let imagem = LOGO.get_or_init(|| {
-        std::sync::Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            include_bytes!("../../../../assets/png/nv-tuner-256.png").to_vec(),
-        ))
-    });
-    img(imagem.clone()).size(px(tema::TAM_LOGO)).flex_shrink_0()
-}
-
 /// Grupo de botões exclusivos: o escolhido em destaque.
 fn segmentado<T: Copy + PartialEq + 'static>(
     id: &'static str,
@@ -253,7 +242,7 @@ impl Janela {
         });
         cartao(tema)
             .child(
-                h_flex().gap(px(tema::ESP_4)).child(logo()).child(
+                h_flex().gap(px(tema::ESP_4)).child(
                     v_flex()
                         .flex_1()
                         .gap(px(tema::ESP_1))

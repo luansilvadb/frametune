@@ -82,7 +82,6 @@ pub const ALTURA_BARRA: f32 = 36.;
 pub const ALTURA_SEGMENTADO: f32 = 36.;
 const ALTURA_BOTAO_MATERIAL: f32 = 40.;
 const ESP_BOTAO_MATERIAL: f32 = 24.;
-pub const TAM_LOGO: f32 = 48.;
 pub const LARGURA_CONTEUDO: f32 = 760.;
 pub const LARGURA_JANELA: f32 = 860.;
 pub const ALTURA_JANELA: f32 = 860.;
