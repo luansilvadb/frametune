@@ -25,8 +25,7 @@ while ($secao.Count -gt 0 -and $secao[0].Trim() -eq '') { $secao.RemoveAt(0) }
 while ($secao.Count -gt 0 -and $secao[$secao.Count - 1].Trim() -eq '') { $secao.RemoveAt($secao.Count - 1) }
 
 if ($secao.Count -eq 0) { throw "A seção '## [$versao]' do CHANGELOG.md está vazia." }
-# Subtítulos do Keep a Changelog descem um nível, abaixo de "## Novidades".
-$novidades = ($secao | ForEach-Object { $_ -replace '^### ', '#### ' }) -join "`n"
+$novidades = $secao -join "`n"
 
 $t = (Get-Content -Raw -Encoding UTF8 (Join-Path $raiz '.github/release-notes-template.md')) -replace "`r`n", "`n"
 $t = $t.Replace('{{REPO}}', $Repo).Replace('{{TAG}}', $Tag).Replace('{{VERSAO}}', $versao)
