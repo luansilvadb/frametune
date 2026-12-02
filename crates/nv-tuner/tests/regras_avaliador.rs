@@ -77,7 +77,7 @@ fn competitivo(id: &str) -> GameFacts {
 fn carrega_regras_reais() {
     let r = regras();
     // Só regras estáveis: o app não tem aceite de experimentais.
-    assert_eq!(r.regras.len(), 8);
+    assert_eq!(r.regras.len(), 9);
     assert!(r.regras.iter().all(|r| r.status == Status::Estavel));
     assert!(r.catalogo.len() >= 21);
     let ids = r.catalogo.ids_permitidos();
@@ -195,6 +195,9 @@ fn baseline_global_completo() {
     let g = Alvo::Global;
     assert_eq!(valor(&plan, &g, "low_latency_cpl"), Some(2));
     assert_eq!(valor(&plan, &g, "low_latency_enabled"), Some(1));
+    // Sem o limite de 1 frame pré-renderizado, a fila continua funda.
+    assert_eq!(valor(&plan, &g, "prerender_limite"), Some(1));
+    assert_eq!(valor(&plan, &g, "filtragem_qualidade"), Some(20));
     // F1-11: energia não é mais global (regra por jogo).
     assert_eq!(valor(&plan, &g, "energia"), None);
     assert_eq!(valor(&plan, &g, "shader_cache"), Some(1));

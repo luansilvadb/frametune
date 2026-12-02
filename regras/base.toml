@@ -17,12 +17,13 @@ status = "estavel"
 escopo = "global"
 impacto_visual = "nenhum"
 prioridade = 50
-motivo = "Reduz a fila de frames da CPU quando o jogo não tem Reflex; com Reflex, o Reflex do jogo prevalece."
-evidencia = "NVIDIA: Ultra Low Latency limita a fila de pré-renderização a 1 frame (just-in-time) em DX9/DX11 sem Reflex. Medição em jogo DX11 sem Reflex: entrada→fóton média caiu de 1,71 para 1,54 ms (faixas sem sobreposição); FPS e 1% low dentro do ruído."
+motivo = "Reduz a fila de frames da CPU quando o jogo não tem Reflex; com Reflex, o Reflex do jogo prevalece. O limite de 1 frame pré-renderizado é gravado junto: sem ele a fila continua funda."
+evidencia = "NVIDIA: Ultra Low Latency limita a fila de pré-renderização a 1 frame (just-in-time) em DX9/DX11 sem Reflex. Medição em jogo DX11 sem Reflex: entrada→fóton média caiu de 1,71 para 1,54 ms (faixas sem sobreposição). Simulador nvt-sim (DX11, 1080p, tela cheia), 3 sessões de 60 s por lado: com Maximum pre-rendered frames = 1, a latência CPU→tela média caiu 47% e a p99 49% em relação ao Ultra sem o limite; 1% low +6%, FPS médio −2,1% (latência antes de FPS)."
 
 [regra.aplicar]
 low_latency_cpl = "ultra"
 low_latency_enabled = "on"
+prerender_limite = "um"
 
 # Energia: só no perfil de jogos competitivos (spec competitivo F1-11 e §11
 # item 19). Substitui a antiga `baseline-energia-desempenho-maximo` (global); o
@@ -89,6 +90,20 @@ af_otimizacao_amostras = "off"
 aa_modo = "aplicacao"
 
 # ── Sincronismo ──────────────────────────────────────────────────────────────
+
+[[regra]]
+id = "filtragem-alto-desempenho"
+descricao = "Filtragem de textura em alto desempenho no perfil global"
+status = "estavel"
+escopo = "global"
+impacto_visual = "leve"
+prioridade = 50
+motivo = "Reduz o custo da filtragem de textura no driver: mais FPS e frametime mais estável, com pouca perda de nitidez em superfícies muito inclinadas. Recomendado no guia de pós-instalação do AtlasOS."
+evidencia = "Simulador nvt-sim (DX11, 1080p, tela cheia com flip independente), 3 sessões de 60 s por lado, alternadas: FPS médio +8,7%, frametime p99 −15,7%, latência CPU→tela média −8,2% e p99 −15,5%, faixas sem sobreposição. Valor do SDK da NVAPI (QUALITY_ENHANCEMENTS_HIGHPERFORMANCE)."
+
+[regra.aplicar]
+filtragem_qualidade = "alto_desempenho"
+
 
 [[regra]]
 id = "sync-desligado"

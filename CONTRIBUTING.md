@@ -15,8 +15,11 @@ Resumo:
    `NvApiDriverSettings.h` ou NVIDIA Profile Inspector).
 2. **Evidência medida.** `motivo` e `evidencia` são obrigatórios. Evidência
    boa é medição (PresentMon, mediana de várias capturas, comparada com a
-   variação entre sessões), informando GPU, driver e jogo, ou fonte oficial.
-   Opinião ou “dica de fórum” não basta.
+   variação entre sessões), informando GPU, driver e jogo ou cena, ou fonte
+   oficial. A execução automática no simulador (`cargo run -p nvt-medir --
+   auto`, veja [`regras/candidatos-atlas.md`](regras/candidatos-atlas.md))
+   conta como medição: 3 sessões ou mais de cada lado e faixas sem
+   sobreposição. Opinião ou “dica de fórum” não basta.
 3. **Só regra confirmada entra.** O app aplica só regras `estavel`: uma regra
    nova só é aceita com medição em pelo menos uma GPU da arquitetura alvo e
    sem regressão de estabilidade (prioridade: estabilidade > latência > FPS).

@@ -110,10 +110,26 @@ Reabra o jogo a cada troca: o driver lê o perfil quando o jogo abre.
 
 ## Resultado
 
-| # | Medido em | Resultado | Decisão |
+Execução automática de 2026-12-02 no `nvt-sim` (DX11, 1920×1080, tela
+cheia com flip independente), RTX 2060 SUPER, driver 621.40, commit
+`c43ad01`; 3 sessões de 60 s de cada lado, alternadas. Mediana contra a
+base (nv-tuner aplicado); "melhor" e "pior" só com faixas separadas.
+
+| # | Candidato | Resultado no simulador | Decisão |
 |---|---|---|---|
-| 1 | — | — | pendente |
-| 2 | — | — | pendente |
-| 3 | — | — | pendente |
-| 4 | — | — | pendente |
-| 5 | — | — | pendente |
+| 1 | Energia global | Tudo dentro do ruído (FPS +0,6%, CPU→tela +0,2%) | fora: sem ganho medido |
+| 2 | Shader cache ilimitado | Tudo dentro do ruído (início dos shaders −5%, faixas sobrepostas) | fora: sem ganho medido |
+| 3 | Filtragem de textura em alto desempenho | FPS +8,7%, frametime p99 −15,7%, CPU→tela média −8,2% e p99 −15,5% | **entrou** (`filtragem-alto-desempenho`) |
+| 4 | Low Latency On | CPU→tela −47%, mas pelo limite de 1 frame pré-renderizado (veja abaixo) | fora: o Ultra completo é melhor |
+| 4b | Ultra completo (Ultra + pre-rendered = 1) | CPU→tela média −47% e p99 −49%, 1% low +6%, FPS −2,1% | **entrou**: completa `baseline-baixa-latencia-ultra` |
+| 5 | P-State 0 | não medido (exige reinício) | pendente |
+
+**Low Latency.** A regra antiga ("Ultra") não gravava *Maximum pre-rendered
+frames* = 1, e a fila de frames continuava funda. Com o limite, On e Ultra
+ficam com a mesma latência; o Ultra perde menos FPS e tem 1% low melhor,
+então a regra Ultra foi completada com o limite.
+
+Entre duas execuções seguidas, sem nenhuma mudança, a base variou até 9% no
+FPS (temperatura, estado do sistema). As comparações de candidato valem
+dentro de uma execução; a comparação entre execuções é um alarme, a ser
+confirmado com uma nova execução.

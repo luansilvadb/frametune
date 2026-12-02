@@ -99,6 +99,30 @@ const CANDIDATOS: &[Candidato] = &[
         reiniciar: false,
     },
     Candidato {
+        nome: "low-latency-ultra-completo",
+        descricao: "Low Latency Mode: Ultra com Maximum pre-rendered frames = 1 (perfil global; só DX9/DX11)",
+        // A regra atual grava CPL = Ultra e Enabled = On, sem PRERENDERLIMIT.
+        drs: &[
+            Drs {
+                id: 0x0005_F543,
+                nome_contem: None,
+                valor: 2,
+            },
+            Drs {
+                id: 0x1083_5000,
+                nome_contem: None,
+                valor: 1,
+            },
+            Drs {
+                id: 0x007B_A09E,
+                nome_contem: Some("pre-rendered frames"),
+                valor: 1,
+            },
+        ],
+        pstate: false,
+        reiniciar: false,
+    },
+    Candidato {
         nome: "pstate0",
         descricao: "P-State 0 forçado: DisableDynamicPstate = 1 + CUDA - Force P2 State: Off",
         // CUDA - Force P2 State: sem nome no driver; ID e valor Off = 0 do

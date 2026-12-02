@@ -60,6 +60,12 @@ descricao = "Ultra Low Latency - Enabled (driver: FRL Low Latency)"
 valores = { off = 0, on = 1 }
 
 [[setting]]
+nome = "prerender_limite"
+id = 0x007BA09E
+descricao = "Maximum pre-rendered frames (PRERENDERLIMIT; 0 = o jogo decide)"
+valores = { aplicacao = 0, um = 1 }
+
+[[setting]]
 nome = "limite_fps"
 id = 0x10835002
 descricao = "Frame Rate Limiter V3 (driver: Frame Rate Limiter); unidade: FPS"
@@ -106,6 +112,12 @@ nome = "af_otimizacao_amostras"
 id = 0x00E73211
 descricao = "Anisotropic Filter - Sample Optimization (só atua quando o driver controla o AF)"
 valores = { off = 0, on = 1 }
+
+[[setting]]
+nome = "filtragem_qualidade"
+id = 0x00CE2691
+descricao = "Texture filtering - Quality (QUALITY_ENHANCEMENTS)"
+valores = { alta_qualidade = 0xFFFFFFF6, qualidade = 0, desempenho = 10, alto_desempenho = 20 }
 
 [[setting]]
 nome = "aa_modo"

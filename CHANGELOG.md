@@ -9,6 +9,21 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 
 ## [Não lançado]
 
+*Fila de frames curta*
+
+### Adicionado
+
+- Filtragem de textura em alto desempenho no perfil global (regra `filtragem-alto-desempenho`), do guia do AtlasOS: no simulador, FPS +8,7% e frametime p99 −15,7%.
+- Medição automática dos candidatos com um simulador 3D (`nvt-medir auto`, só desenvolvimento), com alerta de regressão entre execuções.
+
+### Corrigido
+
+- O modo de baixa latência Ultra agora grava também o limite de 1 frame pré-renderizado. Sem ele a fila de frames continuava funda: com o limite, a latência do início do quadro até a tela cai cerca de metade em jogos DX9/DX11 sem Reflex, com FPS cerca de 2% menor.
+
+### Descartado após medição
+
+- Energia em desempenho máximo no perfil global e shader cache ilimitado, do guia do AtlasOS: sem ganho medido.
+
 ## [0.8.0] - 2026-12-02
 
 *Pós-AtlasOS*
