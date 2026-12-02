@@ -190,7 +190,8 @@ em **rascunho** com os cinco arquivos; baixa os cinco para uma pasta limpa e rod
 `nvt-assinar verificar --dir`; espera o workflow `CI` do mesmo commit **na `main`**
 terminar com sucesso; e só então publica como **normal e Latest**. As notas saem
 de [`.github/release-notes-template.md`](.github/release-notes-template.md) + a
-seção da versão no [`CHANGELOG.md`](CHANGELOG.md). Cada máquina vê a versão nova na
+seção da versão no [`CHANGELOG.md`](CHANGELOG.md), via
+[`.github/scripts/notas-release.ps1`](.github/scripts/notas-release.ps1). Cada máquina vê a versão nova na
 próxima vez que o app for aberto.
 
 1. **CHANGELOG.** Renomeie `## [Não lançado]` para `## [X.Y.Z] - AAAA-MM-DD`,
@@ -200,6 +201,14 @@ próxima vez que o app for aberto.
      da release (`nv-tuner vX.Y.Z — Texto`) e não se repete nas notas.
    - Um item por linha (sem quebrar o texto): o GitHub mostra cada quebra de
      linha das notas como quebra de verdade.
+   - Redação (vale também para commits):
+     - Resumo com até 4 palavras. Item com uma frase de até 15 palavras.
+       Assunto de commit com até 50 caracteres.
+     - Diga o que mudou, não o porquê nem o como.
+     - Números de medição ficam no doc de `regras/`, linkado pelo item.
+     - Sem negrito, rótulo com dois-pontos, parênteses explicativos,
+       ponto-e-vírgula ou listas longas.
+     - Subtítulos: Adicionado, Alterado, Removido, Corrigido, Descartado.
    - Imagens: use URL `raw.githubusercontent.com/.../vX.Y.Z/...` da própria tag.
    - Sem a seção `## [X.Y.Z]`, o workflow falha antes de criar a release.
 2. **Versão.** Suba `version` em `[workspace.package]` do `Cargo.toml` para

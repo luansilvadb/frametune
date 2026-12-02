@@ -3,9 +3,9 @@
 </p>
 
 <h2 align="center">nv-tuner {{TAG}}</h2>
-<p align="center"><em>Ajuste automático do perfil do driver NVIDIA, por GPU e por jogo, sem você precisar medir nada.</em></p>
+<p align="center"><em>Ajuste automático do driver NVIDIA, por GPU e por jogo.</em></p>
 
-> **Status: pré-alfa.** Funciona, mas foi testado em pouquíssimas máquinas (uma GPU Turing, um driver): espere bugs. Tudo o que o app muda no driver pode ser desfeito com um clique.
+> Pré-alfa, testado em poucas máquinas. Desfazer tudo volta o driver ao original.
 
 ## Novidades
 
@@ -13,25 +13,22 @@
 
 ## Instalação
 
-1. Baixe **`{{MSI}}`** em *Assets*, logo abaixo.
-2. (Opcional) Confira o SHA256, que deve ser `{{SHA256}}` (o mesmo do arquivo `.sha256`):
-   ```powershell
-   Get-FileHash .\{{MSI}} -Algorithm SHA256
-   ```
-3. Execute o MSI. O instalador **não é assinado**, então o Windows pode mostrar *"O Windows protegeu o computador"*: clique em **Mais informações → Executar assim mesmo**.
-4. Aceite o UAC. Abra o **nv-tuner** pelo Menu Iniciar (ele pede administrador ao abrir, porque grava no driver).
+1. Baixe `{{MSI}}` em Assets.
+2. Execute. Se o Windows bloquear, clique em Mais informações e Executar assim mesmo.
+3. Abra o nv-tuner pelo Menu Iniciar e aceite o UAC.
 
-**Atualizando da {{TAG_ANTERIOR}}?** Basta instalar por cima. O app confere atualizações sempre que é aberto.
+SHA256: `{{SHA256}}`
+
+Atualizando da {{TAG_ANTERIOR}}? Instale por cima.
 
 ## Como desfazer
 
-- **Voltar o driver ao estado original:** clique em **Desfazer tudo** no app.
-- **Remover o app:** use antes o **Desfazer tudo** e depois *Configurações → Aplicativos*. Desinstalar sozinho deixa o perfil do driver como está.
+Use Desfazer tudo antes de desinstalar. Desinstalar sozinho não mexe no driver.
 
 ## Requisitos
 
-Windows 10/11 x64 · GPU NVIDIA com driver recente · as regras de DLSS só agem em jogos com DLSS.
+Windows 10/11 x64 e GPU NVIDIA com driver recente.
 
 ---
 
-**Changelog completo:** https://github.com/{{REPO}}/compare/{{TAG_ANTERIOR}}...{{TAG}}
+[Changelog completo](https://github.com/{{REPO}}/compare/{{TAG_ANTERIOR}}...{{TAG}})
