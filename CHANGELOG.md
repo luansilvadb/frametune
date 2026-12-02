@@ -10,6 +10,7 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - O Limite de FPS vira um seletor, e as dicas de cada jogo abrem e fecham.
 - Busca por nome na lista de jogos.
 - Desfazer tudo pede confirmação numa caixa de diálogo.
+- A lista de jogos mostra o ícone oficial de cada jogo, tirado da Riot, da Steam ou do próprio exe.
 
 ## [0.9.1] - 2026-12-02
 

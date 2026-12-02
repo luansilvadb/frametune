@@ -98,6 +98,14 @@ fn riot_varre_dir() {
     assert_eq!(nomes, vec!["League of Legends", "VALORANT", "Outro Jogo"]);
     assert!(jogos[0].exige_vanguard);
     assert!(!jogos[1].exige_vanguard);
+    // Ícone do launcher: só quem tem o .ico na pasta Metadata.
+    assert!(
+        jogos[0]
+            .icone_launcher
+            .as_deref()
+            .is_some_and(|p| p.ends_with("league_of_legends.live.ico"))
+    );
+    assert_eq!(jogos[1].icone_launcher, None);
     assert!(jogos.iter().all(|j| j.launcher == Launcher::Riot));
     assert_eq!(
         pasta_canonica(&jogos[0].pasta),
@@ -141,4 +149,12 @@ fn xbox_config() {
     assert_eq!(jogos[0].launcher, Launcher::Xbox);
     assert!(jogos[0].pasta.ends_with("JogoX"));
     assert!(jogos[0].exe_indicado.is_none());
+}
+
+#[test]
+fn steam_icone_do_cache_da_biblioteca() {
+    let raiz = fixture("steam");
+    let ico = steam::icone(&raiz, "1000").unwrap();
+    assert!(ico.ends_with("0123456789abcdef0123456789abcdef01234567.jpg"));
+    assert_eq!(steam::icone(&raiz, "2000"), None);
 }

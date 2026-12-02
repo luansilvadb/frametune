@@ -8,7 +8,7 @@ mod textos;
 mod trabalho;
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -20,6 +20,7 @@ use gpui_kit::component::{ActiveTheme, Icon, StyledExt, TitleBar, h_flex, v_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use nv_tuner::app::{JogoPainel, Painel};
+use nv_tuner::motor::varredura::{FormatoIcone, formato_icone};
 use nv_tuner::nucleo::Preferences;
 use nvt_atualizacao::Manifesto;
 
@@ -68,6 +69,8 @@ struct Janela {
     abertos: HashSet<String>,
     comandos: Sender<Comando>,
     logo: Arc<Image>,
+    /// Ícone oficial de cada jogo (por nome), montado quando chega um painel.
+    icones: HashMap<String, Arc<Image>>,
     /// Última altura pedida à janela, para não repetir o pedido.
     altura_pedida: Rc<Cell<f32>>,
     /// Campo de busca da lista de jogos.
@@ -96,6 +99,7 @@ impl Janela {
             abertos: HashSet::new(),
             comandos,
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO.to_vec())),
+            icones: HashMap::new(),
             altura_pedida: Rc::new(Cell::new(0.)),
         }
     }
@@ -114,7 +118,10 @@ impl Janela {
                 let vivo = this.update(cx, |j, cx| {
                     for e in lote {
                         match e {
-                            Evento::Painel(p) => j.painel = Some(*p),
+                            Evento::Painel(p) => {
+                                j.icones = icones_do_painel(&p);
+                                j.painel = Some(*p);
+                            }
                             Evento::Mensagem(m) => j.mensagem = Some(m),
                             Evento::Atualizacao(m) => j.atualizacao = Some(m),
                             Evento::Livre => j.ocupado = false,
@@ -620,6 +627,31 @@ impl Janela {
         )
     }
 
+    /// Ícone oficial do jogo; sem ele, a sigla no quadrado.
+    fn icone_jogo(&self, j: &JogoPainel) -> Div {
+        let caixa = div()
+            .size(px(32.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center();
+        match self.icones.get(&j.nome) {
+            Some(icone) => caixa.child(
+                img(icone.clone())
+                    .size(px(32.))
+                    .rounded(px(6.))
+                    .object_fit(ObjectFit::Contain),
+            ),
+            None => caixa
+                .rounded(px(6.))
+                .bg(cor(tema::SELECIONADO))
+                .text_size(px(tema::TAM_LEGENDA))
+                .font_semibold()
+                .text_color(cor(0xE4E4E7))
+                .child(t::sigla(&j.nome)),
+        }
+    }
+
     fn linha_jogo(&self, i: usize, j: &JogoPainel, cx: &mut Context<Self>) -> Div {
         let tem_dicas = !j.orientacoes.is_empty();
         let aberto = tem_dicas && self.abertos.contains(&j.nome);
@@ -635,20 +667,7 @@ impl Janela {
             .min_h(px(tema::ALTURA_LINHA))
             .px(px(tema::ESP_4))
             .py(px(tema::ESP_3))
-            .child(
-                div()
-                    .size(px(32.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .bg(cor(tema::SELECIONADO))
-                    .text_size(px(tema::TAM_LEGENDA))
-                    .font_semibold()
-                    .text_color(cor(0xE4E4E7))
-                    .child(t::sigla(&j.nome)),
-            )
+            .child(self.icone_jogo(j))
             .child(
                 v_flex()
                     .flex_1()
@@ -983,4 +1002,21 @@ impl Render for Janela {
             )
             .children(self.dialogo(cx))
     }
+}
+
+/// Imagens dos ícones do painel. O decodificador do `.ico` pega a maior
+/// imagem do arquivo e a GPU reduz para 32 px.
+fn icones_do_painel(p: &Painel) -> HashMap<String, Arc<Image>> {
+    p.jogos
+        .iter()
+        .filter_map(|j| {
+            let bytes = j.icone.clone()?;
+            let formato = match formato_icone(&bytes)? {
+                FormatoIcone::Ico => ImageFormat::Ico,
+                FormatoIcone::Jpeg => ImageFormat::Jpeg,
+                FormatoIcone::Png => ImageFormat::Png,
+            };
+            Some((j.nome.clone(), Arc::new(Image::from_bytes(formato, bytes))))
+        })
+        .collect()
 }

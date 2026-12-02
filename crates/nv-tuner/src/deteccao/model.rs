@@ -69,6 +69,9 @@ pub struct DetectedGame {
     pub exe_indicado: Option<PathBuf>,
     /// Metadado do launcher Riot: `dependencies.vanguard: true`.
     pub exige_vanguard: bool,
+    /// Ícone que o launcher guarda para o jogo, fora da pasta dele (Riot:
+    /// `.ico` em `Metadata`; Steam: `.jpg` em `appcache\librarycache`).
+    pub icone_launcher: Option<PathBuf>,
 }
 
 impl DetectedGame {
@@ -80,6 +83,7 @@ impl DetectedGame {
             app_id: None,
             exe_indicado: None,
             exige_vanguard: false,
+            icone_launcher: None,
         }
     }
 
@@ -157,6 +161,9 @@ pub fn deduplicar(jogos: Vec<DetectedGame>) -> Vec<DetectedGame> {
                 }
                 if vence.exe_indicado.is_none() {
                     vence.exe_indicado = perde.exe_indicado;
+                }
+                if vence.icone_launcher.is_none() {
+                    vence.icone_launcher = perde.icone_launcher;
                 }
                 vence.exige_vanguard |= perde.exige_vanguard;
                 *atual = vence;

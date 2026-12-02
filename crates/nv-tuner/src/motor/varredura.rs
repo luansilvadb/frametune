@@ -30,6 +30,8 @@ pub struct JogoEntrada {
     pub reflex: Option<bool>,
     pub anticheat_kernel: Option<bool>,
     pub steam_appid: Option<u32>,
+    /// Ícone para a lista: `.ico`, `.jpg` ou `.png` (ver [`escolher_icone`]).
+    pub icone: Option<Vec<u8>>,
 }
 
 impl JogoEntrada {
@@ -43,6 +45,7 @@ impl JogoEntrada {
             reflex: None,
             anticheat_kernel: None,
             steam_appid: None,
+            icone: None,
         }
     }
 
@@ -172,7 +175,56 @@ fn entrada_de(j: &DetectedGame, t: &GameTraits) -> Option<JogoEntrada> {
     e.reflex = (t.reflex.confianca >= Confianca::Media).then_some(t.reflex.valor);
     e.anticheat_kernel = t.anticheat_kernel().then_some(true);
     e.steam_appid = j.steam_appid();
+    e.icone = escolher_icone(
+        j.icone_launcher.as_deref().and_then(ler_ico_launcher),
+        t.icone.clone(),
+    );
     Some(e)
+}
+
+/// Maior `.ico` de launcher aceito.
+const LIMITE_ICO: u64 = 4 * 1024 * 1024;
+
+/// Lê o ícone que o launcher guarda (fora da pasta do jogo).
+fn ler_ico_launcher(caminho: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(caminho)
+        .ok()?
+        .take(LIMITE_ICO + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= LIMITE_ICO).then_some(bytes)
+}
+
+/// Formato de imagem de um ícone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatoIcone {
+    Ico,
+    Jpeg,
+    Png,
+}
+
+/// Formato pelo cabeçalho; `None` se não for imagem conhecida.
+pub fn formato_icone(b: &[u8]) -> Option<FormatoIcone> {
+    if b.len() <= 6 {
+        None
+    } else if b.starts_with(&[0, 0, 1, 0]) {
+        Some(FormatoIcone::Ico)
+    } else if b.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(FormatoIcone::Jpeg)
+    } else if b.starts_with(b"\x89PNG") {
+        Some(FormatoIcone::Png)
+    } else {
+        None
+    }
+}
+
+/// Ordem: ícone do launcher, depois o do exe. Sem nenhum, a tela usa a sigla.
+/// Só aceita imagem de formato conhecido.
+pub fn escolher_icone(launcher: Option<Vec<u8>>, exe: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let valido = |b: &Vec<u8>| formato_icone(b).is_some();
+    launcher.filter(valido).or_else(|| exe.filter(valido))
 }
 
 /// Capacidades da primeira GPU NVIDIA e do monitor principal.
@@ -209,4 +261,46 @@ pub fn capacidades_com_exibicao<S: DriverStore>(
             ativo: exibicao.vrr_ativo,
         },
     })
+}
+
+#[cfg(test)]
+mod testes_icone {
+    use super::{FormatoIcone, escolher_icone, formato_icone};
+
+    fn ico(marca: u8) -> Vec<u8> {
+        vec![0, 0, 1, 0, 1, 0, marca]
+    }
+
+    #[test]
+    fn launcher_vence_exe() {
+        assert_eq!(escolher_icone(Some(ico(1)), Some(ico(2))), Some(ico(1)));
+    }
+
+    #[test]
+    fn sem_launcher_usa_exe() {
+        assert_eq!(escolher_icone(None, Some(ico(2))), Some(ico(2)));
+    }
+
+    #[test]
+    fn launcher_invalido_cai_no_exe() {
+        assert_eq!(
+            escolher_icone(Some(b"PNG...".to_vec()), Some(ico(2))),
+            Some(ico(2))
+        );
+    }
+
+    #[test]
+    fn jpg_do_launcher_vale() {
+        let jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 1];
+        assert_eq!(formato_icone(&jpg), Some(FormatoIcone::Jpeg));
+        assert_eq!(escolher_icone(Some(jpg.clone()), Some(ico(2))), Some(jpg));
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        assert_eq!(formato_icone(&png), Some(FormatoIcone::Png));
+    }
+
+    #[test]
+    fn sem_nenhum_fica_sem_icone() {
+        assert_eq!(escolher_icone(None, None), None);
+        assert_eq!(escolher_icone(Some(vec![0, 0, 1, 0]), None), None);
+    }
 }

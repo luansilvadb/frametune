@@ -98,13 +98,37 @@ pub fn varrer_raiz(raiz: &Path) -> Result<Vec<DetectedGame>, String> {
             }
             // Manifesto corrompido não derruba a biblioteca.
             if let Ok(src) = std::fs::read_to_string(e.path()) {
-                if let Ok(Some(j)) = jogo_de_manifesto(&src, &lib) {
+                if let Ok(Some(mut j)) = jogo_de_manifesto(&src, &lib) {
+                    j.icone_launcher = j.app_id.as_deref().and_then(|id| icone(raiz, id));
                     out.push(j);
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// Ícone do jogo no cache da biblioteca da Steam: o `.jpg` com nome de hash
+/// SHA-1 no topo de `appcache\librarycache\<appid>` (formato atual) ou
+/// `<appid>_icon.jpg` (formato antigo).
+pub fn icone(raiz: &Path, appid: &str) -> Option<PathBuf> {
+    let cache = raiz.join("appcache").join("librarycache");
+    let antigo = cache.join(format!("{appid}_icon.jpg"));
+    std::fs::read_dir(cache.join(appid))
+        .ok()
+        .and_then(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .find(|p| {
+                    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
+                    let nome = p.file_stem().and_then(|n| n.to_str()).unwrap_or_default();
+                    ext.eq_ignore_ascii_case("jpg")
+                        && nome.len() == 40
+                        && nome.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+        })
+        .or_else(|| antigo.is_file().then_some(antigo))
 }
 
 pub fn varrer() -> Result<Vec<DetectedGame>, String> {

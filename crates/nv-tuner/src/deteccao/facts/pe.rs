@@ -200,6 +200,41 @@ pub(super) fn imports_de_bytes(bytes: &[u8]) -> Result<Imports, ErroPe> {
     Ok(out)
 }
 
+/// Primeiro grupo de ícones do exe, remontado como arquivo `.ico`.
+///
+/// Monta o arquivo à mão com o tamanho real de cada imagem (o `write` do
+/// pelite confia em `dwBytesInRes`, que pode não bater). `None` se não houver
+/// ícone legível.
+pub(super) fn icone_de_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    let pe = PeFile::from_bytes(bytes).ok()?;
+    let res = pe.resources().ok()?;
+    let (_, grupo) = res.icons().find_map(Result::ok)?;
+    let imagens: Vec<_> = grupo
+        .entries()
+        .iter()
+        .filter_map(|e| grupo.image(e.nId).ok().map(|img| (e, img)))
+        .filter(|(_, img)| !img.is_empty())
+        .collect();
+    let n = u16::try_from(imagens.len()).ok().filter(|&n| n > 0)?;
+    let mut ico = Vec::new();
+    ico.extend_from_slice(&[0, 0, 1, 0]);
+    ico.extend_from_slice(&n.to_le_bytes());
+    let mut offset = 6 + 16 * u32::from(n);
+    for (e, img) in &imagens {
+        let tamanho = u32::try_from(img.len()).ok()?;
+        ico.extend_from_slice(&[e.bWidth, e.bHeight, e.bColorCount, 0]);
+        ico.extend_from_slice(&e.wPlanes.to_le_bytes());
+        ico.extend_from_slice(&e.wBitCount.to_le_bytes());
+        ico.extend_from_slice(&tamanho.to_le_bytes());
+        ico.extend_from_slice(&offset.to_le_bytes());
+        offset = offset.checked_add(tamanho)?;
+    }
+    for (_, img) in &imagens {
+        ico.extend_from_slice(img);
+    }
+    Some(ico)
+}
+
 /// Dados de VERSIONINFO de uma DLL.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Versao {
@@ -331,5 +366,29 @@ mod testes {
             assert!(!imp.dlls.is_empty());
             assert!(versao(k).unwrap().versao.is_some());
         }
+    }
+
+    #[test]
+    fn icone_de_exe_real_vira_ico_valido() {
+        let p = Path::new(r"C:\Windows\System32\notepad.exe");
+        if !p.exists() {
+            return;
+        }
+        let ico = icone_de_bytes(&ler_compartilhado(p).unwrap()).expect("notepad tem ícone");
+        assert_eq!(&ico[..4], &[0, 0, 1, 0]);
+        let n = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+        assert!(n > 0);
+        // Toda entrada aponta para dentro do arquivo.
+        for i in 0..n {
+            let e = &ico[6 + 16 * i..6 + 16 * (i + 1)];
+            let tam = u32::from_le_bytes(e[8..12].try_into().unwrap()) as usize;
+            let off = u32::from_le_bytes(e[12..16].try_into().unwrap()) as usize;
+            assert!(off + tam <= ico.len());
+        }
+    }
+
+    #[test]
+    fn sem_ico_em_bytes_que_nao_sao_pe() {
+        assert_eq!(icone_de_bytes(b"MZ nada"), None);
     }
 }

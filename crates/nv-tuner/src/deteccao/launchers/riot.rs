@@ -100,6 +100,8 @@ pub fn varrer_dir(riot: &Path) -> Result<Vec<DetectedGame>, String> {
             let mut j = DetectedGame::new(Launcher::Riot, nome_produto(id), pasta)
                 .with_app_id(dirnome.clone());
             j.exige_vanguard = p.vanguard;
+            let ico = d.join(format!("{dirnome}.ico"));
+            j.icone_launcher = ico.is_file().then_some(ico);
             out.push(j);
         }
     }

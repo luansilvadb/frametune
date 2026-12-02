@@ -100,6 +100,9 @@ pub struct GameTraits {
     pub anticheats: Vec<FatoAnticheat>,
     /// A listagem atingiu o limite de arquivos.
     pub listagem_truncada: bool,
+    /// Ícone do exe principal como arquivo `.ico`, tirado dos mesmos bytes
+    /// lidos para os imports (nenhuma leitura a mais).
+    pub icone: Option<Vec<u8>>,
 }
 
 impl GameTraits {
@@ -596,6 +599,7 @@ fn analisar_listagem_verificada<E>(
     let mut ofuscados = false;
     let mut api = None;
     let mut exe_dir_rel = String::new();
+    let mut icone = None;
     if let Some(c) = principal {
         if let Some(a) = listagem.arquivos.iter().find(|a| a.caminho == c.caminho) {
             exe_dir_rel = a
@@ -604,7 +608,9 @@ fn analisar_listagem_verificada<E>(
                 .map(|(d, _)| d.to_string())
                 .unwrap_or_default();
         }
-        match ler(&c.caminho)?.and_then(|bytes| pe::imports_de_bytes(&bytes)) {
+        let lido = ler(&c.caminho)?;
+        icone = lido.as_ref().ok().and_then(|b| pe::icone_de_bytes(b));
+        match lido.and_then(|bytes| pe::imports_de_bytes(&bytes)) {
             Ok(imp) => {
                 let sistema = imp.dlls.iter().any(|d| {
                     d == "kernel32.dll" || d == "ntdll.dll" || d.starts_with("api-ms-win-")
@@ -639,6 +645,7 @@ fn analisar_listagem_verificada<E>(
             &mut ler,
         )?,
         listagem_truncada: listagem.truncada,
+        icone,
     })
 }
 

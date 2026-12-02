@@ -49,6 +49,8 @@ pub struct JogoPainel {
     /// Desses, quantos o driver ainda não tem.
     pub pendentes: usize,
     pub orientacoes: Vec<Orientacao>,
+    /// Ícone oficial (`.ico`, `.jpg` ou `.png`); `None` = a tela mostra a sigla.
+    pub icone: Option<Vec<u8>>,
 }
 
 /// O que a tela mostra.
@@ -121,7 +123,16 @@ impl App {
         match self
             .com_driver(|d| motor::planejar(d, &self.regras, &self.base, &self.estado, &v.jogos))
         {
-            Ok(diff) => preencher(&mut p, &diff),
+            Ok(diff) => {
+                preencher(&mut p, &diff);
+                for j in &mut p.jogos {
+                    j.icone = v
+                        .jogos
+                        .iter()
+                        .find(|e| e.nome == j.nome)
+                        .and_then(|e| e.icone.clone());
+                }
+            }
             Err(e) => p.erro_driver = Some(e.to_string()),
         }
         if let Ok(api) = NvApi::load() {
@@ -257,6 +268,7 @@ fn preencher(p: &mut Painel, diff: &Diff) {
                     .get(&j.perfil)
                     .map(|r| r.orientacoes.clone())
                     .unwrap_or_default(),
+                icone: None,
             }
         })
         .collect();
