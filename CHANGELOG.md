@@ -133,10 +133,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Protocolo v3.
 - GitHub Actions sem Node 20.
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/luansilvadb/nv-tuner/v0.0.2/docs/ui-capturas/jogos.png" width="720" alt="Tela Jogos">
-</p>
-
 ## [0.0.1] - 2026-11-25
 
 - Detecção da GPU e dos jogos instalados.

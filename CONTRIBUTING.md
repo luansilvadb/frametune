@@ -207,7 +207,7 @@ próxima vez que o app for aberto.
      - Sem negrito, rótulo com dois-pontos, parênteses explicativos,
        ponto-e-vírgula ou listas longas.
      - Sem subtítulos: uma lista só por versão, cada item claro sozinho.
-   - Imagens: use URL `raw.githubusercontent.com/.../vX.Y.Z/...` da própria tag.
+   - Sem imagens.
    - Sem a seção `## [X.Y.Z]`, o workflow falha antes de criar a release.
 2. **Versão.** Suba `version` em `[workspace.package]` do `Cargo.toml` para
    `X.Y.Z` (a tag precisa bater e ser maior que a Latest, senão o workflow
