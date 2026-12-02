@@ -1,5 +1,7 @@
-# Ferramenta fora do workspace principal: gera os PNGs e o nv-tuner.ico a
-# partir de assets/logo.svg. Uso (na raiz do repositório):
+# Ferramenta fora do workspace principal: gera os PNGs, o nv-tuner.ico e os
+# wordmarks a partir dos SVGs de assets/ (logo.svg, logo-pequeno.svg e
+# wordmark.fonte.svg). Roda no Windows (o wordmark usa a Segoe UI). Uso (na
+# raiz do repositório):
 #   cargo run --release --manifest-path assets/gerar-icones/Cargo.toml
 [package]
 name = "gerar-icones"

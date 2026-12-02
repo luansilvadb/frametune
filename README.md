@@ -1,4 +1,9 @@
-# nv-tuner
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-escuro.svg">
+    <img src="assets/wordmark-claro.svg" alt="nv-tuner" height="64">
+  </picture>
+</h1>
 
 Ajusta o driver NVIDIA, global e por jogo, para menor input lag e frametime estável.
 
