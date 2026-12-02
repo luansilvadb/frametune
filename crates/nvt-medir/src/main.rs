@@ -1,4 +1,5 @@
-//! `nvt-medir`: kit de medição dos candidatos a regra (`regras/candidatos-atlas.md`).
+//! `nvt-medir`: kit de medição dos candidatos a regra (`regras/candidatos-atlas.md`
+//! e `regras/candidatos-drs.md`).
 //!
 //! Só para desenvolvimento: não entra no MSI. Rode da raiz do repositório,
 //! num terminal de administrador (gravar no driver e no registro exige).
@@ -10,7 +11,8 @@
 //! nvt-medir estado                   mostra o candidato ligado
 //! nvt-medir capturar [rotulo]        uma sessão com o PresentMon (rótulo padrão: o candidato ligado ou "base")
 //! nvt-medir relatorio [pasta]        métricas por sessão e comparação com "base"
-//! nvt-medir auto [candidatos|todos]  tudo sozinho com o simulador nvt-sim (veja `auto.rs`)
+//! nvt-medir auto [candidatos|todos] [--apis dx11,dx12,vulkan]
+//!                                    tudo sozinho com o simulador nvt-sim (veja `auto.rs`)
 //! ```
 //!
 //! Tudo fica em `local/medicao/` (fora do git): os CSVs do PresentMon e
@@ -24,6 +26,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 pub(crate) const PASTA: &str = "local/medicao";
+/// APIs do simulador, na ordem das rodadas.
+pub(crate) const APIS: [&str; 3] = ["dx11", "dx12", "vulkan"];
 const PASTA_PRESENTMON: &str = "local/presentmon";
 const PROCESSO_PADRAO: &str = "wardogsclient-win64-shipping.exe";
 
@@ -65,7 +69,7 @@ fn main() -> ExitCode {
 }
 
 const AJUDA: &str = "uso: nvt-medir conferir | ligar <candidato> | voltar | estado | \
-capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \nauto [candidatos|todos] [--rodadas N] [--segundos N]";
+capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \nauto [candidatos|todos] [--apis dx11,dx12,vulkan] [--rodadas N] [--segundos N]";
 
 pub(crate) fn opcao(args: &[String], nome: &str) -> Option<String> {
     args.iter()

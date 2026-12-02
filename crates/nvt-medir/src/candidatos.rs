@@ -1,4 +1,5 @@
-//! Candidatos do guia do AtlasOS e como ligá-los e voltá-los.
+//! Candidatos a regra (guia do AtlasOS, garimpo de settings DRS e
+//! rejulgamento das regras atuais) e como ligá-los e voltá-los.
 //!
 //! Antes de gravar, o nome de cada setting é conferido no próprio driver: se
 //! o ID não for o esperado, nada é gravado. O original vai para
@@ -6,7 +7,7 @@
 
 use std::path::Path;
 
-use nvt_drs::{NvApi, Session, SettingValue};
+use nvt_drs::{NvApi, Profile, Session, SettingValue};
 use serde::{Deserialize, Serialize};
 use winreg::RegKey;
 use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE};
@@ -16,19 +17,44 @@ const CLASSE_VIDEO: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
 const PSTATE: &str = "DisableDynamicPstate";
 
+/// Valor que o candidato grava numa setting.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Valor {
+    Fixo(u32),
+    /// Volta ao padrão do driver (tira o valor próprio do perfil base). Serve
+    /// para rejulgar uma regra: mede o nv-tuner sem ela.
+    Padrao,
+}
+
+impl std::fmt::Display for Valor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Valor::Fixo(v) => write!(f, "{v}"),
+            Valor::Padrao => f.write_str("padrão do driver"),
+        }
+    }
+}
+
 /// Uma setting DRS no perfil base.
 struct Drs {
     id: u32,
     /// Trecho que o nome da setting no driver precisa conter. `None` = a
     /// setting não tem nome no driver; o ID vem da fonte citada no candidato.
     nome_contem: Option<&'static str>,
-    valor: u32,
+    valor: Valor,
 }
 
 struct Candidato {
     nome: &'static str,
     descricao: &'static str,
     drs: &'static [Drs],
+    /// APIs do simulador em que o candidato pode mudar algo (vazio = todas).
+    apis: &'static [&'static str],
+    /// Regra do nv-tuner que este candidato tira (rejulgamento): um ganho aqui
+    /// quer dizer que a regra atrapalha.
+    rejulga: Option<&'static str>,
+    /// Fica fora de `auto todos` (só roda quando pedido pelo nome).
+    so_pedido: bool,
     /// Grava `DisableDynamicPstate = 1` nas chaves de vídeo da NVIDIA.
     pstate: bool,
     /// Só vale depois de o driver recarregar o registro: o kit reinicia o
@@ -36,107 +62,181 @@ struct Candidato {
     reiniciar: bool,
 }
 
+/// Candidato só de DRS, para todas as APIs.
+const fn drs(nome: &'static str, descricao: &'static str, drs: &'static [Drs]) -> Candidato {
+    Candidato {
+        nome,
+        descricao,
+        drs,
+        apis: &[],
+        rejulga: None,
+        so_pedido: false,
+        pstate: false,
+        reiniciar: false,
+    }
+}
+
+const fn fixo(id: u32, nome_contem: Option<&'static str>, valor: u32) -> Drs {
+    Drs {
+        id,
+        nome_contem,
+        valor: Valor::Fixo(valor),
+    }
+}
+
+const fn padrao(id: u32, nome_contem: Option<&'static str>) -> Drs {
+    Drs {
+        id,
+        nome_contem,
+        valor: Valor::Padrao,
+    }
+}
+
 // IDs e valores: `NvApiDriverSettings.h` do SDK da NVAPI, salvo onde indicado.
+// O nome de cada setting com nome no driver é conferido antes de gravar.
 const CANDIDATOS: &[Candidato] = &[
-    Candidato {
-        nome: "shader-cache-ilimitado",
-        descricao: "Shader Cache Size: Unlimited (perfil global)",
+    // ── Guia do AtlasOS, já medidos uma vez (rejulgados pelo critério novo) ──
+    drs(
+        "shader-cache-ilimitado",
+        "Shader Cache Size: Unlimited (perfil global)",
         // PS_SHADERDISKCACHE_MAX_SIZE_MAX.
-        drs: &[Drs {
-            id: 0x00AC_8497,
-            nome_contem: Some("shader disk cache"),
-            valor: 0xFFFF_FFFF,
-        }],
-        pstate: false,
-        reiniciar: false,
-    },
-    Candidato {
-        nome: "filtragem-alto-desempenho",
-        descricao: "Texture filtering - Quality: High performance (perfil global)",
-        // QUALITY_ENHANCEMENTS_HIGHPERFORMANCE.
-        drs: &[Drs {
-            id: 0x00CE_2691,
-            nome_contem: Some("texture filtering - quality"),
-            valor: 0x14,
-        }],
-        pstate: false,
-        reiniciar: false,
-    },
-    Candidato {
-        nome: "energia-global",
-        descricao: "Power management mode: Prefer maximum performance (perfil global)",
+        &[fixo(0x00AC_8497, Some("shader disk cache"), 0xFFFF_FFFF)],
+    ),
+    drs(
+        "energia-global",
+        "Power management mode: Prefer maximum performance (perfil global)",
         // PREFERRED_PSTATE_PREFER_MAX.
-        drs: &[Drs {
-            id: 0x1057_EB71,
-            nome_contem: Some("power management"),
-            valor: 1,
-        }],
-        pstate: false,
-        reiniciar: false,
+        &[fixo(0x1057_EB71, Some("power management"), 1)],
+    ),
+    Candidato {
+        apis: &["dx11"],
+        ..drs(
+            "low-latency-on",
+            "Low Latency Mode: On em vez de Ultra (perfil global; só DX9/DX11)",
+            // Como o Painel grava "On": CPL State = On e Ultra desligado (sem
+            // nome no driver; IDs no catálogo `regras/settings.toml`) e
+            // PRERENDERLIMIT = 1.
+            &[
+                fixo(0x0005_F543, None, 1),
+                fixo(0x1083_5000, Some("frl low latency"), 0),
+                fixo(0x007B_A09E, Some("pre-rendered frames"), 1),
+            ],
+        )
     },
     Candidato {
-        nome: "low-latency-on",
-        descricao: "Low Latency Mode: On em vez de Ultra (perfil global; só DX9/DX11)",
-        // Como o Painel grava "On": CPL State = On e Ultra desligado (sem nome no
-        // driver; IDs no catálogo `regras/settings.toml`) e PRERENDERLIMIT = 1.
-        drs: &[
-            Drs {
-                id: 0x0005_F543,
-                nome_contem: None,
-                valor: 1,
-            },
-            Drs {
-                id: 0x1083_5000,
-                nome_contem: None,
-                valor: 0,
-            },
-            Drs {
-                id: 0x007B_A09E,
-                nome_contem: Some("pre-rendered frames"),
-                valor: 1,
-            },
-        ],
-        pstate: false,
-        reiniciar: false,
-    },
-    Candidato {
-        nome: "low-latency-ultra-completo",
-        descricao: "Low Latency Mode: Ultra com Maximum pre-rendered frames = 1 (perfil global; só DX9/DX11)",
-        // A regra atual grava CPL = Ultra e Enabled = On, sem PRERENDERLIMIT.
-        drs: &[
-            Drs {
-                id: 0x0005_F543,
-                nome_contem: None,
-                valor: 2,
-            },
-            Drs {
-                id: 0x1083_5000,
-                nome_contem: None,
-                valor: 1,
-            },
-            Drs {
-                id: 0x007B_A09E,
-                nome_contem: Some("pre-rendered frames"),
-                valor: 1,
-            },
-        ],
-        pstate: false,
-        reiniciar: false,
-    },
-    Candidato {
-        nome: "pstate0",
-        descricao: "P-State 0 forçado: DisableDynamicPstate = 1 + CUDA - Force P2 State: Off",
-        // CUDA - Force P2 State: sem nome no driver; ID e valor Off = 0 do
-        // NVIDIA Profile Inspector (CustomSettingNames.xml).
-        drs: &[Drs {
-            id: 0x5016_6C5E,
-            nome_contem: None,
-            valor: 0,
-        }],
+        // Ajuste de registro: fora do escopo atual (só DRS). Fica para
+        // consulta manual, fora de `auto todos`.
+        so_pedido: true,
         pstate: true,
         reiniciar: true,
+        ..drs(
+            "pstate0",
+            "P-State 0 forçado: DisableDynamicPstate = 1 + CUDA - Force P2 State: Off",
+            // CUDA - Force P2 State: sem nome no driver; ID e valor Off = 0 do
+            // NVIDIA Profile Inspector (CustomSettingNames.xml).
+            &[fixo(0x5016_6C5E, None, 0)],
+        )
+    },
+    // ── Garimpo: settings DRS globais fora do guia do Atlas ──────────────────
+    drs(
+        "threaded-optimization-on",
+        "Threaded optimization: On (perfil global; padrão Auto)",
+        // OGL_THREAD_CONTROL_ENABLE.
+        &[fixo(0x20C1_221E, Some("threaded optimization"), 1)],
+    ),
+    drs(
+        "threaded-optimization-off",
+        "Threaded optimization: Off (perfil global; padrão Auto)",
+        // OGL_THREAD_CONTROL_DISABLE.
+        &[fixo(0x20C1_221E, Some("threaded optimization"), 2)],
+    ),
+    Candidato {
+        apis: &["vulkan"],
+        ..drs(
+            "vulkan-present-dxgi",
+            "Vulkan/OpenGL present method: Prefer layered on DXGI Swapchain (perfil global; padrão Auto)",
+            // OGL_CPL_PREFER_DXPRESENT_PREFER_ENABLED.
+            &[fixo(0x20D6_90F8, Some("present method"), 1)],
+        )
+    },
+    drs(
+        "lod-bias-clamp",
+        "Texture filtering - Negative LOD bias: Clamp (perfil global; padrão Allow)",
+        // PS_TEXFILTER_NO_NEG_LODBIAS_ON.
+        &[fixo(0x0019_BB68, Some("negative lod bias"), 1)],
+    ),
+    drs(
+        "af-otimizacoes-on",
+        "Texture filtering - Anisotropic filter e sample optimization: On (hoje Off por baseline-filtragem-pela-aplicacao)",
+        // PS_TEXFILTER_BILINEAR_IN_ANISO_ON e PS_TEXFILTER_ANISO_OPTS2_ON.
+        &[
+            fixo(0x0084_CD70, Some("anisotropic filter optimization"), 1),
+            fixo(0x00E7_3211, Some("anisotropic sample optimization"), 1),
+        ],
+    ),
+    drs(
+        "ansel-off",
+        "Ansel: desligado (perfil global)",
+        // ANSEL_ALLOW_DISALLOWED.
+        &[fixo(0x1035_DB89, Some("ansel"), 0)],
+    ),
+    // ── Rejulgamento: o nv-tuner sem cada regra que o simulador alcança ──────
+    Candidato {
+        rejulga: Some("baseline-baixa-latencia-ultra"),
+        ..drs(
+            "sem-baixa-latencia",
+            "Sem a regra de baixa latência: Low Latency e pre-rendered frames no padrão do driver",
+            &[
+                padrao(0x0005_F543, None),
+                padrao(0x1083_5000, Some("frl low latency")),
+                padrao(0x007B_A09E, Some("pre-rendered frames")),
+            ],
+        )
+    },
+    Candidato {
+        rejulga: Some("filtragem-alto-desempenho"),
+        ..drs(
+            "sem-filtragem-alto-desempenho",
+            "Sem a regra de filtragem: Texture filtering - Quality no padrão do driver",
+            &[padrao(0x00CE_2691, Some("texture filtering - quality"))],
+        )
+    },
+    Candidato {
+        rejulga: Some("sync-desligado"),
+        ..drs(
+            "sem-sync",
+            "Sem a regra de sincronismo: V-Sync e G-SYNC no padrão do driver",
+            &[
+                padrao(0x00A8_79CF, Some("vertical sync")),
+                padrao(0x1094_F157, Some("vrr global feature")),
+                padrao(0x10A8_79CF, Some("g-sync")),
+            ],
+        )
     },
 ];
+
+fn candidato(nome: &str) -> Option<&'static Candidato> {
+    CANDIDATOS.iter().find(|c| c.nome == nome)
+}
+
+/// Candidatos de `auto todos`.
+pub fn nomes_auto() -> Vec<&'static str> {
+    CANDIDATOS
+        .iter()
+        .filter(|c| !c.so_pedido)
+        .map(|c| c.nome)
+        .collect()
+}
+
+/// O candidato roda nesta API do simulador?
+pub fn vale_para(nome: &str, api: &str) -> bool {
+    candidato(nome).is_some_and(|c| c.apis.is_empty() || c.apis.contains(&api))
+}
+
+/// Regra que o candidato tira, se for um rejulgamento.
+pub fn rejulga(nome: &str) -> Option<&'static str> {
+    candidato(nome).and_then(|c| c.rejulga)
+}
 
 pub fn nomes() -> Vec<&'static str> {
     CANDIDATOS.iter().map(|c| c.nome).collect()
@@ -261,6 +361,14 @@ pub fn conferir() -> Result<(), String> {
                 "  0x{:08X} “{nome}” {} · atual {atual} · candidato {}",
                 d.id, ok, d.valor
             );
+            if let Some(p) = s
+                .get_setting(base, d.id)
+                .map_err(texto)?
+                .and_then(|a| a.predefined)
+                .and_then(|p| p.as_u32())
+            {
+                println!("    padrão do driver {p}");
+            }
         }
         if c.pstate {
             for k in subchaves_nvidia()? {
@@ -277,9 +385,7 @@ pub fn conferir() -> Result<(), String> {
 
 /// `dica`: diz o que fazer antes de medir (só no uso manual).
 pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
-    let c = CANDIDATOS
-        .iter()
-        .find(|c| c.nome == nome)
+    let c = candidato(nome)
         .ok_or_else(|| format!("candidato desconhecido “{nome}”: {}", nomes().join(", ")))?;
     if let Some(o) = ler_originais(pasta)? {
         return Err(format!(
@@ -327,7 +433,10 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
 
     // 2. Gravações.
     for d in c.drs {
-        s.set_setting_u32(base, d.id, d.valor).map_err(texto)?;
+        match d.valor {
+            Valor::Fixo(v) => s.set_setting_u32(base, d.id, v).map_err(texto)?,
+            Valor::Padrao => tirar_proprio(&s, base, d.id)?,
+        }
     }
     s.save().map_err(texto)?;
     for k in &chaves {
@@ -341,11 +450,13 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
     let s2 = Session::open(&api).map_err(texto)?;
     let base2 = s2.base_profile().map_err(texto)?;
     for d in c.drs {
-        let lido = s2
-            .get_setting(base2, d.id)
-            .map_err(texto)?
-            .and_then(|x| x.value.as_u32());
-        if lido != Some(d.valor) {
+        let lido = s2.get_setting(base2, d.id).map_err(texto)?;
+        let certo = match d.valor {
+            Valor::Fixo(v) => lido.as_ref().and_then(|x| x.value.as_u32()) == Some(v),
+            Valor::Padrao => lido.as_ref().is_none_or(|x| !x.is_user_specified()),
+        };
+        if !certo {
+            let lido = lido.and_then(|x| x.value.as_u32());
             return Err(format!(
                 "0x{:08X}: lido {lido:?} depois de gravar {} (rode `nvt-medir voltar`)",
                 d.id, d.valor
@@ -369,6 +480,21 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Tira o valor próprio do perfil base: volta ao padrão do driver (ou apaga,
+/// se a setting não tem padrão).
+fn tirar_proprio(s: &Session<'_>, base: Profile<'_>, id: u32) -> Result<(), String> {
+    match s.get_setting(base, id).map_err(texto)? {
+        Some(a) if a.is_user_specified() => {
+            if a.predefined.is_some() {
+                s.restore_setting_default(base, id).map_err(texto)
+            } else {
+                s.delete_setting(base, id).map_err(texto)
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn voltar(pasta: &Path) -> Result<(), String> {
     let Some(o) = ler_originais(pasta)? else {
         println!("nada a voltar.");
@@ -378,17 +504,9 @@ pub fn voltar(pasta: &Path) -> Result<(), String> {
     let s = Session::open(&api).map_err(texto)?;
     let base = s.base_profile().map_err(texto)?;
     for d in &o.drs {
-        let atual = s.get_setting(base, d.id).map_err(texto)?;
-        match (&d.valor, atual) {
-            (Some(v), _) => s.set_setting(base, d.id, v).map_err(texto)?,
-            (None, Some(a)) if a.is_user_specified() => {
-                if a.predefined.is_some() {
-                    s.restore_setting_default(base, d.id).map_err(texto)?;
-                } else {
-                    s.delete_setting(base, d.id).map_err(texto)?;
-                }
-            }
-            (None, _) => {}
+        match &d.valor {
+            Some(v) => s.set_setting(base, d.id, v).map_err(texto)?,
+            None => tirar_proprio(&s, base, d.id)?,
         }
     }
     s.save().map_err(texto)?;

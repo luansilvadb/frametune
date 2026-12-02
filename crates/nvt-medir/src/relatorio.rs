@@ -1,5 +1,9 @@
-//! Métricas de cada sessão (CSV do PresentMon 2.x) e comparação com `base`.
+//! Métricas de cada sessão (CSV do PresentMon 2.x), comparação com `base` e
+//! veredito de cada candidato.
 //!
+//! - Oscilação quadro a quadro: média de |ftᵢ − ftᵢ₋₁| / média dos dois, em %.
+//!   Mede o quanto o ritmo dos quadros varia de um para o seguinte (engasgos e
+//!   tremido), sem depender de as fases da cena serem mais pesadas ou leves.
 //! - FPS médio = 1000 / média do frametime (`MsBetweenPresents`).
 //! - 1% low = 1000 / média do 1% de frametimes mais longos.
 //! - Frametime p99 (posto mais próximo).
@@ -11,6 +15,11 @@
 //!
 //! Um candidato só conta como diferença real numa métrica quando as faixas
 //! (mín..máx entre sessões) dele e da `base` não se sobrepõem.
+//!
+//! O veredito segue a ordem de prioridade do projeto: **estabilidade do
+//! frametime** (oscilação, frametime p99, 1% low) primeiro, depois latência,
+//! depois FPS médio. O primeiro grupo com diferença real decide; um grupo com
+//! uma métrica melhor e outra pior é "misto" e vai para decisão humana.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -23,6 +32,8 @@ pub const MIN_SESSOES: usize = 3;
 pub struct Sessao {
     pub rotulo: String,
     pub frames: usize,
+    /// Oscilação quadro a quadro, em %.
+    pub oscilacao: f64,
     pub fps_medio: f64,
     pub low_1: f64,
     pub ft_p99: f64,
@@ -36,8 +47,13 @@ pub struct Sessao {
     pub modo: String,
 }
 
-/// Modo em que a imagem vai direto para a tela, como num jogo em tela cheia.
-pub const MODO_DIRETO: &str = "Hardware: Independent Flip";
+/// A imagem vai direto para a tela, sem o compositor, como num jogo em tela
+/// cheia? Todos os modos "Hardware…" do PresentMon: Independent Flip
+/// (DXGI), Legacy Flip (Vulkan nativo, tela cheia exclusiva) e Hardware
+/// Composed (planos de sobreposição).
+pub fn modo_direto(modo: &str) -> bool {
+    modo.starts_with("Hardware")
+}
 
 fn media(v: &[f64]) -> f64 {
     v.iter().sum::<f64>() / v.len() as f64
@@ -124,6 +140,7 @@ impl Sessao {
             ));
         }
         let fps_medio = 1000.0 / media(&ft);
+        let oscilacao = oscilacao(&ft);
         let mut ord = ft.clone();
         ord.sort_by(f64::total_cmp);
         let n1 = (ord.len() / 100).max(1);
@@ -134,6 +151,7 @@ impl Sessao {
         Ok(Self {
             rotulo: rotulo.to_owned(),
             frames: ft.len(),
+            oscilacao,
             fps_medio,
             low_1,
             ft_p99,
@@ -153,9 +171,10 @@ impl Sessao {
     pub fn linha(&self) -> String {
         let en = |v: Option<f64>| v.map_or("—".into(), |v| format!("{v:.2}"));
         format!(
-            "{:<28} {:>6} frames · FPS {:>7.1} · 1% low {:>7.1} · ft p99 {:>6.2} ms · CPU→tela média {} p99 {} ms · entrada→fóton média {} p99 {} ms",
+            "{:<30} {:>6} frames · oscilação {:>5.2}% · FPS {:>7.1} · 1% low {:>7.1} · ft p99 {:>6.2} ms · CPU→tela média {} p99 {} ms · entrada→fóton média {} p99 {} ms",
             self.rotulo,
             self.frames,
+            self.oscilacao,
             self.fps_medio,
             self.low_1,
             self.ft_p99,
@@ -163,7 +182,7 @@ impl Sessao {
             en(self.tela_p99),
             en(self.entrada_media),
             en(self.entrada_p99)
-        ) + if self.modo.is_empty() || self.modo == MODO_DIRETO {
+        ) + if self.modo.is_empty() || modo_direto(&self.modo) {
             ""
         } else {
             " · AVISO: modo composto (sem flip independente)"
@@ -171,18 +190,40 @@ impl Sessao {
     }
 }
 
-/// Uma métrica, e se maior é melhor.
-type Metrica = (&'static str, fn(&Sessao) -> Option<f64>, bool);
+/// Oscilação quadro a quadro, em %: média de |ftᵢ − ftᵢ₋₁| sobre a média
+/// dos dois quadros.
+fn oscilacao(ft: &[f64]) -> f64 {
+    let n = ft.len().saturating_sub(1).max(1) as f64;
+    ft.windows(2)
+        .map(|w| (w[1] - w[0]).abs() / ((w[0] + w[1]) / 2.0))
+        .sum::<f64>()
+        / n
+        * 100.0
+}
 
-const METRICAS: [Metrica; 8] = [
-    ("FPS médio", |s| Some(s.fps_medio), true),
-    ("1% low", |s| Some(s.low_1), true),
-    ("frametime p99", |s| Some(s.ft_p99), false),
-    ("CPU→tela média", |s| s.tela_media, false),
-    ("CPU→tela p99", |s| s.tela_p99, false),
-    ("entrada→fóton média", |s| s.entrada_media, false),
-    ("entrada→fóton p99", |s| s.entrada_p99, false),
-    ("início (shaders)", |s| s.inicio_ms, false),
+/// Grupo de uma métrica, em ordem de prioridade no veredito.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grupo {
+    Estabilidade,
+    Latencia,
+    Fps,
+    /// Mostrada, mas fora do veredito.
+    Informativa,
+}
+
+/// Uma métrica, se maior é melhor, e o grupo.
+type Metrica = (&'static str, fn(&Sessao) -> Option<f64>, bool, Grupo);
+
+const METRICAS: [Metrica; 9] = [
+    ("oscilação", |s| Some(s.oscilacao), false, Grupo::Estabilidade),
+    ("frametime p99", |s| Some(s.ft_p99), false, Grupo::Estabilidade),
+    ("1% low", |s| Some(s.low_1), true, Grupo::Estabilidade),
+    ("CPU→tela média", |s| s.tela_media, false, Grupo::Latencia),
+    ("CPU→tela p99", |s| s.tela_p99, false, Grupo::Latencia),
+    ("entrada→fóton média", |s| s.entrada_media, false, Grupo::Latencia),
+    ("entrada→fóton p99", |s| s.entrada_p99, false, Grupo::Latencia),
+    ("FPS médio", |s| Some(s.fps_medio), true, Grupo::Fps),
+    ("início (shaders)", |s| s.inicio_ms, false, Grupo::Informativa),
 ];
 
 fn mediana(mut v: Vec<f64>) -> f64 {
@@ -270,7 +311,7 @@ const FORA_DA_REGRESSAO: &[&str] = &["início (shaders)"];
 pub fn comparacao(base: &[Sessao], cand: &[Sessao]) -> (Vec<String>, bool) {
     let mut linhas = Vec::new();
     let mut piorou = false;
-    for (nome, f, maior_melhor) in METRICAS {
+    for (nome, f, maior_melhor, _) in METRICAS {
         let b: Vec<f64> = base.iter().filter_map(f).collect();
         let c: Vec<f64> = cand.iter().filter_map(f).collect();
         if b.is_empty() || c.is_empty() {
@@ -285,8 +326,180 @@ pub fn comparacao(base: &[Sessao], cand: &[Sessao]) -> (Vec<String>, bool) {
     (linhas, piorou)
 }
 
-/// Relatório de uma pasta: sessões e cada rótulo contra `base`.
+/// Efeito de um candidato numa API, pelo primeiro grupo com diferença real.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Efeito {
+    Melhora(Grupo),
+    Piora(Grupo),
+    /// No mesmo grupo, uma métrica melhorou e outra piorou.
+    Misto(Grupo),
+    /// Nenhuma métrica fora do ruído.
+    Neutro,
+    /// Menos de `MIN_SESSOES` de um dos lados.
+    Insuficiente,
+}
+
+impl std::fmt::Display for Efeito {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let g = |g: &Grupo| match g {
+            Grupo::Estabilidade => "estabilidade",
+            Grupo::Latencia => "latência",
+            Grupo::Fps => "FPS",
+            Grupo::Informativa => "informativa",
+        };
+        match self {
+            Efeito::Melhora(x) => write!(f, "melhora ({})", g(x)),
+            Efeito::Piora(x) => write!(f, "piora ({})", g(x)),
+            Efeito::Misto(x) => write!(f, "misto ({})", g(x)),
+            Efeito::Neutro => f.write_str("sem efeito"),
+            Efeito::Insuficiente => f.write_str("sessões insuficientes"),
+        }
+    }
+}
+
+/// Efeito do candidato contra a base, na ordem estabilidade > latência > FPS.
+pub fn efeito(base: &[Sessao], cand: &[Sessao]) -> Efeito {
+    if base.len() < MIN_SESSOES || cand.len() < MIN_SESSOES {
+        return Efeito::Insuficiente;
+    }
+    for grupo in [Grupo::Estabilidade, Grupo::Latencia, Grupo::Fps] {
+        let (mut melhor, mut pior) = (false, false);
+        for (_, f, maior_melhor, g) in METRICAS {
+            if g != grupo {
+                continue;
+            }
+            let b: Vec<f64> = base.iter().filter_map(f).collect();
+            let c: Vec<f64> = cand.iter().filter_map(f).collect();
+            if b.len() < MIN_SESSOES || c.len() < MIN_SESSOES {
+                continue;
+            }
+            match comparar(&b, &c, maior_melhor).1 {
+                Veredito::Melhor => melhor = true,
+                Veredito::Pior => pior = true,
+                _ => {}
+            }
+        }
+        match (melhor, pior) {
+            (true, true) => return Efeito::Misto(grupo),
+            (true, false) => return Efeito::Melhora(grupo),
+            (false, true) => return Efeito::Piora(grupo),
+            (false, false) => {}
+        }
+    }
+    Efeito::Neutro
+}
+
+/// Decisão sobre um candidato, juntando as APIs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Decisao {
+    /// Melhora em pelo menos uma API e não piora em nenhuma.
+    Promover,
+    /// Piora em alguma API e não melhora em nenhuma.
+    Descartar,
+    /// Melhora numa API e piora (ou fica misto) noutra: decisão humana.
+    Consultar,
+    SemEfeito,
+    Insuficiente,
+}
+
+pub fn decisao(efeitos: &[Efeito]) -> Decisao {
+    let validos: Vec<&Efeito> = efeitos
+        .iter()
+        .filter(|e| **e != Efeito::Insuficiente)
+        .collect();
+    if validos.is_empty() {
+        return Decisao::Insuficiente;
+    }
+    let melhora = validos.iter().any(|e| matches!(e, Efeito::Melhora(_)));
+    let piora = validos.iter().any(|e| matches!(e, Efeito::Piora(_)));
+    let misto = validos.iter().any(|e| matches!(e, Efeito::Misto(_)));
+    if misto || (melhora && piora) {
+        Decisao::Consultar
+    } else if melhora {
+        Decisao::Promover
+    } else if piora {
+        Decisao::Descartar
+    } else {
+        Decisao::SemEfeito
+    }
+}
+
+/// Texto da decisão; num rejulgamento (o candidato tira a regra `regra`), um
+/// ganho quer dizer que a regra atrapalha.
+pub fn texto_decisao(d: Decisao, regra: Option<&str>) -> String {
+    match (d, regra) {
+        (Decisao::Promover, None) => "PROMOVER: melhora e não piora em nenhuma API".into(),
+        (Decisao::Descartar, None) => "fora: piora".into(),
+        (Decisao::SemEfeito, None) => "fora: sem ganho medido".into(),
+        (Decisao::Promover, Some(r)) => {
+            format!("CONSULTAR: sem a regra `{r}` ficou melhor (a regra atrapalha)")
+        }
+        (Decisao::Descartar, Some(r)) => format!("regra `{r}` confirmada: sem ela piora"),
+        (Decisao::SemEfeito, Some(r)) => {
+            format!("regra `{r}` sem efeito medido no simulador")
+        }
+        (Decisao::Consultar, _) => "CONSULTAR: melhora numa API e piora noutra".into(),
+        (Decisao::Insuficiente, _) => "insuficiente: são 3 sessões de cada, no mínimo".into(),
+    }
+}
+
+/// Subpastas por API de uma execução, na ordem dada.
+pub fn pastas_api(pasta: &Path) -> Vec<(String, std::path::PathBuf)> {
+    crate::APIS
+        .iter()
+        .map(|a| (a.to_string(), pasta.join(a)))
+        .filter(|(_, p)| p.is_dir())
+        .collect()
+}
+
+/// Relatório de uma execução: por API, quando houver subpastas `dx11`,
+/// `dx12` e `vulkan`, com a decisão de cada candidato no fim; senão, a pasta
+/// como uma sessão só (captura manual).
 pub fn texto(pasta: &Path) -> Result<String, String> {
+    use std::collections::BTreeMap;
+    use std::fmt::Write;
+    let apis = pastas_api(pasta);
+    if apis.is_empty() {
+        return texto_pasta(pasta);
+    }
+    let mut t = String::new();
+    // candidato → [(api, efeito)]
+    let mut efeitos: BTreeMap<String, Vec<(String, Efeito)>> = BTreeMap::new();
+    for (api, p) in &apis {
+        let _ = writeln!(t, "══ {api} ══");
+        t.push_str(&texto_pasta(p)?);
+        let grupos = sessoes(p)?;
+        let Some(base) = grupos.get("base") else {
+            continue;
+        };
+        for (rotulo, cand) in grupos.iter().filter(|(r, _)| *r != "base") {
+            efeitos
+                .entry(rotulo.clone())
+                .or_default()
+                .push((api.clone(), efeito(base, cand)));
+        }
+        t.push('\n');
+    }
+    let _ = writeln!(
+        t,
+        "══ decisão (estabilidade > latência > FPS; faixas sem sobreposição) ══"
+    );
+    for (rotulo, por_api) in &efeitos {
+        let lista: Vec<String> = por_api.iter().map(|(a, e)| format!("{a}: {e}")).collect();
+        let e: Vec<Efeito> = por_api.iter().map(|(_, e)| *e).collect();
+        let _ = writeln!(
+            t,
+            "{rotulo:<30} {}\n{:<30} → {}",
+            lista.join(" · "),
+            "",
+            texto_decisao(decisao(&e), crate::candidatos::rejulga(rotulo))
+        );
+    }
+    Ok(t)
+}
+
+/// Relatório de uma pasta: sessões e cada rótulo contra `base`.
+fn texto_pasta(pasta: &Path) -> Result<String, String> {
     use std::fmt::Write;
     let grupos = sessoes(pasta)?;
     let mut t = String::new();
@@ -310,6 +523,7 @@ pub fn texto(pasta: &Path) -> Result<String, String> {
         for l in comparacao(base, cand).0 {
             let _ = writeln!(t, "{l}");
         }
+        let _ = writeln!(t, "  → {}", efeito(base, cand));
     }
     Ok(t)
 }
@@ -393,6 +607,81 @@ mod testes {
     fn poucas_sessoes_nao_dao_veredito() {
         let (_, v) = comparar(&[100.0], &[200.0], true);
         assert_eq!(v, Veredito::Insuficiente);
+    }
+
+    #[test]
+    fn modos_hardware_sao_diretos() {
+        assert!(modo_direto("Hardware: Independent Flip"));
+        assert!(modo_direto("Hardware: Legacy Flip"));
+        assert!(modo_direto("Hardware Composed: Independent Flip"));
+        assert!(!modo_direto("Composed: Flip"));
+    }
+
+    #[test]
+    fn oscilacao_mede_a_variacao_entre_quadros() {
+        // Ritmo constante: zero.
+        assert!(oscilacao(&[5.0; 10]).abs() < 1e-12);
+        // 4 e 6 ms alternados: |6−4| / 5 = 40% em todo par.
+        let alternado: Vec<f64> = (0..10).map(|i| if i % 2 == 0 { 4.0 } else { 6.0 }).collect();
+        assert!((oscilacao(&alternado) - 40.0).abs() < 1e-9);
+    }
+
+    fn sessao(oscilacao: f64, ft_p99: f64, fps: f64, tela: f64) -> Sessao {
+        Sessao {
+            rotulo: "x".into(),
+            frames: 1000,
+            oscilacao,
+            fps_medio: fps,
+            low_1: 100.0,
+            ft_p99,
+            tela_media: Some(tela),
+            tela_p99: Some(tela * 2.0),
+            entrada_media: None,
+            entrada_p99: None,
+            inicio_ms: None,
+            modo: String::new(),
+        }
+    }
+
+    fn tres(f: impl Fn(f64) -> Sessao) -> Vec<Sessao> {
+        vec![f(0.0), f(0.1), f(0.2)]
+    }
+
+    #[test]
+    fn estabilidade_decide_antes_de_fps() {
+        let base = tres(|d| sessao(10.0 + d, 5.0, 200.0 + d, 8.0));
+        // Menos FPS, mas oscilação menor: melhora pela estabilidade.
+        let cand = tres(|d| sessao(7.0 + d, 5.0, 190.0 + d, 8.0));
+        assert_eq!(efeito(&base, &cand), Efeito::Melhora(Grupo::Estabilidade));
+        // Mais FPS, mas oscilação maior: piora.
+        let cand = tres(|d| sessao(13.0 + d, 5.0, 220.0 + d, 8.0));
+        assert_eq!(efeito(&base, &cand), Efeito::Piora(Grupo::Estabilidade));
+    }
+
+    #[test]
+    fn latencia_decide_quando_estabilidade_empata() {
+        let base = tres(|d| sessao(10.0 + d, 5.0, 200.0, 8.0 + d));
+        let cand = tres(|d| sessao(10.0 + d, 5.0, 190.0 + d, 6.0 + d));
+        assert_eq!(efeito(&base, &cand), Efeito::Melhora(Grupo::Latencia));
+    }
+
+    #[test]
+    fn grupo_com_melhora_e_piora_e_misto() {
+        let base = tres(|d| sessao(10.0 + d, 5.0 + d, 200.0, 8.0));
+        let cand = tres(|d| sessao(7.0 + d, 6.0 + d, 200.0, 8.0));
+        assert_eq!(efeito(&base, &cand), Efeito::Misto(Grupo::Estabilidade));
+    }
+
+    #[test]
+    fn decisao_junta_as_apis() {
+        use Efeito::*;
+        let e = Grupo::Estabilidade;
+        assert_eq!(decisao(&[Melhora(e), Neutro, Neutro]), Decisao::Promover);
+        assert_eq!(decisao(&[Melhora(e), Piora(Grupo::Fps)]), Decisao::Consultar);
+        assert_eq!(decisao(&[Neutro, Misto(e)]), Decisao::Consultar);
+        assert_eq!(decisao(&[Piora(e), Neutro]), Decisao::Descartar);
+        assert_eq!(decisao(&[Neutro, Neutro]), Decisao::SemEfeito);
+        assert_eq!(decisao(&[Insuficiente]), Decisao::Insuficiente);
     }
 
     #[test]

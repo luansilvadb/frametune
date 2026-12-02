@@ -9,7 +9,8 @@ do crate `nv-tuner` e embutidas no binário.
 | `settings.toml` | Catálogo de settings: nome simbólico → ID DRS e valores aceitos (também é a lista permitida de gravação) |
 | `base.toml` | Regras: baseline global, V-Sync e G-SYNC sempre desligados e override de DLSS |
 | `jogos.toml` | Base de jogos competitivos: executáveis, anticheat e o que ajustar dentro de cada jogo |
-| `candidatos-atlas.md` | Itens do guia do AtlasOS à espera de medição, com o protocolo |
+| `candidatos-atlas.md` | Itens do guia do AtlasOS medidos, com o protocolo |
+| `candidatos-drs.md` | Settings DRS fora do guia do Atlas, rejulgamento das regras e o critério (estabilidade > latência > FPS) |
 
 ## Princípios
 

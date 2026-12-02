@@ -1,28 +1,35 @@
-//! `nvt-sim`: simulador 3D determinístico em DirectX 11 para o kit de medição.
+//! `nvt-sim`: simulador 3D determinístico para o kit de medição, em
+//! Direct3D 11, Direct3D 12 ou Vulkan, com a mesma cena nas três APIs.
 //!
 //! Roda sempre a mesma cena pelo mesmo tempo, sem limite de FPS e sem V-Sync
-//! (flip model com tearing, como um jogo em tela cheia). A cena depende só do
-//! tempo, não do FPS: duas execuções desenham o mesmo percurso. A latência é
-//! medida pelo PresentMon do início do quadro na CPU até a tela, sem depender
-//! de mouse (entrada sintética não é atribuída de forma confiável).
+//! (apresentação com tearing, como um jogo em tela cheia). A cena depende só
+//! do tempo, não do FPS: duas execuções desenham o mesmo percurso. A latência
+//! é medida pelo PresentMon do início do quadro na CPU até a tela, sem
+//! depender de mouse (entrada sintética não é atribuída de forma confiável).
 //!
-//! Fases (cada uma um terço da duração):
+//! Fases (cada uma um quarto da duração; veja [`comum::carga`]):
 //! 1. pesada e estável (muitas amostras de textura por pixel);
 //! 2. leve e estável (FPS alto, CPU e fila de frames em evidência);
-//! 3. alternando pesada/leve a cada segundo (clocks e energia em evidência).
+//! 3. presa na CPU (milhares de draw calls pequenas: custo do driver);
+//! 4. alternando pesada/leve a cada segundo (clocks e energia em evidência).
 //!
 //! Os pixel shaders são `--variantes` cópias únicas, criadas no início; o
 //! tempo de criação (`inicio_ms`) mostra o efeito do shader cache do driver.
-//! O DXBC fica em cache próprio (`--cache`), para o tempo medido ser só o do
-//! driver, não o do compilador HLSL.
+//! O código intermediário (DXBC ou SPIR-V) fica em cache próprio (`--cache`),
+//! para o tempo medido ser só o do driver, não o do compilador.
 //!
 //! ```text
-//! nvt-sim [--segundos 60] [--variantes 256] [--janela] [--cache local/sim-cache]
+//! nvt-sim [--api dx11|dx12|vulkan] [--segundos 60] [--variantes 256] [--janela] [--cache local/sim-cache]
 //! ```
 //!
 //! No fim, imprime uma linha JSON com o resumo.
 
-mod d3d;
+mod comum;
+mod d3d11;
+mod d3d12;
+mod hlsl;
+mod janela;
+mod vulkan;
 
 use std::time::{Duration, Instant};
 
@@ -30,7 +37,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_QUIT,
 };
 
+use comum::Render;
+
+/// APIs aceitas em `--api`.
+const APIS: [&str; 3] = ["dx11", "dx12", "vulkan"];
+
 struct Opcoes {
+    api: String,
     segundos: f32,
     variantes: u32,
     janela: bool,
@@ -50,29 +63,17 @@ fn opcoes() -> Result<Opcoes, String> {
                 .map_err(|_| format!("{n} precisa ser um número inteiro"))
         })
     };
+    let api = valor("--api").unwrap_or_else(|| "dx11".into());
+    if !APIS.contains(&api.as_str()) {
+        return Err(format!("--api precisa ser {}", APIS.join(", ")));
+    }
     Ok(Opcoes {
+        api,
         segundos: num("--segundos", 60)?.max(1) as f32,
         variantes: num("--variantes", 256)?.clamp(1, 4096),
         janela: args.iter().any(|a| a == "--janela"),
         cache: valor("--cache").unwrap_or_else(|| "local/sim-cache".into()),
     })
-}
-
-/// Amostras de textura por pixel no instante `t` (a carga da GPU).
-fn carga(t: f32, duracao: f32) -> f32 {
-    const PESADA: f32 = 24.0;
-    const LEVE: f32 = 2.0;
-    match (t / duracao * 3.0) as u32 {
-        0 => PESADA,
-        1 => LEVE,
-        _ => {
-            if (t as u32) % 2 == 0 {
-                PESADA
-            } else {
-                LEVE
-            }
-        }
-    }
 }
 
 fn main() {
@@ -90,8 +91,13 @@ fn main() {
 }
 
 fn rodar(o: &Opcoes) -> Result<(), String> {
-    let janela = d3d::criar_janela(o.janela)?;
-    let mut r = d3d::Render::novo(janela.hwnd, janela.largura, janela.altura)?;
+    let janela = janela::criar_janela(o.janela)?;
+    let (hwnd, l, a) = (janela.hwnd, janela.largura, janela.altura);
+    let mut r: Box<dyn Render> = match o.api.as_str() {
+        "dx12" => Box::new(d3d12::D3d12::novo(hwnd, l, a)?),
+        "vulkan" => Box::new(vulkan::Vulkan::novo(hwnd, l, a)?),
+        _ => Box::new(d3d11::D3d11::novo(hwnd, l, a)?),
+    };
 
     let inicio = Instant::now();
     r.criar_shaders(o.variantes, &o.cache)?;
@@ -122,37 +128,23 @@ fn rodar(o: &Opcoes) -> Result<(), String> {
         let agora = Instant::now();
         if agora >= proxima_amostra {
             amostras_frente.1 += 1;
-            if d3d::em_primeiro_plano(janela.hwnd) {
+            if janela::em_primeiro_plano(hwnd) {
                 amostras_frente.0 += 1;
             } else {
-                d3d::trazer_para_frente(janela.hwnd, !o.janela);
+                janela::trazer_para_frente(hwnd, !o.janela);
             }
             proxima_amostra = agora + Duration::from_secs(1);
         }
-        r.quadro(t, carga(t, o.segundos))?;
+        r.quadro(t, comum::carga(t, o.segundos))?;
         frames += 1;
     }
     println!(
-        "{{\"inicio_ms\":{inicio_ms:.1},\"frames\":{frames},\"segundos\":{},\"largura\":{},\"altura\":{},\"variantes\":{},\"tearing\":{},\"primeiro_plano\":{:.2}}}",
+        "{{\"api\":\"{}\",\"inicio_ms\":{inicio_ms:.1},\"frames\":{frames},\"segundos\":{},\"largura\":{l},\"altura\":{a},\"variantes\":{},\"tearing\":{},\"primeiro_plano\":{:.2}}}",
+        o.api,
         o.segundos,
-        janela.largura,
-        janela.altura,
         o.variantes,
         r.tearing(),
         f64::from(amostras_frente.0) / f64::from(amostras_frente.1.max(1))
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn fases_da_carga() {
-        assert_eq!(carga(1.0, 60.0), 24.0);
-        assert_eq!(carga(25.0, 60.0), 2.0);
-        assert_eq!(carga(40.5, 60.0), 24.0);
-        assert_eq!(carga(41.5, 60.0), 2.0);
-    }
 }

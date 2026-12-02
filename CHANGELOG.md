@@ -9,8 +9,13 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 
 ## [Não lançado]
 
+### Alterado
+
+- Medição (só desenvolvimento): o simulador `nvt-sim` desenha a mesma cena em DirectX 11, DirectX 12 e Vulkan, com uma fase nova presa na CPU (milhares de draw calls). O `nvt-medir auto` mede cada candidato nas três APIs, com a oscilação quadro a quadro como métrica nova, e decide pela ordem frametime estável > latência > FPS médio. A ordem das sessões gira a cada rodada, para a base não rodar sempre primeiro.
+
 ### Descartado após medição
 
+- Seis settings DRS globais fora do guia do AtlasOS (threaded optimization On e Off, apresentação do Vulkan pelo DXGI, LOD bias negativo travado, otimizações anisotrópicas e Ansel desligado): nenhuma deixou o frametime mais estável no simulador em DX11, DX12 ou Vulkan; a apresentação do Vulkan pelo DXGI piorou muito (FPS −24%). Detalhes em `regras/candidatos-drs.md`.
 - P-State 0 forçado, do guia do AtlasOS: no simulador, FPS +2,9% e latência praticamente igual, com a GPU no clock máximo mesmo parada (mais consumo e calor o tempo todo).
 
 ## [0.9.0] - 2026-12-02

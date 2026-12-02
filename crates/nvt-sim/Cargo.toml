@@ -1,6 +1,6 @@
 [package]
 name = "nvt-sim"
-description = "Simulador 3D determinístico (DirectX 11) para medir candidatos sem jogo (só desenvolvimento; não entra no MSI)"
+description = "Simulador 3D determinístico (DirectX 11, DirectX 12 e Vulkan) para medir candidatos sem jogo (só desenvolvimento; não entra no MSI)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,15 +14,22 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_Security",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Vulkan: carrega o vulkan-1.dll que vem com o driver (sem Vulkan SDK).
+ash = "0.38"
+# WGSL → SPIR-V em Rust puro, sem compilador externo.
+naga = { version = "30", features = ["wgsl-in", "spv-out"] }
 
 [lints]
 workspace = true

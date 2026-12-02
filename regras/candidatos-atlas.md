@@ -14,9 +14,11 @@ lista: o app já as aplica pela janela (veja o README).
 
 O mesmo das regras atuais:
 
-- **Métricas:** FPS médio, 1% low, frametime p99 e entrada→fóton (média e
-  p99), com PresentMon ou o FrameView, e o Reflex Latency Analyzer quando
-  houver.
+- **Métricas:** oscilação quadro a quadro, frametime p99, 1% low,
+  entrada→fóton (média e p99) e FPS médio, com PresentMon ou o FrameView, e
+  o Reflex Latency Analyzer quando houver.
+- **Prioridade:** frametime estável primeiro, depois latência, depois FPS
+  médio (detalhes em [`candidatos-drs.md`](candidatos-drs.md#critério)).
 - **Cena:** repetível (replay, benchmark interno ou rota fixa), de 60 s ou
   mais, sem gravação de tela.
 - **Sessões:** no mínimo 3 com o valor atual e 3 com o candidato,
@@ -28,36 +30,42 @@ O mesmo das regras atuais:
 
 ## Medição automática
 
-Tudo roda sem ninguém, com o simulador `nvt-sim`: uma cena 3D em
-DirectX 11 sempre igual, em tela cheia, sem limite de FPS e sem V-Sync, com
-fase pesada, leve e alternada (clocks). Num terminal de administrador, na
+Tudo roda sem ninguém, com o simulador `nvt-sim`: uma cena 3D sempre igual
+em DirectX 11, DirectX 12 e Vulkan, em tela cheia, sem limite de FPS e sem
+V-Sync, com fase pesada, leve, presa na CPU e alternada (clocks); veja
+[`candidatos-drs.md`](candidatos-drs.md#simulador). Num terminal de administrador, na
 raiz do repositório, com o PresentMon em `local/presentmon/` e o nv-tuner
 **ligado** (a base é o nv-tuner aplicado):
 
 ```powershell
-cargo run -p nvt-medir -- auto                      # todos os candidatos
-cargo run -p nvt-medir -- auto energia-global --rodadas 5
+cargo run --release -p nvt-medir -- auto                      # todos, nas 3 APIs
+cargo run --release -p nvt-medir -- auto energia-global --rodadas 5 --apis dx11
 ```
 
 O que acontece:
 
 1. Confere o nv-tuner ligado e nenhum candidato ativo, e compila o simulador.
-2. Roda uma sessão de aquecimento, descartada.
-3. Em cada rodada: uma sessão base e uma de cada candidato. O candidato
-   volta ao original logo depois, mesmo se a sessão der erro.
-4. Grava tudo em `local/medicao/execucoes/<data-hora>/` (CSVs, `meta.json`
-   com commit, driver e GPU, e `relatorio.txt`).
-5. Compara cada candidato com a base e a base com a da execução anterior.
+2. Roda uma sessão de aquecimento por API, descartada.
+3. Em cada rodada e em cada API: uma sessão base e uma de cada candidato que
+   vale nela, numa ordem que gira a cada rodada (a base sai no início, no
+   meio e no fim). O candidato volta ao original logo depois, mesmo se a
+   sessão der erro.
+4. Grava tudo em `local/medicao/execucoes/<data-hora>/<api>/` (CSVs), com
+   `meta.json` (commit, driver, GPU) e `relatorio.txt` na pasta da execução.
+5. Compara cada candidato com a base em cada API, decide pela ordem
+   estabilidade > latência > FPS juntando as APIs, e compara a base de cada
+   API com a da execução anterior.
    Uma métrica pior com faixas separadas é **regressão**: rode `auto` depois
    de cada driver novo ou versão nova do nv-tuner.
 
-Métricas: FPS médio, 1% low, frametime p99, latência CPU→tela (média e p99)
-e o tempo de criação dos shaders. Só há veredito com pelo menos 3 sessões de
-cada lado e faixas sem sobreposição; antes disso o relatório diz
-`Insuficiente`. Com 3 rodadas e 60 s por sessão, uma execução completa leva
-cerca de 18 minutos com a tela ocupada.
+Métricas: oscilação quadro a quadro, frametime p99, 1% low, latência
+CPU→tela (média e p99), FPS médio e o tempo de criação dos shaders
+(informativo). Só há veredito com pelo menos 3 sessões de cada lado e faixas
+sem sobreposição; antes disso o relatório diz `Insuficiente`. Com 3 rodadas
+e 60 s por sessão, uma execução completa de todos os candidatos nas três
+APIs leva cerca de 2 horas com a tela ocupada.
 
-O P-State 0 só vale depois de o driver reler o registro: o kit reinicia o
+O P-State 0 (fora de `auto todos`; só pelo nome) só vale depois de o driver reler o registro: o kit reinicia o
 driver de vídeo (`pnputil /restart-device`) a cada troca, sem reiniciar o PC;
 a tela pisca nesse momento.
 
