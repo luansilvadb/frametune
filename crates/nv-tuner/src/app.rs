@@ -60,6 +60,8 @@ pub struct Painel {
     pub gpu: Option<String>,
     /// Ajustes do plano no perfil global.
     pub ajustes_globais: usize,
+    /// Desses, quantos o driver ainda não tem.
+    pub pendentes_globais: usize,
     /// Ajustes que o driver ainda não tem (global + jogos + reversões + tela).
     pub pendentes: usize,
     /// Ajustes de tela pendentes, já descritos.
@@ -237,6 +239,7 @@ fn preencher(p: &mut Painel, diff: &Diff) {
         caps.arquitetura, caps.driver_version.0[0], caps.driver_version.0[1]
     ));
     p.ajustes_globais = diff.plano.global.len();
+    p.pendentes_globais = diff.pendentes(&crate::nucleo::Alvo::Global);
     p.pendentes = diff.mudancas.len() + diff.reverter.len();
     p.avisos.extend(diff.ignorados.iter().cloned());
     p.jogos = diff

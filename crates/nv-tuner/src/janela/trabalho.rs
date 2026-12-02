@@ -22,7 +22,7 @@ pub enum Comando {
 #[derive(Debug, Clone)]
 pub enum Evento {
     Painel(Box<Painel>),
-    Mensagem(String),
+    Mensagem(textos::Mensagem),
     /// Versão nova disponível.
     Atualizacao(Manifesto),
     /// O instalador foi iniciado: fechar a janela.
@@ -40,7 +40,9 @@ pub fn iniciar() -> (Sender<Comando>, Receiver<Evento>) {
         let mut app = match App::carregar() {
             Ok(a) => a,
             Err(e) => {
-                let _ = tx.send(Evento::Mensagem(format!("Regras inválidas: {e}")));
+                let _ = tx.send(Evento::Mensagem(textos::Mensagem::erro(format!(
+                    "Regras inválidas: {e}"
+                ))));
                 return;
             }
         };

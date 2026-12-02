@@ -5,6 +5,12 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+- A janela segue o visual do Windows 11, com uma cor de destaque só.
+- A janela ajusta a altura ao conteúdo.
+- O Limite de FPS vira um seletor, e as dicas de cada jogo abrem e fecham.
+- Busca por nome na lista de jogos.
+- Desfazer tudo pede confirmação numa caixa de diálogo.
+
 ## [0.9.1] - 2026-12-02
 
 - O simulador de medição roda em DirectX 11, DirectX 12 e Vulkan.

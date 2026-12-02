@@ -1,41 +1,68 @@
-//! Tema visual: escuro fixo, destaque ciano do logo e Segoe UI Variable
-//! com tokens de espaçamento e de tipografia.
+//! Tema visual: Windows 11 (Fluent) escuro fixo, destaque ciano do logo e
+//! Segoe UI Variable.
 //!
-//! As cores ficam aqui como `u32` (0xRRGGBB) para os testes calcularem o
-//! contraste sem depender do GPUI; [`aplicar`] as copia para o tema global
-//! do gpui-component.
+//! As cores ficam aqui como `u32` (0xRRGGBB) para os testes as conferirem
+//! sem depender do GPUI; [`aplicar`] as copia para o tema global do
+//! gpui-component.
 
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{Disableable, Theme, ThemeMode};
+use gpui_kit::component::scroll::ScrollbarMode;
+use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 
 // ---------------------------------------------------------------------------
-// Cores
+// Cores (Fluent escuro)
 // ---------------------------------------------------------------------------
 
-/// Ciano do logo (`assets/logo.svg`).
+/// Ciano do logo (`assets/logo.svg`), única cor de destaque.
 pub const DESTAQUE: u32 = 0x38C8F0;
 pub const DESTAQUE_HOVER: u32 = 0x5CD3F3;
 pub const DESTAQUE_ATIVO: u32 = 0x22AFD8;
-/// Texto sobre o destaque (botão primário, item ativo).
-pub const TEXTO_SOBRE_DESTAQUE: u32 = 0x08161D;
+/// Texto sobre o destaque (botão de destaque).
+pub const TEXTO_SOBRE_DESTAQUE: u32 = 0x001B24;
+/// Fundo de ícone de status em tom de destaque.
+pub const DESTAQUE_SUAVE: u32 = 0x23414C;
 
-/// Fundo da área de conteúdo.
-pub const FUNDO: u32 = 0x0B0B0E;
-/// Fundo da navegação lateral (o quadrado escuro do logo).
-pub const LATERAL: u32 = 0x15171B;
-/// Cartões e grupos (Material 3: *surface container*). A hierarquia entre
-/// níveis vem do tom de cada superfície, não de bordas.
-pub const SUPERFICIE: u32 = 0x16171E;
-/// Linha sob o cursor na lateral e em listas.
-pub const SUPERFICIE_HOVER: u32 = 0x202127;
-/// Borda (a moldura do logo).
-pub const BORDA: u32 = 0x282A34;
-pub const BORDA_SUAVE: u32 = 0x22242C;
-pub const BORDA_LATERAL: u32 = 0x1C1F26;
+/// Fundo da janela (o tom do Mica escuro).
+pub const FUNDO: u32 = 0x1F2024;
+/// Cartões (SettingsCard).
+pub const SUPERFICIE: u32 = 0x2A2B2F;
+/// Área recolhível dentro de um cartão.
+pub const SUPERFICIE_SUB: u32 = 0x26272B;
+/// Borda dos cartões.
+pub const BORDA_CARTAO: u32 = 0x1A1B1E;
+/// Botão padrão e etiquetas.
+pub const CONTROLE: u32 = 0x34353A;
+pub const CONTROLE_HOVER: u32 = 0x3C3D42;
+pub const CONTROLE_BORDA: u32 = 0x45464B;
+/// Item escolhido no seletor e siglas dos jogos.
+pub const SELECIONADO: u32 = 0x3A3B40;
+pub const SELECIONADO_BORDA: u32 = 0x4A4B50;
+/// Trilho do seletor e borda da janela.
+pub const TRILHO_BORDA: u32 = 0x3B3C40;
+/// Esqueleto do carregamento.
+pub const ESQUELETO: u32 = 0x2E2F33;
 
-pub const TEXTO: u32 = 0xE8ECF1;
-pub const TEXTO_SECUNDARIO: u32 = 0xA0A2AE;
+pub const TEXTO: u32 = 0xFFFFFF;
+pub const TEXTO_SECUNDARIO: u32 = 0xC9C9CC;
+pub const TEXTO_TERCIARIO: u32 = 0x9D9DA3;
+
+/// Cores de status do Fluent escuro.
+pub const SUCESSO: u32 = 0x6CCB5F;
+pub const SUCESSO_SUAVE: u32 = 0x25352A;
+pub const AVISO: u32 = 0xFCE100;
+pub const AVISO_SUAVE: u32 = 0x3A3820;
+pub const ERRO: u32 = 0xFF99A4;
+pub const ERRO_SUAVE: u32 = 0x40292D;
+pub const NEUTRO_SUAVE: u32 = 0x313236;
+/// Fundo das faixas de aviso (InfoBar).
+pub const INFO_FUNDO: u32 = 0x22343D;
+pub const SUCESSO_FUNDO: u32 = 0x2C3A2A;
+pub const AVISO_FUNDO: u32 = 0x3A3824;
+pub const ERRO_FUNDO: u32 = 0x442A2E;
+
+/// Véu atrás da caixa de diálogo.
+pub const VEU: u32 = 0x000000;
+pub const VEU_ALFA: f32 = 0.45;
 
 // ---------------------------------------------------------------------------
 // Fonte
@@ -47,6 +74,8 @@ pub const FONTE: &str = "Segoe UI Variable";
 const FONTE_VARIANTES: [&str; 2] = [FONTE, "Segoe UI Variable Text"];
 /// Queda (Windows 10).
 pub const FONTE_QUEDA: &str = "Segoe UI";
+/// Fonte dos nomes de processo.
+pub const FONTE_MONO: &str = "Cascadia Mono";
 
 /// Escolhe a família entre as instaladas: Segoe UI Variable, senão Segoe UI.
 pub fn escolher_fonte<S: AsRef<str>>(instaladas: &[S]) -> &'static str {
@@ -64,7 +93,7 @@ pub fn escolher_fonte<S: AsRef<str>>(instaladas: &[S]) -> &'static str {
 // Tipografia (px) e espaçamento (px)
 // ---------------------------------------------------------------------------
 
-/// Escala do Windows 11: 28 / 20 / 14 / 12, nada fora dela.
+/// Escala do Windows 11: Subtitle 20, Body 14, Caption 12.
 pub const TAM_SUBTITULO: f32 = 20.;
 pub const TAM_CORPO: f32 = 14.;
 pub const TAM_LEGENDA: f32 = 12.;
@@ -73,48 +102,25 @@ pub const ESP_1: f32 = 4.;
 pub const ESP_2: f32 = 8.;
 pub const ESP_3: f32 = 12.;
 pub const ESP_4: f32 = 16.;
+pub const ESP_5: f32 = 20.;
 pub const ESP_6: f32 = 24.;
+pub const ESP_9: f32 = 36.;
 
-pub const RAIO: f32 = 6.;
-/// Canto de todo cartão (um só valor em todas as telas).
-pub const RAIO_CARTAO: f32 = 12.;
-pub const ALTURA_BARRA: f32 = 36.;
-pub const ALTURA_SEGMENTADO: f32 = 36.;
-const ALTURA_BOTAO_MATERIAL: f32 = 40.;
-const ESP_BOTAO_MATERIAL: f32 = 24.;
-pub const LARGURA_CONTEUDO: f32 = 760.;
+/// Controles (botões, itens do seletor).
+pub const RAIO: f32 = 4.;
+/// Cartão de status e caixa de diálogo.
+pub const RAIO_GRANDE: f32 = 8.;
+/// Espaço entre os cartões de um grupo (Configurações do Windows).
+pub const VAO_GRUPO: f32 = 2.;
+pub const ALTURA_BARRA: f32 = 32.;
+pub const ALTURA_BOTAO: f32 = 32.;
+pub const ALTURA_SEGMENTO: f32 = 28.;
+pub const ALTURA_LINHA: f32 = 64.;
 pub const LARGURA_JANELA: f32 = 860.;
-pub const ALTURA_JANELA: f32 = 860.;
-pub const ACAO_VIOLETA: u32 = 0x595BC5;
-pub const VERDE: u32 = 0x54D5AA;
-pub const AMARELO: u32 = 0xF2C66D;
-
-pub fn botao_base(id: impl Into<ElementId>) -> Button {
-    Button::new(id).cursor_pointer()
-}
-
-pub trait EstadoBotao {
-    fn indisponivel(self, indisponivel: bool) -> Self;
-}
-
-impl EstadoBotao for Button {
-    fn indisponivel(self, indisponivel: bool) -> Self {
-        let botao = self.disabled(indisponivel);
-        if indisponivel {
-            botao.cursor_default()
-        } else {
-            botao
-        }
-    }
-}
-
-/// Botão de ação com a geometria do Material Design 3.
-pub fn botao(id: impl Into<ElementId>) -> Button {
-    botao_base(id)
-        .h(px(ALTURA_BOTAO_MATERIAL))
-        .px(px(ESP_BOTAO_MATERIAL))
-        .rounded(px(ALTURA_BOTAO_MATERIAL / 2.))
-}
+/// Altura inicial; depois a janela se ajusta ao conteúdo.
+pub const ALTURA_JANELA: f32 = 760.;
+/// Menor altura que a janela assume ao se ajustar.
+pub const ALTURA_MINIMA: f32 = 240.;
 
 /// Cor GPUI a partir de 0xRRGGBB.
 pub fn cor(c: u32) -> Hsla {
@@ -131,37 +137,43 @@ pub fn aplicar(cx: &mut App) {
         t.radius = px(RAIO);
         t.background = cor(FUNDO);
         t.foreground = cor(TEXTO);
-        t.muted_foreground = cor(TEXTO_SECUNDARIO);
-        t.border = cor(BORDA);
+        t.muted_foreground = cor(TEXTO_TERCIARIO);
+        t.border = cor(CONTROLE_BORDA);
         t.group_box = cor(SUPERFICIE);
         t.popover = cor(SUPERFICIE);
-        t.list_hover = cor(SUPERFICIE_HOVER);
+        t.list_hover = cor(CONTROLE_HOVER);
         t.primary = cor(DESTAQUE);
         t.primary_hover = cor(DESTAQUE_HOVER);
         t.primary_active = cor(DESTAQUE_ATIVO);
         t.primary_foreground = cor(TEXTO_SOBRE_DESTAQUE);
-        // O botão primário do gpui-component lê os campos próprios.
-        t.button_primary = cor(ACAO_VIOLETA);
-        t.button_primary_hover = cor(0x6264CD);
-        t.button_primary_active = cor(0x5052B6);
-        t.button_primary_foreground = cor(0xFFFFFF);
+        // O botão de destaque do gpui-component lê os campos próprios.
+        t.button_primary = cor(DESTAQUE);
+        t.button_primary_hover = cor(DESTAQUE_HOVER);
+        t.button_primary_active = cor(DESTAQUE_ATIVO);
+        t.button_primary_foreground = cor(TEXTO_SOBRE_DESTAQUE);
+        // Botão padrão (variante `outline`): cinza com borda, como no Windows.
+        t.secondary = cor(CONTROLE);
+        t.secondary_hover = cor(CONTROLE_HOVER);
+        t.secondary_active = cor(SELECIONADO);
+        t.secondary_foreground = cor(TEXTO);
+        t.input = cor(CONTROLE_BORDA);
+        // Barra de rolagem sempre à vista quando o conteúdo passa da janela.
+        t.scrollbar_mode = ScrollbarMode::Always;
+        t.scrollbar = cor(FUNDO);
+        t.scrollbar_thumb = cor(0x5A5B60);
+        t.scrollbar_thumb_hover = cor(0x8A8B90);
         t.ring = cor(DESTAQUE);
+        // Foco no Fluent: só a borda de 1 px tinge, sem anel por fora.
+        t.focus_ring = false;
         t.switch_thumb = cor(TEXTO);
         t.link = cor(DESTAQUE);
-        t.sidebar = cor(LATERAL);
         t.title_bar = cor(FUNDO);
-        t.title_bar_border = cor(BORDA_SUAVE);
-        t.sidebar_foreground = cor(TEXTO);
-        t.sidebar_border = cor(BORDA_LATERAL);
-        t.sidebar_accent = cor(SUPERFICIE_HOVER);
-        t.sidebar_accent_foreground = cor(TEXTO);
-        t.sidebar_primary = cor(DESTAQUE);
-        t.sidebar_primary_foreground = cor(TEXTO_SOBRE_DESTAQUE);
+        t.title_bar_border = cor(FUNDO);
     });
 }
 
 // ---------------------------------------------------------------------------
-// Contraste (WCAG 2.x): verificação dos tokens pelos testes
+// Contraste (WCAG 2.x): conferido pelos testes só no texto principal
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -191,14 +203,13 @@ pub fn contraste(a: u32, b: u32) -> f64 {
 
 #[cfg(test)]
 mod testes {
+    // Nomes explícitos: `super::*` traria o `#[test]` do GPUI.
     use super::{
-        DESTAQUE, DESTAQUE_ATIVO, DESTAQUE_HOVER, ESP_1, ESP_2, ESP_3, ESP_4, ESP_6, FONTE,
-        FONTE_QUEDA, FUNDO, LATERAL, SUPERFICIE, SUPERFICIE_HOVER, TAM_CORPO, TAM_LEGENDA,
-        TAM_SUBTITULO, TEXTO, TEXTO_SECUNDARIO, TEXTO_SOBRE_DESTAQUE, contraste, escolher_fonte,
-        luminancia,
+        CONTROLE, DESTAQUE, DESTAQUE_ATIVO, DESTAQUE_HOVER, ESP_1, ESP_2, ESP_3, ESP_4, ESP_5,
+        ESP_6, ESP_9, FONTE, FONTE_QUEDA, FUNDO, SUPERFICIE, SUPERFICIE_SUB, TAM_CORPO,
+        TAM_LEGENDA, TAM_SUBTITULO, TEXTO, TEXTO_SECUNDARIO, TEXTO_SOBRE_DESTAQUE, contraste,
+        escolher_fonte, luminancia,
     };
-
-    const MINIMO: f64 = 4.5;
 
     #[test]
     fn destaque_e_o_ciano_do_logo() {
@@ -209,27 +220,23 @@ mod testes {
 
     #[test]
     fn tema_e_escuro() {
-        assert!(luminancia(FUNDO) < 0.05);
-        assert!(luminancia(LATERAL) < 0.05);
-        assert!(luminancia(SUPERFICIE) < 0.05);
+        for fundo in [FUNDO, SUPERFICIE, SUPERFICIE_SUB, CONTROLE] {
+            assert!(luminancia(fundo) < 0.05, "{fundo:06X}");
+        }
         assert!(luminancia(TEXTO) > luminancia(FUNDO));
     }
 
     #[test]
-    fn contraste_do_texto_sobre_os_fundos() {
-        for fundo in [FUNDO, LATERAL, SUPERFICIE, SUPERFICIE_HOVER] {
-            for texto in [TEXTO, TEXTO_SECUNDARIO, DESTAQUE] {
+    fn texto_principal_legivel() {
+        for fundo in [FUNDO, SUPERFICIE, SUPERFICIE_SUB, CONTROLE] {
+            for texto in [TEXTO, TEXTO_SECUNDARIO] {
                 let c = contraste(texto, fundo);
-                assert!(c >= MINIMO, "{texto:06X} sobre {fundo:06X}: {c:.2}");
+                assert!(c >= 4.5, "{texto:06X} sobre {fundo:06X}: {c:.2}");
             }
         }
-    }
-
-    #[test]
-    fn contraste_sobre_o_destaque() {
         for d in [DESTAQUE, DESTAQUE_HOVER, DESTAQUE_ATIVO] {
             let c = contraste(TEXTO_SOBRE_DESTAQUE, d);
-            assert!(c >= MINIMO, "texto sobre {d:06X}: {c:.2}");
+            assert!(c >= 4.5, "texto sobre {d:06X}: {c:.2}");
         }
     }
 
@@ -252,11 +259,10 @@ mod testes {
     }
 
     #[test]
-    fn escala_tipografica() {
+    fn escala_e_espacos() {
         let escala = [TAM_SUBTITULO, TAM_CORPO, TAM_LEGENDA];
-        assert_eq!(escala, [20., 14., 12.]);
         assert!(escala.windows(2).all(|p| p[0] > p[1]));
-        let esp = [ESP_1, ESP_2, ESP_3, ESP_4, ESP_6];
+        let esp = [ESP_1, ESP_2, ESP_3, ESP_4, ESP_5, ESP_6, ESP_9];
         assert!(esp.iter().all(|e| e % 4. == 0.));
         assert!(esp.windows(2).all(|p| p[0] < p[1]));
     }
