@@ -5,12 +5,14 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.10.0] - 2026-12-02
+
 - A janela segue o visual do Windows 11, com uma cor de destaque só.
 - A janela ajusta a altura ao conteúdo.
 - O Limite de FPS vira um seletor, e as dicas de cada jogo abrem e fecham.
 - Busca por nome na lista de jogos.
 - Desfazer tudo pede confirmação numa caixa de diálogo.
-- A lista de jogos mostra o ícone oficial de cada jogo, tirado da Riot, da Steam ou do próprio exe.
+- A lista de jogos mostra o ícone oficial de cada jogo.
 
 ## [0.9.1] - 2026-12-02
 
@@ -148,7 +150,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.9.1...HEAD
+[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/luansilvadb/nv-tuner/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.6.0...v0.8.0
