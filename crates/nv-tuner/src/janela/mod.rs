@@ -291,15 +291,6 @@ impl Janela {
         let bloqueado = self.ocupado || !self.painel.as_ref().is_some_and(|p| p.ligado);
         Some(
             cartao(tema)
-                .child(rotulo(t::ROTULO_PERFIL, tema))
-                .child(segmentado(
-                    "qualidade",
-                    &t::QUALIDADE,
-                    p.qualidade,
-                    bloqueado,
-                    |p, v| p.qualidade = v,
-                    cx,
-                ))
                 .child(rotulo(t::ROTULO_LIMITE, tema))
                 .child(segmentado(
                     "limite",
@@ -309,6 +300,24 @@ impl Janela {
                     |p, v| p.limite_fps = v,
                     cx,
                 )),
+        )
+    }
+
+    fn tela(&self, tema: &Theme) -> Option<Div> {
+        let p = self.painel.as_ref()?;
+        if p.tela.is_empty() {
+            return None;
+        }
+        Some(
+            cartao(tema)
+                .child(rotulo(t::ROTULO_TELA, tema))
+                .children(p.tela.iter().map(|a| {
+                    div()
+                        .text_size(px(tema::TAM_LEGENDA))
+                        .text_color(tema.muted_foreground)
+                        .child(format!("• {}", t::ajuste_tela(a)))
+                }))
+                .child(rotulo(t::AVISO_TELA, tema)),
         )
     }
 
@@ -350,6 +359,7 @@ impl Render for Janela {
             .child(self.topo(&tema, cx))
             .children(self.atualizacao(&tema, cx))
             .children(self.preferencias(&tema, cx))
+            .children(self.tela(&tema))
             .children(self.jogos(&tema));
         div()
             .size_full()

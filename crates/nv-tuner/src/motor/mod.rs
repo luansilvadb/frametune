@@ -11,6 +11,7 @@ pub mod driver;
 pub mod estado;
 #[cfg(test)]
 mod falso;
+pub mod tela;
 #[cfg(test)]
 mod testes;
 pub mod varredura;
@@ -88,6 +89,14 @@ pub struct Resultado {
     pub confirmadas: usize,
     /// O que não deu certo (o resto seguiu).
     pub falhas: Vec<String>,
+}
+
+impl Resultado {
+    /// Junta outro resultado a este.
+    pub fn somar(&mut self, outro: Resultado) {
+        self.confirmadas += outro.confirmadas;
+        self.falhas.extend(outro.falhas);
+    }
 }
 
 fn txt(e: nvt_drs::Error) -> String {

@@ -3,8 +3,8 @@
 
 use nv_tuner::nucleo::{
     Api, Arquitetura, Capabilities, Catalogo, ConjuntoRegras, ErroRegra, GameFacts,
-    MotivoNaoAplicada, Plan, Preferences, Qualidade, RegraAplicada, ResumoJogo, SETTINGS_TOML,
-    Versao, avaliar,
+    MotivoNaoAplicada, Plan, Preferences, RegraAplicada, ResumoJogo, SETTINGS_TOML, Versao,
+    avaliar,
 };
 
 // Regras de DLSS por capacidade: uma para GPU sem FP8 (CNN), outra com FP8
@@ -185,25 +185,6 @@ fn jogo_sem_dlss_em_qualquer_gpu() {
 }
 
 #[test]
-fn fidelidade_bloqueia_pelo_teto() {
-    let caps = Capabilities::tipicas(Arquitetura::Turing);
-    let prefs = Preferences {
-        qualidade: Qualidade::Fidelidade,
-        ..Default::default()
-    };
-    let p = plano(&caps, &[com_dlss("j")], &prefs);
-    let r = resumo(&p, "j");
-    assert!(r.aplicadas.is_empty());
-    assert_eq!(
-        motivo(r, CNN),
-        &MotivoNaoAplicada::BloqueadaPeloTetoDeQualidade {
-            teto: Qualidade::Fidelidade,
-            impacto: nv_tuner::nucleo::ImpactoVisual::Leve,
-        }
-    );
-}
-
-#[test]
 fn todo_jogo_tem_resumo_e_heranca_desconta_o_que_o_jogo_sobrescreve() {
     let caps = Capabilities::tipicas(Arquitetura::Turing);
     let p = plano(
@@ -312,9 +293,9 @@ fn motivo_quando_nao_aplica_invalido() {
         // Tabela em condição que não é lista.
         "[regra.quando]\njogo_dlss = true\n[regra.motivo_quando_nao_aplica]\njogo_dlss = { ada = \"jogo_sem_dlss\" }\n",
         // Valor que está na lista (nunca falharia).
-        "[regra.quando]\nqualidade = [\"desempenho\"]\n[regra.motivo_quando_nao_aplica]\nqualidade = { desempenho = \"gpu_nao_precisa\" }\n",
+        "[regra.quando]\njogo_api = [\"dx12\"]\n[regra.motivo_quando_nao_aplica]\njogo_api = { dx12 = \"gpu_nao_precisa\" }\n",
         // Valor desconhecido.
-        "[regra.quando]\nqualidade = [\"desempenho\"]\n[regra.motivo_quando_nao_aplica]\nqualidade = { rtx = \"gpu_nao_precisa\" }\n",
+        "[regra.quando]\njogo_api = [\"dx12\"]\n[regra.motivo_quando_nao_aplica]\njogo_api = { rtx = \"gpu_nao_precisa\" }\n",
     ];
     for extra in casos {
         let e = carregar(&arquivo(&[regra(

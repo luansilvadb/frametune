@@ -113,8 +113,8 @@ fn numero_igual_a_valor_nomeado_e_aceito() {
 fn condicao_com_nome_desconhecido() {
     let e = erros(&arquivo(&[regra(
         "x",
-        "global",
-        "[regra.quando]\nqualidade = [\"pascal\"]\n[regra.aplicar]\nenergia = \"desempenho_maximo\"\n",
+        "por_jogo",
+        "[regra.quando]\njogo_api = [\"pascal\"]\n[regra.aplicar]\nenergia = \"desempenho_maximo\"\n",
     )]));
     assert!(
         matches!(&e[..], [ErroRegra::CondicaoInvalida { mensagem, .. }] if mensagem.contains("pascal"))

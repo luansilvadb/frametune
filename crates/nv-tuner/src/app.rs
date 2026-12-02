@@ -3,11 +3,16 @@
 //!
 //! Cada operação abre a NVAPI e uma sessão nova do driver e as fecha no fim.
 //! Com jogo ou anticheat aberto, nada é gravado.
+//!
+//! A tela (taxa de atualização e faixa dinâmica, [`motor::tela`]) só é
+//! ajustada pela janela, na sessão do usuário: a tarefa do logon roda como
+//! SYSTEM, sem acesso aos modos de vídeo.
 
 use std::path::PathBuf;
 
 use nvt_drs::NvApi;
 
+use crate::motor::tela::{self, Tela, TelaReal};
 use crate::motor::varredura::{self, Varredura};
 use crate::motor::{self, Diff, DrsReal, Estado, Resultado};
 use crate::nucleo::{BaseJogos, ConjuntoRegras, Orientacao, Preferences};
@@ -55,8 +60,10 @@ pub struct Painel {
     pub gpu: Option<String>,
     /// Ajustes do plano no perfil global.
     pub ajustes_globais: usize,
-    /// Ajustes que o driver ainda não tem (global + jogos + reversões).
+    /// Ajustes que o driver ainda não tem (global + jogos + reversões + tela).
     pub pendentes: usize,
+    /// Ajustes de tela pendentes, já descritos.
+    pub tela: Vec<String>,
     pub jogos: Vec<JogoPainel>,
     /// Jogos abertos agora.
     pub abertos: Vec<String>,
@@ -115,6 +122,12 @@ impl App {
             Ok(diff) => preencher(&mut p, &diff),
             Err(e) => p.erro_driver = Some(e.to_string()),
         }
+        if let Ok(api) = NvApi::load() {
+            if let Some(l) = TelaReal::new(&api).ler() {
+                p.tela = tela::planejar(&l).iter().map(|a| a.descricao()).collect();
+                p.pendentes += p.tela.len();
+            }
+        }
         p
     }
 
@@ -127,8 +140,14 @@ impl App {
         f(&mut d).map_err(Recusa::Outro)
     }
 
-    /// Aplica o plano. Desligado ou com jogo aberto, não grava nada.
+    /// Aplica o plano do driver e o da tela. Desligado ou com jogo aberto,
+    /// não grava nada.
     pub fn aplicar(&mut self) -> Result<Resultado, Recusa> {
+        self.aplicar_com(true)
+    }
+
+    /// `com_tela = false`: só o driver (tarefa do logon, fora da sessão do usuário).
+    fn aplicar_com(&mut self, com_tela: bool) -> Result<Resultado, Recusa> {
         if !self.estado.ligado {
             return Err(Recusa::Desligado);
         }
@@ -140,19 +159,33 @@ impl App {
         let mut d = DrsReal::abrir(&api).map_err(|e| Recusa::Driver(e.to_string()))?;
         let diff = motor::planejar(&d, &self.regras, &self.base, &self.estado, &v.jogos)
             .map_err(Recusa::Driver)?;
-        if diff.vazio() {
+        let mut tela_real = TelaReal::new(&api);
+        let tela_pendente = com_tela
+            && tela_real
+                .ler()
+                .is_some_and(|l| !tela::planejar(&l).is_empty());
+        if diff.vazio() && !tela_pendente {
             return Ok(Resultado::default());
         }
         self.conferir_jogos(&v)?;
         let caminho = self.caminho.clone();
-        motor::aplicar(
-            &mut d,
-            &self.regras.catalogo,
-            &mut self.estado,
-            &diff,
-            |e| e.salvar(&caminho),
-        )
-        .map_err(Recusa::Outro)
+        let mut r = Resultado::default();
+        if !diff.vazio() {
+            r = motor::aplicar(
+                &mut d,
+                &self.regras.catalogo,
+                &mut self.estado,
+                &diff,
+                |e| e.salvar(&caminho),
+            )
+            .map_err(Recusa::Outro)?;
+        }
+        if tela_pendente {
+            let t = tela::aplicar(&mut tela_real, &mut self.estado, |e| e.salvar(&caminho))
+                .map_err(Recusa::Outro)?;
+            r.somar(t);
+        }
+        Ok(r)
     }
 
     /// Desfazer tudo: volta o que o app gravou e desliga.
@@ -161,10 +194,16 @@ impl App {
         let api = NvApi::load().map_err(|e| Recusa::Driver(e.to_string()))?;
         let mut d = DrsReal::abrir(&api).map_err(|e| Recusa::Driver(e.to_string()))?;
         let caminho = self.caminho.clone();
-        motor::desfazer(&mut d, &self.regras.catalogo, &mut self.estado, |e| {
+        let mut r = motor::desfazer(&mut d, &self.regras.catalogo, &mut self.estado, |e| {
             e.salvar(&caminho)
         })
-        .map_err(Recusa::Outro)
+        .map_err(Recusa::Outro)?;
+        let t = tela::desfazer(&mut TelaReal::new(&api), &mut self.estado, |e| {
+            e.salvar(&caminho)
+        })
+        .map_err(Recusa::Outro)?;
+        r.somar(t);
+        Ok(r)
     }
 
     /// Liga de novo e aplica.
@@ -226,7 +265,7 @@ fn preencher(p: &mut Painel, diff: &Diff) {
 pub fn aplicar_sem_janela() -> i32 {
     let (codigo, texto) = match App::carregar() {
         Err(e) => (1, format!("regras inválidas: {e}")),
-        Ok(mut app) => match app.aplicar() {
+        Ok(mut app) => match app.aplicar_com(false) {
             Ok(r) if r.falhas.is_empty() => {
                 (0, format!("ok: {} ajuste(s) gravado(s)", r.confirmadas))
             }
@@ -280,6 +319,9 @@ pub fn mostrar_plano() -> i32 {
             "- {}: {} ajuste(s), {} pendente(s)",
             j.nome, j.ajustes, j.pendentes
         );
+    }
+    for t in &p.tela {
+        println!("- tela: {t}");
     }
     for a in &p.avisos {
         println!("aviso: {a}");

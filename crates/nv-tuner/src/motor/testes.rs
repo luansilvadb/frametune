@@ -6,7 +6,7 @@ use nvt_drs::ProfileRef;
 
 use super::falso::DriverFalso;
 use super::*;
-use crate::nucleo::{Api, Qualidade, Versao};
+use crate::nucleo::{Api, Versao};
 
 fn regras() -> ConjuntoRegras {
     ConjuntoRegras::embutido().unwrap()
@@ -139,9 +139,10 @@ fn ajuste_que_sai_do_plano_volta_ao_original() {
     aplicar_(&mut d, &mut e, &[jogo_dlss()]);
     let perfil = ProfileRef::Named("WARDOGS".into());
     assert!(d.valor(&perfil, id("dlss_preset")).is_some());
-    // Alta fidelidade não aceita perda visual: a regra de DLSS sai do plano.
-    e.preferencias.qualidade = Qualidade::Fidelidade;
-    let r = aplicar_(&mut d, &mut e, &[jogo_dlss()]);
+    // O jogo deixou de ter DLSS (ex.: atualização): a regra de DLSS sai do plano.
+    let mut sem_dlss = jogo_dlss();
+    sem_dlss.dlss = None;
+    let r = aplicar_(&mut d, &mut e, &[sem_dlss]);
     assert!(r.falhas.is_empty(), "{:?}", r.falhas);
     assert!(!d.proprias(&perfil).contains_key(&id("dlss_preset")));
     assert!(e.original(&perfil, id("dlss_preset")).is_none());

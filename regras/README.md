@@ -9,11 +9,13 @@ do crate `nv-tuner` e embutidas no binário.
 | `settings.toml` | Catálogo de settings: nome simbólico → ID DRS e valores aceitos (também é a lista permitida de gravação) |
 | `base.toml` | Regras: baseline global, V-Sync e G-SYNC sempre desligados e override de DLSS |
 | `jogos.toml` | Base de jogos competitivos: executáveis, anticheat e o que ajustar dentro de cada jogo |
+| `candidatos-atlas.md` | Itens do guia do AtlasOS à espera de medição, com o protocolo |
 
 ## Princípios
 
 - Regras são dados, não código: revisáveis em PR e testáveis isoladamente.
-- Preferências do usuário (perfil, limite de FPS) mandam nas settings que
-  governam.
+- A preferência do usuário (limite de FPS) manda na setting que governa.
+- Não há teto de qualidade: `impacto_visual` é informativo e toda regra
+  estável entra, qualquer que seja o impacto.
 - Toda regra tem motivo e evidência, sem dados pessoais.
 - Só regras `estavel`, com evidência medida, entram no app.

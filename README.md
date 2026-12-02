@@ -2,12 +2,34 @@
 
 # nv-tuner
 
-Ajuste automático do perfil do driver NVIDIA no Windows, global e por jogo,
-a partir de regras declarativas sobre a sua GPU, os jogos instalados e as
-suas preferências.
+Pós-configuração NVIDIA para quem joga e nunca troca FPS, frametime ou input
+lag por qualidade visual. Ajusta o perfil do driver NVIDIA, global e por
+jogo, a partir de regras declarativas medidas, e deixa a tela na taxa de
+atualização máxima e com a cor em faixa completa.
 
-> **Aviso:** o nv-tuner altera o perfil do driver NVIDIA (DRS). Antes de mudar
-> cada ajuste ele guarda o valor original, e **Desfazer tudo** volta todos eles.
+> **Aviso:** o nv-tuner altera o perfil do driver NVIDIA (DRS), a taxa de
+> atualização e a faixa de cor do monitor principal. Antes de mudar cada
+> ajuste ele guarda o valor original, e **Desfazer tudo** volta todos eles.
+
+## Onde ele entra
+
+O fluxo pensado é este:
+
+1. Formatar o PC e atualizar o Windows até a última versão.
+2. Instalar o [AtlasOS](https://atlasos.net/).
+3. Instalar o driver NVIDIA (o guia do Atlas recomenda o NVCleanstall).
+4. Instalar e abrir o **nv-tuner**.
+
+O AtlasOS cuida do Windows (serviços, energia, privacidade, agendamento) e
+deixa a parte NVIDIA para o usuário fazer à mão. O nv-tuner faz essa parte
+por você, com um critério próprio: cada ajuste do guia do Atlas só entra
+depois de medido (veja [`regras/candidatos-atlas.md`](regras/candidatos-atlas.md)).
+
+O nv-tuner **não**:
+
+- mexe em nenhum ajuste do Windows, nem nos que o AtlasOS deixa de fora;
+- instala, atualiza ou limpa o driver NVIDIA;
+- exige nem detecta o AtlasOS: funciona em qualquer Windows 10 ou 11.
 
 ## Status
 
@@ -23,11 +45,17 @@ são assinados com Minisign.
   diferente, conferindo depois de gravar. Só regras **estáveis**, com
   evidência medida, entram.
 - Deixa V-Sync e G-SYNC sempre desligados no driver (menor latência).
-- Preferências na tela: **perfil** (desempenho máximo, equilibrado ou alta
-  fidelidade) e **limite de FPS**. Cada escolha é aplicada na hora.
+- Não há perfil de qualidade: toda regra estável entra, qualquer que seja o
+  impacto visual. A única preferência é o **limite de FPS**, aplicado na hora.
+- **Tela:** coloca o monitor principal (na GPU NVIDIA) no maior Hz que ele
+  anuncia na resolução atual, testando o modo antes, e a saída RGB em faixa
+  completa (Full). Em YCbCr, a faixa não muda. Isso vale pela janela; o
+  Windows e o driver guardam os dois ajustes.
 - Mostra, para os jogos competitivos conhecidos, o que ajustar dentro do jogo.
 - A cada logon, uma tarefa agendada roda `nv-tuner --aplicar` e recoloca os
-  ajustes (por exemplo, depois de um driver novo). **O plano do app sempre
+  ajustes do driver (por exemplo, depois de um driver novo). A tela não é
+  ajustada pela tarefa, que roda como SYSTEM: abra o app depois de trocar de
+  monitor. **O plano do app sempre
   vence:** um ajuste mudado no Painel NVIDIA volta no próximo logon. Para
   outro resultado, mude a preferência no app ou use **Desfazer tudo**.
 - Com um jogo ou anticheat aberto, não grava nada no driver.
@@ -76,7 +104,7 @@ Um executável só, `nv-tuner.exe`, em um crate:
 |---|---|
 | `nucleo` | Catálogo de settings, regras, preferências e avaliador (puro) |
 | `deteccao` | GPU, jogos instalados e fatos de cada jogo (só lê) |
-| `motor` | Plano contra o driver, gravação conferida e Desfazer tudo |
+| `motor` | Plano contra o driver e a tela, gravação conferida e Desfazer tudo |
 | `atualizacao` | Versão nova assinada, conferida ao abrir |
 | `app` | Junta tudo; usado pela janela e pelo `--aplicar` |
 | `janela` | Interface (GPUI) |
@@ -86,7 +114,8 @@ Outros crates do workspace: `nvt-drs` (FFI própria da NVAPI DRS),
 (assinatura das releases).
 
 O estado é um arquivo só, `%ProgramData%\nv-tuner\nv-tuner.json`:
-preferências, ligado ou desligado e o valor original de cada ajuste gravado.
+preferências, ligado ou desligado e o valor original de cada ajuste gravado
+(driver e tela).
 
 ## Como reportar problemas
 

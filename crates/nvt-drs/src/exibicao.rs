@@ -15,9 +15,11 @@
 use crate::api::NvApi;
 use crate::error::{Error, Result};
 use crate::ffi::{
-    FnDispGetDisplayConfig, FnDispGetVrrInfo, NvDisplayConfigPathAdvancedTargetInfoV1,
-    NvDisplayConfigPathInfoV2, NvDisplayConfigPathTargetInfoV2, NvDisplayConfigSourceModeInfoV1,
-    NvGetVrrInfoV1, id,
+    FnDispColorControl, FnDispGetDisplayConfig, FnDispGetVrrInfo, NV_COLOR_FORMAT_RGB,
+    NV_COLOR_SELECTION_POLICY_USER, NV_DESKTOP_COLOR_DEPTH_DEFAULT, NvColorDataV5,
+    NvColorDataV5Dados, NvDisplayConfigPathAdvancedTargetInfoV1, NvDisplayConfigPathInfoV2,
+    NvDisplayConfigPathTargetInfoV2, NvDisplayConfigSourceModeInfoV1, NvGetVrrInfoV1, cmd_cor,
+    faixa_dinamica, id,
 };
 
 /// Limites de sanidade contra contagens absurdas devolvidas pelo driver.
@@ -101,19 +103,36 @@ pub fn ler_exibicao_principal<F: FonteExibicao + ?Sized>(fonte: &F) -> InfoExibi
     }
 }
 
-impl FonteExibicao for NvApi {
-    fn caminhos(&self) -> Result<Vec<CaminhoExibicao>> {
+/// Configuração de exibição crua: os caminhos e os buffers para onde eles apontam.
+/// Os vetores não são redimensionados depois de montados, então os ponteiros de
+/// `caminhos` continuam válidos enquanto a estrutura vive.
+struct ConfigBruta {
+    caminhos: Vec<NvDisplayConfigPathInfoV2>,
+    modos: Vec<NvDisplayConfigSourceModeInfoV1>,
+    alvos: Vec<Vec<NvDisplayConfigPathTargetInfoV2>>,
+    detalhes: Vec<Vec<NvDisplayConfigPathAdvancedTargetInfoV1>>,
+}
+
+impl ConfigBruta {
+    /// Lê a configuração atual em três passadas.
+    fn ler(api: &NvApi) -> Result<Self> {
         const F: &str = "NvAPI_DISP_GetDisplayConfig";
-        let get: FnDispGetDisplayConfig = self.resolve(id::DISP_GET_DISPLAY_CONFIG, F)?;
+        let get: FnDispGetDisplayConfig = api.resolve(id::DISP_GET_DISPLAY_CONFIG, F)?;
+        let mut cfg = Self {
+            caminhos: Vec::new(),
+            modos: Vec::new(),
+            alvos: Vec::new(),
+            detalhes: Vec::new(),
+        };
 
         // 1ª passada: só a contagem de caminhos.
         let mut n = 0u32;
         // SAFETY: contador de saída válido; `pathInfo` nulo com `*count == 0` é o uso
         // documentado da primeira passada.
-        self.check(F, unsafe { get(&mut n, std::ptr::null_mut()) })?;
+        api.check(F, unsafe { get(&mut n, std::ptr::null_mut()) })?;
         let n = n.min(MAX_CAMINHOS);
         if n == 0 {
-            return Ok(Vec::new());
+            return Ok(cfg);
         }
 
         // 2ª passada: caminhos versionados, sem alvos nem modos, para obter `targetInfoCount`.
@@ -121,17 +140,14 @@ impl FonteExibicao for NvApi {
         let mut n2 = n;
         // SAFETY: vetor de `n2` estruturas V2 com `version` preenchido e ponteiros nulos
         // (permitido: "sourceModeInfo may be NULL"; `targetInfo` nulo pede só a contagem).
-        self.check(F, unsafe { get(&mut n2, caminhos.as_mut_ptr()) })?;
+        api.check(F, unsafe { get(&mut n2, caminhos.as_mut_ptr()) })?;
         caminhos.truncate(n2.min(n) as usize);
 
-        // 3ª passada: aloca origem, alvos e `details` de cada caminho. Os buffers ficam
-        // nestes vetores, que não são redimensionados enquanto o driver tem os ponteiros.
-        let mut modos = vec![NvDisplayConfigSourceModeInfoV1::default(); caminhos.len()];
-        let mut alvos: Vec<Vec<NvDisplayConfigPathTargetInfoV2>> = Vec::new();
-        let mut detalhes: Vec<Vec<NvDisplayConfigPathAdvancedTargetInfoV1>> = Vec::new();
+        // 3ª passada: aloca origem, alvos e `details` de cada caminho.
+        cfg.modos = vec![NvDisplayConfigSourceModeInfoV1::default(); caminhos.len()];
         for c in &caminhos {
             let k = c.target_info_count.min(MAX_ALVOS_POR_CAMINHO) as usize;
-            alvos.push(vec![
+            cfg.alvos.push(vec![
                 NvDisplayConfigPathTargetInfoV2 {
                     display_id: 0,
                     details: std::ptr::null_mut(),
@@ -139,38 +155,43 @@ impl FonteExibicao for NvApi {
                 };
                 k
             ]);
-            detalhes.push(vec![NvDisplayConfigPathAdvancedTargetInfoV1::zeroed(); k]);
+            cfg.detalhes
+                .push(vec![NvDisplayConfigPathAdvancedTargetInfoV1::zeroed(); k]);
         }
         for (i, c) in caminhos.iter_mut().enumerate() {
-            let det = detalhes[i].as_mut_ptr();
-            for (j, a) in alvos[i].iter_mut().enumerate() {
+            let det = cfg.detalhes[i].as_mut_ptr();
+            for (j, a) in cfg.alvos[i].iter_mut().enumerate() {
                 // SAFETY: `j < detalhes[i].len()` (mesmo `k` dos dois vetores).
                 a.details = unsafe { det.add(j) };
             }
-            c.target_info_count = alvos[i].len() as u32;
-            c.target_info = if alvos[i].is_empty() {
+            c.target_info_count = cfg.alvos[i].len() as u32;
+            c.target_info = if cfg.alvos[i].is_empty() {
                 std::ptr::null_mut()
             } else {
-                alvos[i].as_mut_ptr()
+                cfg.alvos[i].as_mut_ptr()
             };
-            c.source_mode_info = &mut modos[i];
+            c.source_mode_info = &mut cfg.modos[i];
         }
         let mut n3 = caminhos.len() as u32;
         // SAFETY: cada caminho aponta para `target_info_count` alvos, um modo de origem e
-        // um `details` V1 por alvo, todos vivos até o fim desta função; `n3` é o tamanho de
-        // `caminhos`.
-        self.check(F, unsafe { get(&mut n3, caminhos.as_mut_ptr()) })?;
-        let validos = (n3 as usize).min(caminhos.len());
+        // um `details` V1 por alvo, todos em `cfg`, que vive mais que a chamada; `n3` é o
+        // tamanho de `caminhos`.
+        api.check(F, unsafe { get(&mut n3, caminhos.as_mut_ptr()) })?;
+        caminhos.truncate((n3 as usize).min(caminhos.len()));
+        cfg.caminhos = caminhos;
+        Ok(cfg)
+    }
 
-        // Leitura pelos nossos próprios buffers (nada de seguir ponteiros do driver).
-        let saida = caminhos[..validos]
+    /// Caminhos lidos pelos nossos próprios buffers (nada de seguir ponteiros do driver).
+    fn resumo(&self) -> Vec<CaminhoExibicao> {
+        self.caminhos
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                let k = (c.target_info_count as usize).min(alvos[i].len());
-                let lista = alvos[i][..k]
+                let k = (c.target_info_count as usize).min(self.alvos[i].len());
+                let lista = self.alvos[i][..k]
                     .iter()
-                    .zip(&detalhes[i])
+                    .zip(&self.detalhes[i])
                     .map(|(a, d)| {
                         let tem_details = !a.details.is_null();
                         AlvoExibicao {
@@ -184,7 +205,7 @@ impl FonteExibicao for NvApi {
                     })
                     .collect();
                 CaminhoExibicao {
-                    gdi_primario: modos[i].flags
+                    gdi_primario: self.modos[i].flags
                         & NvDisplayConfigSourceModeInfoV1::FLAG_GDI_PRIMARY
                         != 0,
                     adaptador_nvidia: c.flags & NvDisplayConfigPathInfoV2::FLAG_NON_NVIDIA_ADAPTER
@@ -192,8 +213,96 @@ impl FonteExibicao for NvApi {
                     alvos: lista,
                 }
             })
-            .collect();
-        Ok(saida)
+            .collect()
+    }
+}
+
+impl NvApi {
+    /// Cor de saída do monitor `display_id` (`NvAPI_Disp_ColorControl`, `GET`).
+    pub fn ler_cor(&self, display_id: u32) -> Result<CorSaida> {
+        const F: &str = "NvAPI_Disp_ColorControl";
+        let ctl: FnDispColorControl = self.resolve(id::DISP_COLOR_CONTROL, F)?;
+        let mut dados = NvColorDataV5::com_cmd(cmd_cor::GET);
+        // SAFETY: estrutura V5 com `version` e `size` preenchidos.
+        self.check(F, unsafe { ctl(display_id, &mut dados) })?;
+        Ok(CorSaida::de(&dados.data))
+    }
+
+    /// Troca a faixa dinâmica da saída (`NV_DYNAMIC_RANGE`), mantendo formato,
+    /// colorimetria e bits por cor atuais. A política vira `USER`, como quando o
+    /// usuário escolhe no Painel NVIDIA.
+    pub fn definir_faixa(&self, display_id: u32, faixa: FaixaDinamica) -> Result<()> {
+        const F: &str = "NvAPI_Disp_ColorControl";
+        let ctl: FnDispColorControl = self.resolve(id::DISP_COLOR_CONTROL, F)?;
+        let mut atual = NvColorDataV5::com_cmd(cmd_cor::GET);
+        // SAFETY: estrutura V5 com `version` e `size` preenchidos.
+        self.check(F, unsafe { ctl(display_id, &mut atual) })?;
+        let mut nova = NvColorDataV5::com_cmd(cmd_cor::SET);
+        nova.data = NvColorDataV5Dados {
+            dynamic_range: faixa.codigo(),
+            color_selection_policy: NV_COLOR_SELECTION_POLICY_USER,
+            depth: NV_DESKTOP_COLOR_DEPTH_DEFAULT,
+            ..atual.data
+        };
+        // SAFETY: idem; no `SET` o driver só lê a estrutura.
+        self.check(F, unsafe { ctl(display_id, &mut nova) })
+    }
+}
+
+/// `NV_DYNAMIC_RANGE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FaixaDinamica {
+    /// Completa (0–255), `VESA`. É o "Full" do Painel NVIDIA.
+    Completa,
+    /// Limitada (16–235), `CEA`.
+    Limitada,
+    /// Escolha do driver.
+    Automatica,
+}
+
+impl FaixaDinamica {
+    pub const fn codigo(self) -> u8 {
+        match self {
+            Self::Completa => faixa_dinamica::VESA,
+            Self::Limitada => faixa_dinamica::CEA,
+            Self::Automatica => faixa_dinamica::AUTO,
+        }
+    }
+
+    pub const fn de_codigo(c: u8) -> Option<Self> {
+        match c {
+            faixa_dinamica::VESA => Some(Self::Completa),
+            faixa_dinamica::CEA => Some(Self::Limitada),
+            faixa_dinamica::AUTO => Some(Self::Automatica),
+            _ => None,
+        }
+    }
+}
+
+/// Cor de saída de um monitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CorSaida {
+    /// Saída em RGB (não YCbCr).
+    pub rgb: bool,
+    /// `None` = código que o app não conhece.
+    pub faixa: Option<FaixaDinamica>,
+    /// `NV_BPC` cru.
+    pub bpc: u32,
+}
+
+impl CorSaida {
+    fn de(d: &NvColorDataV5Dados) -> Self {
+        Self {
+            rgb: d.color_format == NV_COLOR_FORMAT_RGB,
+            faixa: FaixaDinamica::de_codigo(d.dynamic_range),
+            bpc: d.bpc,
+        }
+    }
+}
+
+impl FonteExibicao for NvApi {
+    fn caminhos(&self) -> Result<Vec<CaminhoExibicao>> {
+        Ok(ConfigBruta::ler(self)?.resumo())
     }
 
     fn vrr(&self, display_id: u32) -> Result<VrrBruto> {

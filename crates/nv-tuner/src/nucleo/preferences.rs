@@ -1,8 +1,10 @@
-//! Preferências do usuário: teto de qualidade visual e limite de FPS.
+//! Preferências do usuário: limite de FPS.
+//!
+//! Não há teto de qualidade visual: o nv-tuner é feito para quem nunca troca
+//! FPS, frametime ou latência por qualidade, então toda regra estável entra,
+//! qualquer que seja o impacto visual.
 
 use serde::{Deserialize, Serialize};
-
-use crate::nucleo::rules::ImpactoVisual;
 
 /// Gera um enum sem dados a partir de uma única lista `Variante => "nome"`,
 /// com itens internos derivados dela, na ordem da lista:
@@ -61,39 +63,6 @@ macro_rules! enum_nomeado {
 
 pub(crate) use enum_nomeado;
 
-enum_nomeado! {
-    /// Teto de qualidade visual: quanto impacto visual uma regra pode ter.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-    pub enum Qualidade {
-        /// Aceita regras de impacto até `Forte`.
-        Desempenho => "desempenho",
-        /// Aceita regras de impacto até `Leve`.
-        #[default]
-        Equilibrado => "equilibrado",
-        /// Aceita só regras sem impacto visual.
-        Fidelidade => "fidelidade",
-    }
-}
-
-impl Qualidade {
-    /// Maior impacto visual permitido por este teto.
-    pub const fn impacto_maximo(self) -> ImpactoVisual {
-        match self {
-            Self::Desempenho => ImpactoVisual::Forte,
-            Self::Equilibrado => ImpactoVisual::Leve,
-            Self::Fidelidade => ImpactoVisual::Nenhum,
-        }
-    }
-
-    /// Nome usado nas condições das regras (`quando.qualidade`).
-    pub const fn nome_regra(self) -> &'static str {
-        self.nome_variante()
-    }
-
-    /// Nomes aceitos em `quando.qualidade`.
-    pub const NOMES_REGRA: [&'static str; 3] = Self::NOMES_VARIANTES;
-}
-
 /// Onde uma setting é gravada: perfil global ou perfil de um jogo.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Alvo {
@@ -103,10 +72,11 @@ pub enum Alvo {
 }
 
 /// Preferências do usuário.
+///
+/// Campos de versões anteriores (`qualidade`, `sincronismo`) são ignorados ao
+/// carregar o estado.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Preferences {
-    /// Padrão: `Equilibrado`.
-    pub qualidade: Qualidade,
     /// Limite global de FPS escolhido pelo usuário; `None` = automático.
     pub limite_fps: Option<u32>,
 }
@@ -116,12 +86,12 @@ mod testes {
     use super::*;
 
     #[test]
-    fn estado_antigo_com_sincronismo_carrega() {
-        let p: Preferences = serde_json::from_str(
-            r#"{"sincronismo":"GSync","qualidade":"Desempenho","limite_fps":141}"#,
-        )
-        .unwrap();
-        assert_eq!(p.qualidade, Qualidade::Desempenho);
-        assert_eq!(p.limite_fps, Some(141));
+    fn estado_antigo_com_qualidade_e_sincronismo_carrega() {
+        for qualidade in ["Desempenho", "Equilibrado", "Fidelidade"] {
+            let json =
+                format!(r#"{{"sincronismo":"GSync","qualidade":"{qualidade}","limite_fps":141}}"#);
+            let p: Preferences = serde_json::from_str(&json).unwrap();
+            assert_eq!(p.limite_fps, Some(141));
+        }
     }
 }

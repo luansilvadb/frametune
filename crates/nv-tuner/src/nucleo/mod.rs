@@ -29,7 +29,7 @@ pub use jogos::{
     Anticheat, BaseJogos, ErroJogo, ErrosJogos, IdJogo, JOGOS_TOML, JogoCurado, Orientacao,
 };
 pub use plan::{Descarte, Origem, Plan, SettingChange};
-pub use preferences::{Alvo, Preferences, Qualidade};
+pub use preferences::{Alvo, Preferences};
 pub use rules::{
     Condicoes, ConjuntoRegras, ErroRegra, ErrosRegras, Escopo, ImpactoVisual, Rule, Status,
     ValorAcao,

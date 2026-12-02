@@ -54,7 +54,6 @@ pub fn avaliar(
     conjunto: &ConjuntoRegras,
 ) -> Plan {
     let catalogo = &conjunto.catalogo;
-    let teto = prefs.qualidade.impacto_maximo();
     let mut plan = Plan::default();
     let mut candidatos: BTreeMap<(Alvo, String), Vec<Candidato>> = BTreeMap::new();
     // Explicação por jogo: motivos de regras por jogo que ficaram de fora.
@@ -94,26 +93,6 @@ pub fn avaliar(
                 if jogo.is_some() {
                     nao(alvo, &regra.id, regra.motivo_nao_casou(&falhas));
                 }
-                continue;
-            }
-            if regra.impacto_visual > teto {
-                nao(
-                    alvo,
-                    &regra.id,
-                    MotivoNaoAplicada::BloqueadaPeloTetoDeQualidade {
-                        teto: prefs.qualidade,
-                        impacto: regra.impacto_visual,
-                    },
-                );
-                plan.descartes.push(Descarte {
-                    regra: Some(regra.id.clone()),
-                    alvo: alvo.clone(),
-                    setting: None,
-                    motivo: format!(
-                        "impacto visual {:?} acima do teto de qualidade {:?}",
-                        regra.impacto_visual, prefs.qualidade
-                    ),
-                });
                 continue;
             }
             let mudancas = resolver(regra, caps, catalogo, alvo, &mut plan.descartes);

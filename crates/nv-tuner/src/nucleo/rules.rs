@@ -13,7 +13,7 @@ use crate::nucleo::explicacao::{
     DLSS_AUSENTE, Falha, MotivoDeclarado, MotivoNaoAplicada, TipoMotivo, motivo_padrao,
 };
 use crate::nucleo::facts::{Api, GameFacts};
-use crate::nucleo::preferences::{Preferences, Qualidade};
+use crate::nucleo::preferences::Preferences;
 use crate::nucleo::versao::Versao;
 
 /// Maturidade da regra.
@@ -36,7 +36,8 @@ pub enum Escopo {
     PorJogo,
 }
 
-/// Impacto visual de uma regra, comparado com o teto de qualidade.
+/// Impacto visual de uma regra. Informativo: não há teto de qualidade, toda
+/// regra estável entra, qualquer que seja o impacto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImpactoVisual {
@@ -92,7 +93,6 @@ pub struct Condicoes {
     /// Limitador de FPS nativo (base curada); não casa se desconhecido.
     pub jogo_limitador_nativo: Option<bool>,
     // Preferências.
-    pub qualidade: Option<Vec<String>>,
     pub limite_fps_definido: Option<bool>,
 }
 
@@ -181,7 +181,7 @@ impl Condicoes {
     /// fatos do jogo, Tensor Cores, demais capacidades e
     /// preferências. A desestruturação sem `..` faz uma condição nova que
     /// não entrar aqui virar erro de compilação.
-    fn registro(&self) -> [Condicao<'_>; 20] {
+    fn registro(&self) -> [Condicao<'_>; 19] {
         use Teste::{Booleano, DlssMin, Lista, MinimoU32, MinimoVersao};
         let Self {
             tem_tensor_cores,
@@ -202,7 +202,6 @@ impl Condicoes {
             jogo_anticheat_kernel,
             jogo_competitivo,
             jogo_limitador_nativo,
-            qualidade,
             limite_fps_definido,
         } = self;
         fn jogo<'a>(nome: &'static str, teste: Teste<'a>) -> Condicao<'a> {
@@ -284,14 +283,6 @@ impl Condicoes {
                 Booleano(*vrr_possivel, |f| f.caps.vrr.possivel),
             ),
             geral("vrr_ativo", Booleano(*vrr_ativo, |f| f.caps.vrr.ativo)),
-            geral(
-                "qualidade",
-                Lista {
-                    lista: qualidade,
-                    aceitos: &Qualidade::NOMES_REGRA,
-                    fato: |f| (f.prefs.qualidade.nome_regra(), true),
-                },
-            ),
             geral(
                 "limite_fps_definido",
                 Booleano(*limite_fps_definido, |f| Some(f.prefs.limite_fps.is_some())),

@@ -33,8 +33,8 @@ pub use drs::{
 };
 pub use error::{Error, Result, Status};
 pub use exibicao::{
-    AlvoExibicao, CaminhoExibicao, FonteExibicao, FonteFalsa, InfoExibicao, VrrBruto,
-    ler_exibicao_principal,
+    AlvoExibicao, CaminhoExibicao, CorSaida, FaixaDinamica, FonteExibicao, FonteFalsa,
+    InfoExibicao, VrrBruto, ler_exibicao_principal,
 };
 pub use snapshot::{
     ProfileRef, ProfileSnapshot, RestoreOp, RestorePlan, SNAPSHOT_FORMAT, SettingSnapshot,

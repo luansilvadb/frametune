@@ -79,6 +79,7 @@ pub mod id {
     pub const DRS_GET_SETTING_NAME_FROM_ID: u32 = 0xD61C_BE6E;
     pub const DISP_GET_DISPLAY_CONFIG: u32 = 0x11AB_CCF8;
     pub const DISP_GET_VRR_INFO: u32 = 0xDF8F_DA57;
+    pub const DISP_COLOR_CONTROL: u32 = 0x92F9_D80D;
 
     /// Entradas internas (não documentadas) usadas pelo NPI 3.0.2.1. Não filtram as
     /// settings “ocultas” que as públicas recusam com -160.
@@ -469,6 +470,65 @@ impl NvGetVrrInfoV1 {
     pub const FLAG_POSSIBLE: u32 = 1 << 1;
 }
 
+/// `NV_COLOR_CMD`.
+pub mod cmd_cor {
+    pub const GET: u8 = 1;
+    pub const SET: u8 = 2;
+    pub const IS_SUPPORTED_COLOR: u8 = 3;
+}
+
+/// `NV_COLOR_FORMAT_RGB`.
+pub const NV_COLOR_FORMAT_RGB: u8 = 0;
+/// `NV_DYNAMIC_RANGE`: `VESA` = faixa completa (0–255), `CEA` = limitada (16–235).
+pub mod faixa_dinamica {
+    pub const VESA: u8 = 0x0;
+    pub const CEA: u8 = 0x1;
+    pub const AUTO: u8 = 0xFF;
+}
+/// `NV_COLOR_SELECTION_POLICY_USER`: a escolha vem do app (como no Painel NVIDIA).
+pub const NV_COLOR_SELECTION_POLICY_USER: u32 = 0;
+/// `NV_DESKTOP_COLOR_DEPTH_DEFAULT`: mantém a profundidade atual da área de trabalho.
+pub const NV_DESKTOP_COLOR_DEPTH_DEFAULT: u32 = 0;
+
+/// Bloco `data` de `NV_COLOR_DATA_V5` — 16 bytes (os enums C ocupam 4 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct NvColorDataV5Dados {
+    pub color_format: u8,
+    pub colorimetry: u8,
+    pub dynamic_range: u8,
+    /// `NV_BPC`.
+    pub bpc: u32,
+    /// `NV_COLOR_SELECTION_POLICY`.
+    pub color_selection_policy: u32,
+    /// `NV_DESKTOP_COLOR_DEPTH`.
+    pub depth: u32,
+}
+
+/// `NV_COLOR_DATA_V5` — 24 bytes, versão `0x0005_0018`.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct NvColorDataV5 {
+    pub version: u32,
+    pub size: u16,
+    pub cmd: u8,
+    pub data: NvColorDataV5Dados,
+}
+
+impl NvColorDataV5 {
+    pub const VER: u32 = make_version::<Self>(5);
+
+    /// Estrutura com `version`, `size` e o comando preenchidos.
+    pub fn com_cmd(cmd: u8) -> Self {
+        Self {
+            version: Self::VER,
+            size: std::mem::size_of::<Self>() as u16,
+            cmd,
+            data: NvColorDataV5Dados::default(),
+        }
+    }
+}
+
 // Conferência dos layouts de exibição contra o SDK (x64).
 #[cfg(target_pointer_width = "64")]
 const _: () = {
@@ -488,6 +548,13 @@ const _: () = {
     assert!(NvDisplayConfigPathInfoV2::VER == 0x0002_0030);
     assert!(size_of::<NvGetVrrInfoV1>() == 24);
     assert!(NvGetVrrInfoV1::VER == 0x0001_0018);
+    assert!(size_of::<NvColorDataV5Dados>() == 16);
+    assert!(offset_of!(NvColorDataV5Dados, dynamic_range) == 2);
+    assert!(offset_of!(NvColorDataV5Dados, bpc) == 4);
+    assert!(size_of::<NvColorDataV5>() == 24);
+    assert!(offset_of!(NvColorDataV5, cmd) == 6);
+    assert!(offset_of!(NvColorDataV5, data) == 8);
+    assert!(NvColorDataV5::VER == 0x0005_0018);
 };
 
 // ---------------------------------------------------------------- assinaturas (cdecl = "C" no x64)
@@ -536,3 +603,4 @@ pub type FnGetSettingNameFromId = unsafe extern "C" fn(u32, *mut NvUnicodeString
 pub type FnDispGetDisplayConfig =
     unsafe extern "C" fn(*mut u32, *mut NvDisplayConfigPathInfoV2) -> NvStatus;
 pub type FnDispGetVrrInfo = unsafe extern "C" fn(u32, *mut NvGetVrrInfoV1) -> NvStatus;
+pub type FnDispColorControl = unsafe extern "C" fn(u32, *mut NvColorDataV5) -> NvStatus;

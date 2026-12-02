@@ -68,7 +68,7 @@ pub struct Plan {
     pub global: Vec<SettingChange>,
     /// Mudanças por jogo (`GameFacts::id`), ordenadas por setting.
     pub por_jogo: BTreeMap<String, Vec<SettingChange>>,
-    /// Regras ou mudanças descartadas (teto de qualidade, conflito etc.).
+    /// Regras ou mudanças descartadas (conflito, valor fora da faixa etc.).
     pub descartes: Vec<Descarte>,
     /// Explicação por jogo (`GameFacts::id`): regras aplicadas, não
     /// aplicadas com o motivo, e settings herdadas do global. Todo jogo

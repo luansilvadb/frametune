@@ -1,6 +1,7 @@
 //! Estado do app num arquivo só (`%ProgramData%\nv-tuner\nv-tuner.json`):
 //! ligado ou desligado, preferências, valor original de cada ajuste que o app
-//! gravou (para o Desfazer) e perfis que o app criou no driver.
+//! gravou (para o Desfazer), perfis que o app criou no driver e a tela antes
+//! do app.
 
 use std::fs;
 use std::io::Write;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 use nvt_drs::{ProfileRef, SettingValue};
 use serde::{Deserialize, Serialize};
 
+use crate::motor::tela::OriginalTela;
 use crate::nucleo::Preferences;
 
 /// Formato atual do arquivo.
@@ -33,6 +35,10 @@ pub struct Estado {
     pub preferencias: Preferences,
     pub originais: Vec<Original>,
     pub perfis_criados: Vec<String>,
+    /// Taxa de atualização e faixa dinâmica antes do app (ausente nas
+    /// versões anteriores).
+    #[serde(default)]
+    pub tela: Option<OriginalTela>,
 }
 
 impl Default for Estado {
@@ -43,6 +49,7 @@ impl Default for Estado {
             preferencias: Preferences::default(),
             originais: Vec::new(),
             perfis_criados: Vec::new(),
+            tela: None,
         }
     }
 }

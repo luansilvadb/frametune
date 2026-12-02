@@ -21,3 +21,6 @@
 *.swp
 Thumbs.db
 desktop.ini
+
+# Artefatos de planejamento locais
+.omx/

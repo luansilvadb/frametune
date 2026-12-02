@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::nucleo::jogos::Orientacao;
-use crate::nucleo::preferences::{Qualidade, enum_nomeado};
-use crate::nucleo::rules::ImpactoVisual;
+use crate::nucleo::preferences::enum_nomeado;
 
 enum_nomeado! {
     /// Motivos que uma regra pode declarar em `motivo_quando_nao_aplica`.
@@ -77,11 +76,6 @@ pub enum MotivoNaoAplicada {
     SemTensorCores,
     /// Regra experimental: fora do plano até ser confirmada por medição.
     Experimental,
-    /// Impacto visual acima do teto de qualidade escolhido.
-    BloqueadaPeloTetoDeQualidade {
-        teto: Qualidade,
-        impacto: ImpactoVisual,
-    },
     /// Outra regra (ou preferência) venceu o conflito na mesma setting.
     /// `regra` é o id da vencedora ou `preferencia:<nome>`.
     ConflitoComRegraMaisEspecifica { regra: String },

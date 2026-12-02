@@ -9,6 +9,23 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 
 ## [Não lançado]
 
+*Pós-AtlasOS*
+
+### Adicionado
+
+- **Tela:** o app coloca o monitor principal (na GPU NVIDIA) no maior Hz que ele anuncia na resolução atual e a saída RGB em faixa completa (Full), como o guia de pós-instalação do AtlasOS manda fazer à mão no Painel NVIDIA. O modo é testado antes de gravar; em YCbCr a faixa não muda. O valor de antes fica guardado e **Desfazer tudo** volta os dois. A janela mostra o que vai mudar na tela antes de aplicar.
+- `regras/candidatos-atlas.md`: os ajustes NVIDIA do guia do AtlasOS (energia global, shader cache ilimitado, filtragem de textura em alto desempenho, Low Latency On e P-State 0) à espera de medição, com o protocolo. Nenhum entra sem medição.
+
+### Alterado
+
+- O nv-tuner passa a ser apresentado como a pós-configuração NVIDIA depois do AtlasOS. Ele não mexe no Windows, não instala o driver e não exige o AtlasOS.
+- A tarefa do logon continua aplicando só o driver; a tela é ajustada pela janela.
+
+### Removido
+
+- A escolha de perfil (Desempenho máximo, Equilibrado, Alta fidelidade). Toda regra estável entra, qualquer que seja o impacto visual; quem estava em Equilibrado ou Alta fidelidade passa a receber também o preset de DLSS das GPUs sem FP8 na próxima aplicação. O limite de FPS continua.
+- Regras não aceitam mais a condição `quando.qualidade`.
+
 ## [0.7.0] - 2026-12-02
 
 *Sem sincronismo*

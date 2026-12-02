@@ -2,7 +2,7 @@
 
 use nv_tuner::nucleo::{
     Alvo, Api, Arquitetura, Capabilities, ConjuntoRegras, EstadoVrr, GameFacts, Origem, Plan,
-    Preferences, Qualidade, Status, Versao, avaliar,
+    Preferences, Status, Versao, avaliar,
 };
 
 fn regras() -> ConjuntoRegras {
@@ -180,32 +180,12 @@ fn dlss_desconhecido_conta_como_sem_dlss() {
 }
 
 #[test]
-fn fidelidade_bloqueia_preset_e() {
+fn preset_e_entra_com_as_preferencias_padrao() {
+    // Sem teto de qualidade: regra de impacto visual leve entra sempre.
     let caps = Capabilities::tipicas(Arquitetura::Turing);
-    let prefs = Preferences {
-        qualidade: Qualidade::Fidelidade,
-        ..Preferences::default()
-    };
-    let plan = plano(&caps, &[jogo_dlss("jogo-a")], &prefs);
-    assert!(plan.por_jogo.is_empty());
-    assert!(plan.descartes.iter().any(|d| {
-        d.regra.as_deref() == Some("dlss-cnn-sem-fp8")
-            && d.alvo == jogo("jogo-a")
-            && d.motivo.contains("teto")
-    }));
-    // Regras sem impacto visual continuam.
-    assert_eq!(valor(&plan, &Alvo::Global, "low_latency_cpl"), Some(2));
-}
-
-#[test]
-fn desempenho_permite_preset_e() {
-    let caps = Capabilities::tipicas(Arquitetura::Turing);
-    let prefs = Preferences {
-        qualidade: Qualidade::Desempenho,
-        ..Preferences::default()
-    };
-    let plan = plano(&caps, &[jogo_dlss("jogo-a")], &prefs);
+    let plan = plano(&caps, &[jogo_dlss("jogo-a")], &Preferences::default());
     assert!(tem_preset_e(&plan, "jogo-a"));
+    assert!(plan.descartes.iter().all(|d| !d.motivo.contains("teto")));
 }
 
 #[test]
@@ -241,30 +221,20 @@ fn vsync_e_gsync_sempre_desligados() {
         },
         ..Capabilities::tipicas(Arquitetura::Turing)
     };
-    for qualidade in [
-        Qualidade::Desempenho,
-        Qualidade::Equilibrado,
-        Qualidade::Fidelidade,
-    ] {
-        let prefs = Preferences {
-            qualidade,
-            ..Preferences::default()
-        };
-        let plan = plano(&caps, &[], &prefs);
-        let g = Alvo::Global;
-        assert_eq!(valor(&plan, &g, "vsync"), Some(0x08416747));
-        assert_eq!(valor(&plan, &g, "gsync_global"), Some(0));
-        assert_eq!(valor(&plan, &g, "gsync_app_state"), Some(1));
-        assert_eq!(valor(&plan, &g, "gsync_app_mode"), None);
-        assert_eq!(valor(&plan, &g, "limite_fps"), None);
-        let m = plan.mudanca(&g, "vsync").unwrap();
-        assert_eq!(
-            m.origem,
-            Origem::Regra {
-                id: "sync-desligado".into()
-            }
-        );
-    }
+    let plan = plano(&caps, &[], &Preferences::default());
+    let g = Alvo::Global;
+    assert_eq!(valor(&plan, &g, "vsync"), Some(0x08416747));
+    assert_eq!(valor(&plan, &g, "gsync_global"), Some(0));
+    assert_eq!(valor(&plan, &g, "gsync_app_state"), Some(1));
+    assert_eq!(valor(&plan, &g, "gsync_app_mode"), None);
+    assert_eq!(valor(&plan, &g, "limite_fps"), None);
+    let m = plan.mudanca(&g, "vsync").unwrap();
+    assert_eq!(
+        m.origem,
+        Origem::Regra {
+            id: "sync-desligado".into()
+        }
+    );
 }
 
 #[test]
@@ -279,7 +249,6 @@ fn limite_do_usuario_vence_limite_da_regra() {
     };
     let prefs = Preferences {
         limite_fps: Some(120),
-        ..Preferences::default()
     };
     let plan = plano(&caps, &[], &prefs);
     let m = plan.mudanca(&Alvo::Global, "limite_fps").unwrap();
@@ -298,7 +267,6 @@ fn limite_do_usuario_fora_da_faixa_e_descartado() {
     let caps = Capabilities::tipicas(Arquitetura::Turing);
     let prefs = Preferences {
         limite_fps: Some(5),
-        ..Preferences::default()
     };
     let plan = plano(&caps, &[], &prefs);
     assert_eq!(valor(&plan, &Alvo::Global, "limite_fps"), None);

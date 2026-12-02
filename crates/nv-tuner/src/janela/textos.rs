@@ -3,19 +3,14 @@
 
 use nv_tuner::app::{Painel, Recusa};
 use nv_tuner::motor::Resultado;
-use nv_tuner::nucleo::{Orientacao, Qualidade};
+use nv_tuner::nucleo::Orientacao;
 
 pub const TITULO_JANELA: &str = "nv-tuner";
 
-pub const ROTULO_PERFIL: &str = "Perfil";
 pub const ROTULO_LIMITE: &str = "Limite de FPS";
 pub const ROTULO_JOGOS: &str = "Jogos";
-
-pub const QUALIDADE: [(Qualidade, &str); 3] = [
-    (Qualidade::Desempenho, "Desempenho máximo"),
-    (Qualidade::Equilibrado, "Equilibrado"),
-    (Qualidade::Fidelidade, "Alta fidelidade"),
-];
+pub const ROTULO_TELA: &str = "Tela";
+pub const AVISO_TELA: &str = "Ao aplicar, a tela pode piscar uma vez.";
 
 pub const LIMITES: [(Option<u32>, &str); 6] = [
     (None, "Sem limite"),
@@ -32,8 +27,9 @@ pub const BOTAO_DESFAZER: &str = "Desfazer tudo";
 pub const BOTAO_CONFIRMAR_DESFAZER: &str = "Sim, desfazer";
 pub const BOTAO_CANCELAR: &str = "Cancelar";
 pub const BOTAO_ATUALIZAR: &str = "Atualizar";
-pub const CONFIRMAR_DESFAZER: &str = "Tudo o que o nv-tuner mudou no driver volta ao valor de antes, \
-     e os ajustes ficam desligados até você clicar em “Voltar a ajustar”.";
+pub const CONFIRMAR_DESFAZER: &str = "Tudo o que o nv-tuner mudou no driver e na tela (taxa de \
+     atualização e faixa de cor) volta ao valor de antes, e os ajustes ficam desligados até você \
+     clicar em “Voltar a ajustar”.";
 pub const NENHUM_JOGO: &str = "Nenhum jogo encontrado.";
 
 /// Estado geral mostrado no topo.
@@ -86,12 +82,23 @@ impl Veredito {
                 "Com jogo aberto, o nv-tuner não mexe no driver ({}).",
                 j.join(", ")
             ),
-            Self::Pendente(_) => "O driver está diferente do recomendado para este PC.".into(),
+            Self::Pendente(_) => {
+                "O driver ou a tela estão diferentes do recomendado para este PC.".into()
+            }
             Self::Otimizado => {
                 "O driver está com os ajustes recomendados. A cada logon o nv-tuner confere de novo."
                     .into()
             }
         }
+    }
+}
+
+/// Ajuste de tela pendente, com a primeira letra maiúscula e ponto final.
+pub fn ajuste_tela(descricao: &str) -> String {
+    let mut c = descricao.chars();
+    match c.next() {
+        Some(p) => format!("{}{}.", p.to_uppercase(), c.as_str()),
+        None => String::new(),
     }
 }
 
