@@ -30,19 +30,8 @@ if ($secao.Count -eq 0) { throw "A seção '## [$versao]' do CHANGELOG.md está 
 # Subtítulos do Keep a Changelog descem um nível, abaixo de "## Novidades".
 $novidades = ($secao | ForEach-Object { $_ -replace '^### ', '#### ' }) -join "`n"
 
-# Tag anterior: a maior versão abaixo da atual.
-$tags = @(git -C $raiz tag --list 'v*' --sort=-v:refname)
-$pos = [array]::IndexOf($tags, $Tag)
-$anterior = if ($pos -ge 0 -and $pos + 1 -lt $tags.Count) { $tags[$pos + 1] } else { '' }
-
 $t = (Get-Content -Raw -Encoding UTF8 (Join-Path $raiz '.github/release-notes-template.md')) -replace "`r`n", "`n"
-if ($anterior) {
-  $t = $t.Replace('{{TAG_ANTERIOR}}', $anterior)
-} else {
-  # Primeira versão: sem "Atualizando da...".
-  $t = [regex]::Replace($t, '(?m)^Atualizando da \{\{TAG_ANTERIOR\}\}\?.*\n?', '')
-}
-$t = $t.Replace('{{REPO}}', $Repo).Replace('{{TAG}}', $Tag).Replace('{{VERSAO}}', $versao)
+$t =$t.Replace('{{REPO}}', $Repo).Replace('{{TAG}}', $Tag).Replace('{{VERSAO}}', $versao)
 $t = $t.Replace('{{MSI}}', $MsiNome).Replace('{{SHA256}}', $Sha256).Replace('{{NOVIDADES}}', $novidades)
 if ($t -match '\{\{[A-Z_]+\}\}') { throw "Marcador não preenchido no template: $($Matches[0])" }
 

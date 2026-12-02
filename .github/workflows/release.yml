@@ -169,7 +169,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.verificar.outputs.sha }}   # o SHA exato verificado
-          fetch-depth: 0   # tags anteriores (link do changelog)
+          fetch-depth: 0   # histórico completo
           persist-credentials: false
 
       - name: Conferir SHA verificado e tag

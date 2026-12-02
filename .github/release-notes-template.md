@@ -9,6 +9,3 @@
 3. Abra o nv-tuner pelo Menu Iniciar e aceite o UAC.
 
 SHA256: `{{SHA256}}`
-
-Atualizando da {{TAG_ANTERIOR}}? Instale por cima.
-
