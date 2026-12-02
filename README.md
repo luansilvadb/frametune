@@ -27,12 +27,6 @@ Windows 10/11 x64, GPU NVIDIA e conta de administrador.
 
 Use Desfazer tudo antes de desinstalar. Quem vem da v0.5 ou anterior deve fazer isso na versão antiga.
 
-## Problemas
-
-Abra uma [issue](../../issues) com a versão do app, GPU, driver e Windows.
-O log fica em `%ProgramData%\nv-tuner\aplicar.log`.
-Vulnerabilidades vão por [SECURITY.md](SECURITY.md).
-
 ## Desenvolvimento
 
 ```powershell
