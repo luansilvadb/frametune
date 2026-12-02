@@ -5,18 +5,6 @@ Feito para rodar depois do [AtlasOS](https://atlasos.net/), sem exigi-lo.
 
 Pré-alfa, testado em poucas máquinas. Desfazer tudo volta cada ajuste ao valor original.
 
-## O que faz
-
-- Aplica no driver só regras com ganho medido.
-- Deixa V-Sync e G-SYNC desligados.
-- Põe o monitor principal no maior Hz e em RGB completo.
-- Mostra o que ajustar dentro dos jogos competitivos.
-- Reaplica os ajustes a cada logon.
-- Não grava nada com jogo ou anticheat aberto.
-- Confere atualizações ao abrir.
-
-Não mexe no Windows, não instala o driver e não altera arquivos de jogo.
-
 ## Instalação
 
 Windows 10/11 x64, GPU NVIDIA e conta de administrador.
