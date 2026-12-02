@@ -5,8 +5,6 @@ Feito para rodar depois do [AtlasOS](https://atlasos.net/), sem exigi-lo.
 
 ## Instalação
 
-Windows 10/11 x64, GPU NVIDIA e conta de administrador.
-
 1. Baixe o MSI em [Releases](../../releases).
 2. Execute. O MSI não é assinado, então clique em Mais informações e Executar assim mesmo se o Windows bloquear.
 3. Abra o nv-tuner pelo Menu Iniciar.
