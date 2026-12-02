@@ -31,7 +31,8 @@ struct Candidato {
     drs: &'static [Drs],
     /// Grava `DisableDynamicPstate = 1` nas chaves de vídeo da NVIDIA.
     pstate: bool,
-    /// Pede reinício para valer.
+    /// Só vale depois de o driver recarregar o registro: o kit reinicia o
+    /// driver de vídeo (`pnputil /restart-device`), sem reiniciar o PC.
     reiniciar: bool,
 }
 
@@ -351,12 +352,17 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
             ));
         }
     }
+    drop(s2);
+    drop(s);
+    if c.reiniciar {
+        reiniciar_driver()?;
+    }
     if !dica {
         return Ok(());
     }
     println!("ligado: {} — {}", c.nome, c.descricao);
     if c.reiniciar {
-        println!("reinicie o PC antes de medir.");
+        println!("driver reiniciado; P-State agora: {}", pstate_atual());
     } else {
         println!("feche e abra o jogo antes de medir.");
     }
@@ -400,9 +406,58 @@ pub fn voltar(pasta: &Path) -> Result<(), String> {
         feito.map_err(|e| format!("registro {}: {e}", r.subchave))?;
     }
     std::fs::remove_file(arquivo(pasta)).map_err(|e| format!("apagar originais.json: {e}"))?;
-    println!("voltou ao original: {}", o.candidato);
+    drop(s);
     if !o.registro.is_empty() {
-        println!("reinicie o PC para o P-State voltar ao normal.");
+        reiniciar_driver()?;
     }
+    println!("voltou ao original: {}", o.candidato);
     Ok(())
+}
+
+/// Reinicia o driver de vídeo da NVIDIA (`pnputil /restart-device`) para ele
+/// reler o registro, e espera a NVAPI responder de novo. A tela pisca.
+fn reiniciar_driver() -> Result<(), String> {
+    use std::process::Command;
+    let saida = Command::new("pnputil")
+        .args(["/enum-devices", "/class", "Display"])
+        .output()
+        .map_err(|e| format!("pnputil: {e}"))?;
+    let texto = String::from_utf8_lossy(&saida.stdout);
+    let ids: Vec<&str> = texto
+        .split_whitespace()
+        .filter(|t| t.to_ascii_uppercase().starts_with(r"PCI\VEN_10DE"))
+        .collect();
+    if ids.is_empty() {
+        return Err("nenhuma GPU NVIDIA no pnputil".into());
+    }
+    for id in ids {
+        let st = Command::new("pnputil")
+            .args(["/restart-device", id])
+            .output()
+            .map_err(|e| format!("pnputil: {e}"))?;
+        if !st.status.success() {
+            return Err(format!(
+                "reiniciar o driver ({id}) falhou: {}",
+                String::from_utf8_lossy(&st.stdout).trim()
+            ));
+        }
+    }
+    for _ in 0..60 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if NvApi::load().is_ok_and(|a| Session::open(&a).is_ok()) {
+            // Tempo para a tela e o compositor voltarem.
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            return Ok(());
+        }
+    }
+    Err("o driver não voltou em 30 s".into())
+}
+
+/// P-State atual pelo `nvidia-smi` (ex.: `P0`).
+fn pstate_atual() -> String {
+    std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=pstate", "--format=csv,noheader"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_else(|_| "?".into())
 }

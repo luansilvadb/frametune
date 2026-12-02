@@ -35,7 +35,7 @@ raiz do repositório, com o PresentMon em `local/presentmon/` e o nv-tuner
 **ligado** (a base é o nv-tuner aplicado):
 
 ```powershell
-cargo run -p nvt-medir -- auto                      # todos os candidatos (menos o P-State 0)
+cargo run -p nvt-medir -- auto                      # todos os candidatos
 cargo run -p nvt-medir -- auto energia-global --rodadas 5
 ```
 
@@ -57,7 +57,9 @@ cada lado e faixas sem sobreposição; antes disso o relatório diz
 `Insuficiente`. Com 3 rodadas e 60 s por sessão, uma execução completa leva
 cerca de 18 minutos com a tela ocupada.
 
-O P-State 0 exige reinício a cada troca e fica fora do automático.
+O P-State 0 só vale depois de o driver reler o registro: o kit reinicia o
+driver de vídeo (`pnputil /restart-device`) a cada troca, sem reiniciar o PC;
+a tela pisca nesse momento.
 
 ### Medição manual (jogo)
 
@@ -122,7 +124,7 @@ base (nv-tuner aplicado); "melhor" e "pior" só com faixas separadas.
 | 3 | Filtragem de textura em alto desempenho | FPS +8,7%, frametime p99 −15,7%, CPU→tela média −8,2% e p99 −15,5% | **entrou** (`filtragem-alto-desempenho`) |
 | 4 | Low Latency On | CPU→tela −47%, mas pelo limite de 1 frame pré-renderizado (veja abaixo) | fora: o Ultra completo é melhor |
 | 4b | Ultra completo (Ultra + pre-rendered = 1) | CPU→tela média −47% e p99 −49%, 1% low +6%, FPS −2,1% | **entrou**: completa `baseline-baixa-latencia-ultra` |
-| 5 | P-State 0 | não medido (exige reinício) | pendente |
+| 5 | P-State 0 | FPS +2,9%, 1% low +11,2% (faixas quase encostadas), CPU→tela −2,3%; GPU fica no clock máximo mesmo parada | decisão pendente (custo de energia e calor) |
 
 **Low Latency.** A regra antiga ("Ultra") não gravava *Maximum pre-rendered
 frames* = 1, e a fila de frames continuava funda. Com o limite, On e Ultra

@@ -18,8 +18,9 @@ use crate::{PASTA, candidatos, opcao, presentmon, relatorio};
 const PROCESSO_SIM: &str = "nvt-sim.exe";
 /// Segundos ignorados no começo e no fim de cada sessão.
 const MARGEM: u32 = 3;
-/// P-State 0 exige reinício: fica fora da execução automática.
-const FORA_DO_AUTO: &[&str] = &["pstate0"];
+/// Candidatos fora da execução automática (nenhum hoje: o P-State 0 reinicia
+/// só o driver de vídeo, sem reiniciar o PC).
+const FORA_DO_AUTO: &[&str] = &[];
 
 fn execucoes() -> PathBuf {
     Path::new(PASTA).join("execucoes")

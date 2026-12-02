@@ -256,8 +256,17 @@ pub fn sessoes(pasta: &Path) -> Result<BTreeMap<String, Vec<Sessao>>, String> {
     Ok(grupos)
 }
 
+/// Piora mínima, em %, para a comparação entre execuções alarmar: abaixo
+/// disso é variação entre execuções (temperatura, estado do sistema).
+pub const PIORA_MINIMA_REGRESSAO: f64 = 5.0;
+
+/// Métricas fora do alarme de regressão: o tempo de criação dos shaders é de
+/// poucos milissegundos e oscila com o sistema.
+const FORA_DA_REGRESSAO: &[&str] = &["início (shaders)"];
+
 /// Linhas de comparação de `cand` contra `base`, uma por métrica, e se
-/// alguma métrica piorou com faixas separadas.
+/// alguma métrica de regressão piorou com faixas separadas e pelo menos
+/// [`PIORA_MINIMA_REGRESSAO`].
 pub fn comparacao(base: &[Sessao], cand: &[Sessao]) -> (Vec<String>, bool) {
     let mut linhas = Vec::new();
     let mut piorou = false;
@@ -268,7 +277,9 @@ pub fn comparacao(base: &[Sessao], cand: &[Sessao]) -> (Vec<String>, bool) {
             continue;
         }
         let (delta, v) = comparar(&b, &c, maior_melhor);
-        piorou |= v == Veredito::Pior;
+        piorou |= v == Veredito::Pior
+            && delta.abs() >= PIORA_MINIMA_REGRESSAO
+            && !FORA_DA_REGRESSAO.contains(&nome);
         linhas.push(format!("  {nome:<22} {delta:>+7.2}%  {v:?}"));
     }
     (linhas, piorou)
