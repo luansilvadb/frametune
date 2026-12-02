@@ -26,13 +26,6 @@ for ($i = $ini + 1; $i -lt $linhas.Count; $i++) {
 while ($secao.Count -gt 0 -and $secao[0].Trim() -eq '') { $secao.RemoveAt(0) }
 while ($secao.Count -gt 0 -and $secao[$secao.Count - 1].Trim() -eq '') { $secao.RemoveAt($secao.Count - 1) }
 
-# Resumo opcional: primeira linha da seção em itálico (*Texto*) vira subtítulo do título.
-$resumo = ''
-if ($secao.Count -gt 0 -and $secao[0] -match '^\*([^*].*[^*])\*$') {
-  $resumo = $Matches[1].Trim().TrimEnd('.')
-  $secao.RemoveAt(0)
-  while ($secao.Count -gt 0 -and $secao[0].Trim() -eq '') { $secao.RemoveAt(0) }
-}
 if ($secao.Count -eq 0) { throw "A seção '## [$versao]' do CHANGELOG.md está vazia." }
 # Subtítulos do Keep a Changelog descem um nível, abaixo de "## Novidades".
 $novidades = ($secao | ForEach-Object { $_ -replace '^### ', '#### ' }) -join "`n"
@@ -55,4 +48,4 @@ $t = $t.Replace('{{MSI}}', $MsiNome).Replace('{{SHA256}}', $Sha256).Replace('{{N
 if ($t -match '\{\{[A-Z_]+\}\}') { throw "Marcador não preenchido no template: $($Matches[0])" }
 
 [IO.File]::WriteAllText($Saida, $t, (New-Object System.Text.UTF8Encoding $false))
-if ($resumo) { "nv-tuner $Tag — $resumo" } else { "nv-tuner $Tag" }
+"nv-tuner $Tag"

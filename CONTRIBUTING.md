@@ -196,13 +196,11 @@ próxima vez que o app for aberto.
 
 1. **CHANGELOG.** Renomeie `## [Não lançado]` para `## [X.Y.Z] - AAAA-MM-DD`,
    crie um `## [Não lançado]` vazio acima e atualize os links do rodapé.
-   - Convenção do resumo (opcional): se a primeira linha não vazia da seção
-     for um parágrafo em itálico (`*Texto*`), ele vira o subtítulo do título
-     da release (`nv-tuner vX.Y.Z — Texto`) e não se repete nas notas.
+   - O título da release é só `nv-tuner vX.Y.Z`, sem resumo.
    - Um item por linha (sem quebrar o texto): o GitHub mostra cada quebra de
      linha das notas como quebra de verdade.
    - Redação (vale também para commits):
-     - Resumo com até 4 palavras. Item com uma frase de até 15 palavras.
+     - Item com uma frase de até 15 palavras.
        Assunto de commit com até 50 caracteres.
      - Diga o que mudou, não o porquê nem o como.
      - Números de medição ficam no doc de `regras/`, linkado pelo item.

@@ -1,12 +1,3 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/{{REPO}}/{{TAG}}/assets/png/nv-tuner-128.png" width="96" alt="nv-tuner">
-</p>
-
-<h2 align="center">nv-tuner {{TAG}}</h2>
-<p align="center"><em>Ajuste automático do driver NVIDIA, por GPU e por jogo.</em></p>
-
-> Pré-alfa, testado em poucas máquinas. Desfazer tudo volta o driver ao original.
-
 ## Novidades
 
 {{NOVIDADES}}

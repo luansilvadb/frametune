@@ -7,8 +7,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [0.9.1] - 2026-12-02
 
-*Medição em três APIs*
-
 ### Alterado
 
 - O simulador de medição roda em DirectX 11, DirectX 12 e Vulkan.
@@ -20,8 +18,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - P-State 0 forçado não compensa o consumo extra nas [medições](https://github.com/luansilvadb/nv-tuner/blob/v0.9.1/regras/candidatos-atlas.md).
 
 ## [0.9.0] - 2026-12-02
-
-*Fila de frames curta*
 
 ### Adicionado
 
@@ -37,8 +33,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Energia em desempenho máximo e shader cache ilimitado, sem ganho nas [medições](https://github.com/luansilvadb/nv-tuner/blob/v0.9.0/regras/candidatos-atlas.md).
 
 ## [0.8.0] - 2026-12-02
-
-*Pós-AtlasOS*
 
 ### Adicionado
 
@@ -58,8 +52,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [0.7.0] - 2026-12-02
 
-*Sem sincronismo*
-
 ### Removido
 
 - A escolha de sincronismo sai e V-Sync e G-SYNC ficam sempre desligados.
@@ -67,8 +59,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - A condição `quando.sincronismo` nas regras.
 
 ## [0.6.0] - 2026-12-02
-
-*Um app só*
 
 ### Alterado
 
@@ -90,8 +80,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [0.5.0] - 2026-11-30
 
-*Atualização ao abrir*
-
 ### Adicionado
 
 - O app verifica atualizações ao abrir.
@@ -106,8 +94,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - O aviso do Início não aponta mais para a tela Avançado.
 
 ## [0.4.0] - 2026-11-27
-
-*Visual Material 3*
 
 ### Alterado
 
@@ -127,8 +113,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [0.3.2] - 2026-11-27
 
-*Busca de jogos*
-
 ### Adicionado
 
 - Busca por nome e filtros na tela Jogos.
@@ -139,8 +123,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - O painel de desempenho avisa quando não há medições.
 
 ## [0.3.1] - 2026-11-26
-
-*Serviço pronto no boot*
 
 ### Alterado
 
@@ -153,8 +135,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - O modo só de informações conclui a busca de jogos na primeira vez.
 
 ## [0.3.0] - 2026-11-26
-
-*Interface nova*
 
 ### Adicionado
 
@@ -175,8 +155,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [0.2.0] - 2026-11-26
 
-*Configuração de jogos*
-
 > Chega sozinha a quem tem a v0.1.0.
 
 ### Adicionado
@@ -195,8 +173,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Protocolo v7.
 
 ## [0.1.0] - 2026-11-26
-
-*Competitivo e atualização automática*
 
 > Instale esta versão à mão uma vez. As próximas chegam sozinhas.
 
@@ -221,8 +197,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [0.0.2] - 2026-11-25
 
-*Explicação por jogo*
-
 ### Adicionado
 
 - A tela Jogos explica o que foi aplicado em cada jogo.
@@ -238,8 +212,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 </p>
 
 ## [0.0.1] - 2026-11-25
-
-*Primeira versão pública*
 
 ### Adicionado
 
