@@ -26,14 +26,62 @@ O mesmo das regras atuais:
 - **Registro:** jogo, API, resolução, Hz, GPU (sem número de série), driver
   e resultado na `evidencia` da regra, sem dados pessoais.
 
+## Medição automática
+
+Tudo roda sem ninguém, com o simulador `nvt-sim`: uma cena 3D em
+DirectX 11 sempre igual, em tela cheia, sem limite de FPS e sem V-Sync, com
+fase pesada, leve e alternada (clocks). Num terminal de administrador, na
+raiz do repositório, com o PresentMon em `local/presentmon/` e o nv-tuner
+**ligado** (a base é o nv-tuner aplicado):
+
+```powershell
+cargo run -p nvt-medir -- auto                      # todos os candidatos (menos o P-State 0)
+cargo run -p nvt-medir -- auto energia-global --rodadas 5
+```
+
+O que acontece:
+
+1. Confere o nv-tuner ligado e nenhum candidato ativo, e compila o simulador.
+2. Roda uma sessão de aquecimento, descartada.
+3. Em cada rodada: uma sessão base e uma de cada candidato. O candidato
+   volta ao original logo depois, mesmo se a sessão der erro.
+4. Grava tudo em `local/medicao/execucoes/<data-hora>/` (CSVs, `meta.json`
+   com commit, driver e GPU, e `relatorio.txt`).
+5. Compara cada candidato com a base e a base com a da execução anterior.
+   Uma métrica pior com faixas separadas é **regressão**: rode `auto` depois
+   de cada driver novo ou versão nova do nv-tuner.
+
+Métricas: FPS médio, 1% low, frametime p99, latência CPU→tela (média e p99)
+e o tempo de criação dos shaders. Só há veredito com pelo menos 3 sessões de
+cada lado e faixas sem sobreposição; antes disso o relatório diz
+`Insuficiente`. Com 3 rodadas e 60 s por sessão, uma execução completa leva
+cerca de 18 minutos com a tela ocupada.
+
+O P-State 0 exige reinício a cada troca e fica fora do automático.
+
+### Medição manual (jogo)
+
+Para confirmar um resultado num jogo de verdade:
+
+```powershell
+cargo run -p nvt-medir -- conferir                  # só lê
+cargo run -p nvt-medir -- capturar                  # sessão "base" (jogo aberto, cena pronta)
+cargo run -p nvt-medir -- ligar shader-cache-ilimitado
+cargo run -p nvt-medir -- capturar                  # sessão do candidato ligado
+cargo run -p nvt-medir -- voltar
+cargo run -p nvt-medir -- relatorio
+```
+
+Reabra o jogo a cada troca: o driver lê o perfil quando o jogo abre.
+
 ## Candidatos
 
-| # | Guia do Atlas | Hoje no nv-tuner | Setting (a conferir no catálogo) | Risco |
+| # | Guia do Atlas | Hoje no nv-tuner | Setting (conferida no SDK da NVAPI ou no Profile Inspector) | Risco |
 |---|---|---|---|---|
 | 1 | Gerenciamento de energia "Prefer maximum performance" no perfil **global** | Só no perfil dos jogos competitivos | `energia` (0x1057EB71) = `desempenho_maximo` | Mais consumo e calor ocioso |
-| 2 | Shader Cache Size **Unlimited** | Shader cache ligado, tamanho do driver | Shader Cache - Cache Size (0x00AC8497) = 0xFFFFFFFF | Disco |
+| 2 | Shader Cache Size **Unlimited** | Shader cache ligado, tamanho do driver | Shader disk cache maximum size (0x00AC8497) = 0xFFFFFFFF | Disco |
 | 3 | Texture filtering - Quality **High performance** | Não grava | Texture filtering - Quality (0x00CE2691) = 20 | Visual (aceito: sem teto de qualidade) |
-| 4 | Low Latency Mode **On** | **Ultra**, com medição (ver `baseline-baixa-latencia-ultra`) | `low_latency_cpl` = 1 | Nenhum |
+| 4 | Low Latency Mode **On** | **Ultra**, com medição (ver `baseline-baixa-latencia-ultra`) | `low_latency_cpl` = 1, `low_latency_enabled` = 0 e Maximum pre-rendered frames (0x007BA09E) = 1 | Nenhum |
 | 5 | **P-State 0 forçado** | Não grava | `DisableDynamicPstate` = 1 na chave da classe de vídeo da NVIDIA + CUDA - Force P2 State (0x50166C5E) = 0 | Calor, consumo; nunca em notebook |
 
 ### Hipótese de cada um

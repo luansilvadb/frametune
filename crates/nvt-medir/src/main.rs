@@ -1,0 +1,146 @@
+//! `nvt-medir`: kit de medição dos candidatos a regra (`regras/candidatos-atlas.md`).
+//!
+//! Só para desenvolvimento: não entra no MSI. Rode da raiz do repositório,
+//! num terminal de administrador (gravar no driver e no registro exige).
+//!
+//! ```text
+//! nvt-medir conferir                 só lê: nome e valor atual de cada setting candidata
+//! nvt-medir ligar <candidato>        grava o candidato (guarda o original antes)
+//! nvt-medir voltar                   volta tudo ao original
+//! nvt-medir estado                   mostra o candidato ligado
+//! nvt-medir capturar [rotulo]        uma sessão com o PresentMon (rótulo padrão: o candidato ligado ou "base")
+//! nvt-medir relatorio [pasta]        métricas por sessão e comparação com "base"
+//! nvt-medir auto [candidatos|todos]  tudo sozinho com o simulador nvt-sim (veja `auto.rs`)
+//! ```
+//!
+//! Tudo fica em `local/medicao/` (fora do git): os CSVs do PresentMon e
+//! `originais.json`.
+
+mod auto;
+mod candidatos;
+mod relatorio;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+pub(crate) const PASTA: &str = "local/medicao";
+const PASTA_PRESENTMON: &str = "local/presentmon";
+const PROCESSO_PADRAO: &str = "wardogsclient-win64-shipping.exe";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let r = match args.first().map(String::as_str) {
+        Some("conferir") => candidatos::conferir(),
+        Some("ligar") => match args.get(1) {
+            Some(c) => candidatos::ligar(Path::new(PASTA), c, true),
+            None => Err(format!(
+                "falta o candidato: {}",
+                candidatos::nomes().join(", ")
+            )),
+        },
+        Some("voltar") => candidatos::voltar(Path::new(PASTA)),
+        Some("estado") => candidatos::estado(Path::new(PASTA)).map(|c| {
+            println!(
+                "{}",
+                c.unwrap_or_else(|| "nenhum candidato ligado (base)".into())
+            );
+        }),
+        Some("capturar") => capturar(&args[1..]),
+        Some("relatorio") => {
+            relatorio::imprimir(Path::new(args.get(1).map_or(PASTA, String::as_str)))
+        }
+        Some("auto") => auto::rodar(&args[1..]),
+        _ => {
+            eprintln!("{}", AJUDA);
+            return ExitCode::from(2);
+        }
+    };
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("erro: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+const AJUDA: &str = "uso: nvt-medir conferir | ligar <candidato> | voltar | estado | \
+capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \nauto [candidatos|todos] [--rodadas N] [--segundos N]";
+
+pub(crate) fn opcao(args: &[String], nome: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == nome)
+        .and_then(|i| args.get(i + 1).cloned())
+}
+
+fn rotulo_valido(r: &str) -> bool {
+    !r.is_empty()
+        && r.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+pub(crate) fn presentmon() -> Result<PathBuf, String> {
+    let mut achados: Vec<PathBuf> = std::fs::read_dir(PASTA_PRESENTMON)
+        .map_err(|e| format!("{PASTA_PRESENTMON}: {e}"))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("PresentMon-") && n.ends_with(".exe"))
+        })
+        .collect();
+    achados.sort();
+    achados
+        .pop()
+        .ok_or_else(|| format!("nenhum PresentMon-*.exe em {PASTA_PRESENTMON}"))
+}
+
+/// Uma sessão de captura. Rótulo padrão: o candidato ligado, ou `base`.
+fn capturar(args: &[String]) -> Result<(), String> {
+    let rotulo = match args.first().filter(|a| !a.starts_with("--")) {
+        Some(r) => r.clone(),
+        None => candidatos::estado(Path::new(PASTA))?.unwrap_or_else(|| "base".into()),
+    };
+    if !rotulo_valido(&rotulo) {
+        return Err(format!("rótulo inválido “{rotulo}” (use a-z, 0-9 e -)"));
+    }
+    let segundos = opcao(args, "--segundos").unwrap_or_else(|| "60".into());
+    let atraso = opcao(args, "--atraso").unwrap_or_else(|| "10".into());
+    let processo = opcao(args, "--processo").unwrap_or_else(|| PROCESSO_PADRAO.into());
+    for (n, v) in [("--segundos", &segundos), ("--atraso", &atraso)] {
+        if v.parse::<u32>().is_err() {
+            return Err(format!("{n} precisa ser um número inteiro"));
+        }
+    }
+    std::fs::create_dir_all(PASTA).map_err(|e| format!("{PASTA}: {e}"))?;
+    let arquivo = (1..)
+        .map(|i| Path::new(PASTA).join(format!("{rotulo}-{i}.csv")))
+        .find(|p| !p.exists())
+        .expect("sempre há um número livre");
+    println!(
+        "sessão “{rotulo}” → {}\nvolte ao jogo: a captura começa em {atraso} s e dura {segundos} s",
+        arquivo.display()
+    );
+    let st = Command::new(presentmon()?)
+        .args(["--process_name", &processo, "--output_file"])
+        .arg(&arquivo)
+        .args([
+            "--delay",
+            &atraso,
+            "--timed",
+            &segundos,
+            "--terminate_after_timed",
+            "--stop_existing_session",
+            "--no_console_stats",
+        ])
+        .status()
+        .map_err(|e| format!("PresentMon: {e}"))?;
+    if !st.success() {
+        return Err(format!("PresentMon terminou com {st}"));
+    }
+    match relatorio::Sessao::de_arquivo(&arquivo) {
+        Ok(s) => println!("{}", s.linha()),
+        Err(e) => return Err(format!("{}: {e}", arquivo.display())),
+    }
+    Ok(())
+}

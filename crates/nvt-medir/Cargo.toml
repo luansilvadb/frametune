@@ -1,0 +1,18 @@
+[package]
+name = "nvt-medir"
+description = "Kit de medição dos candidatos a regra (só desenvolvimento; não entra no MSI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+nvt-drs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+winreg.workspace = true
+
+[lints]
+workspace = true
