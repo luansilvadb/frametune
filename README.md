@@ -3,8 +3,6 @@
 Ajusta o driver NVIDIA, global e por jogo, para menor input lag e frametime estável.
 Feito para rodar depois do [AtlasOS](https://atlasos.net/), sem exigi-lo.
 
-Pré-alfa, testado em poucas máquinas. Desfazer tudo volta cada ajuste ao valor original.
-
 ## Instalação
 
 Windows 10/11 x64, GPU NVIDIA e conta de administrador.
