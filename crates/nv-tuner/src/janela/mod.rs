@@ -525,7 +525,6 @@ impl Janela {
                 let marcado = valor == atual;
                 div()
                     .id(("limite", i))
-                    .relative()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -539,17 +538,6 @@ impl Janela {
                             d.bg(cor(tema::SELECIONADO))
                                 .border_color(cor(tema::SELECIONADO_BORDA))
                                 .font_semibold()
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .bottom(px(2.))
-                                        .left(relative(0.5))
-                                        .ml(px(-7.))
-                                        .w(px(14.))
-                                        .h(px(3.))
-                                        .rounded(px(2.))
-                                        .bg(cor(tema::DESTAQUE)),
-                                )
                         } else {
                             d.border_color(transparent_black())
                                 .text_color(cor(tema::TEXTO_SECUNDARIO))

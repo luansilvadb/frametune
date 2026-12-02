@@ -3,6 +3,6 @@
        que nesses tamanhos vira borrão. Mesmas cores de logo.svg. -->
   <title>nv-tuner</title>
   <rect x="0.5" y="0.5" width="23" height="23" rx="5.5" fill="#191C22" stroke="#2E3440" stroke-width="1"/>
-  <path d="M8 17.5 V11.5 A4 4 0 0 1 16 11.5 V17.5" fill="none" stroke="#38C8F0"
-        stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6.5 19 V10.5 A5.5 5.5 0 0 1 17.5 10.5 V19" fill="none" stroke="#38C8F0"
+        stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

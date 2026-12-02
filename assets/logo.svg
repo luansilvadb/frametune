@@ -6,10 +6,10 @@
   <title>nv-tuner</title>
   <rect x="8" y="8" width="240" height="240" rx="56" fill="#191C22"/>
   <rect x="9.5" y="9.5" width="237" height="237" rx="54.5" fill="none" stroke="#2E3440" stroke-width="3"/>
-  <line x1="172" y1="142" x2="172" y2="182" stroke="#38C8F0" stroke-opacity="0.35"
-        stroke-width="14" stroke-linecap="round"/>
-  <path d="M84 182 V118 A44 44 0 0 1 172 118 V142" fill="none" stroke="#38C8F0"
-        stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="172" cy="142" r="25" fill="#38C8F0"/>
-  <circle cx="172" cy="142" r="9" fill="#191C22"/>
+  <line x1="176.6" y1="144.8" x2="176.6" y2="192.8" stroke="#38C8F0" stroke-opacity="0.35"
+        stroke-width="16.8" stroke-linecap="round"/>
+  <path d="M71 192.8 V116 A52.8 52.8 0 0 1 176.6 116 V144.8" fill="none" stroke="#38C8F0"
+        stroke-width="33.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="176.6" cy="144.8" r="30" fill="#38C8F0"/>
+  <circle cx="176.6" cy="144.8" r="10.8" fill="#191C22"/>
 </svg>
