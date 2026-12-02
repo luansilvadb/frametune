@@ -1,7 +1,6 @@
 # nv-tuner
 
 Ajusta o driver NVIDIA, global e por jogo, para menor input lag e frametime estável.
-Feito para rodar depois do [AtlasOS](https://atlasos.net/), sem exigi-lo.
 
 ## Instalação
 
