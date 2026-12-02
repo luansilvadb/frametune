@@ -280,7 +280,14 @@ impl comum::Render for D3d11 {
         // apontam para valores vivos durante a chamada.
         unsafe {
             let ctx = &self.ctx;
-            ctx.UpdateSubresource(&self.cb_quadro, 0, None, q.bytes().as_ptr() as *const _, 0, 0);
+            ctx.UpdateSubresource(
+                &self.cb_quadro,
+                0,
+                None,
+                q.bytes().as_ptr() as *const _,
+                0,
+                0,
+            );
             ctx.OMSetRenderTargets(Some(&[Some(self.rtv.clone())]), &self.dsv);
             ctx.ClearRenderTargetView(&self.rtv, &CEU);
             ctx.ClearDepthStencilView(&self.dsv, D3D11_CLEAR_DEPTH.0, 1.0, 0);
@@ -369,4 +376,3 @@ fn criar_texturas(device: &ID3D11Device) -> Result<ID3D11ShaderResourceView, Str
         srv.ok_or_else(|| "sem shader resource view".into())
     }
 }
-

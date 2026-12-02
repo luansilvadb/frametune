@@ -215,15 +215,40 @@ pub enum Grupo {
 type Metrica = (&'static str, fn(&Sessao) -> Option<f64>, bool, Grupo);
 
 const METRICAS: [Metrica; 9] = [
-    ("oscilação", |s| Some(s.oscilacao), false, Grupo::Estabilidade),
-    ("frametime p99", |s| Some(s.ft_p99), false, Grupo::Estabilidade),
+    (
+        "oscilação",
+        |s| Some(s.oscilacao),
+        false,
+        Grupo::Estabilidade,
+    ),
+    (
+        "frametime p99",
+        |s| Some(s.ft_p99),
+        false,
+        Grupo::Estabilidade,
+    ),
     ("1% low", |s| Some(s.low_1), true, Grupo::Estabilidade),
     ("CPU→tela média", |s| s.tela_media, false, Grupo::Latencia),
     ("CPU→tela p99", |s| s.tela_p99, false, Grupo::Latencia),
-    ("entrada→fóton média", |s| s.entrada_media, false, Grupo::Latencia),
-    ("entrada→fóton p99", |s| s.entrada_p99, false, Grupo::Latencia),
+    (
+        "entrada→fóton média",
+        |s| s.entrada_media,
+        false,
+        Grupo::Latencia,
+    ),
+    (
+        "entrada→fóton p99",
+        |s| s.entrada_p99,
+        false,
+        Grupo::Latencia,
+    ),
     ("FPS médio", |s| Some(s.fps_medio), true, Grupo::Fps),
-    ("início (shaders)", |s| s.inicio_ms, false, Grupo::Informativa),
+    (
+        "início (shaders)",
+        |s| s.inicio_ms,
+        false,
+        Grupo::Informativa,
+    ),
 ];
 
 fn mediana(mut v: Vec<f64>) -> f64 {
@@ -622,7 +647,9 @@ mod testes {
         // Ritmo constante: zero.
         assert!(oscilacao(&[5.0; 10]).abs() < 1e-12);
         // 4 e 6 ms alternados: |6−4| / 5 = 40% em todo par.
-        let alternado: Vec<f64> = (0..10).map(|i| if i % 2 == 0 { 4.0 } else { 6.0 }).collect();
+        let alternado: Vec<f64> = (0..10)
+            .map(|i| if i % 2 == 0 { 4.0 } else { 6.0 })
+            .collect();
         assert!((oscilacao(&alternado) - 40.0).abs() < 1e-9);
     }
 
@@ -677,7 +704,10 @@ mod testes {
         use Efeito::*;
         let e = Grupo::Estabilidade;
         assert_eq!(decisao(&[Melhora(e), Neutro, Neutro]), Decisao::Promover);
-        assert_eq!(decisao(&[Melhora(e), Piora(Grupo::Fps)]), Decisao::Consultar);
+        assert_eq!(
+            decisao(&[Melhora(e), Piora(Grupo::Fps)]),
+            Decisao::Consultar
+        );
         assert_eq!(decisao(&[Neutro, Misto(e)]), Decisao::Consultar);
         assert_eq!(decisao(&[Piora(e), Neutro]), Decisao::Descartar);
         assert_eq!(decisao(&[Neutro, Neutro]), Decisao::SemEfeito);

@@ -509,8 +509,9 @@ impl comum::Render for D3d12 {
                 ..Default::default()
             };
             // SAFETY: descrição completa; bytecode vivo durante a chamada.
-            let pso: ID3D12PipelineState = unsafe { self.device.CreateGraphicsPipelineState(&desc) }
-                .map_err(erro("CreateGraphicsPipelineState"))?;
+            let pso: ID3D12PipelineState =
+                unsafe { self.device.CreateGraphicsPipelineState(&desc) }
+                    .map_err(erro("CreateGraphicsPipelineState"))?;
             self.psos.push(pso);
         }
         Ok(())

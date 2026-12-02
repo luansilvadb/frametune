@@ -805,8 +805,7 @@ impl comum::Render for Vulkan {
             .depth_compare_op(vk::CompareOp::LESS);
         let mistura_anexos = [vk::PipelineColorBlendAttachmentState::default()
             .color_write_mask(vk::ColorComponentFlags::RGBA)];
-        let mistura =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&mistura_anexos);
+        let mistura = vk::PipelineColorBlendStateCreateInfo::default().attachments(&mistura_anexos);
         for i in 0..variantes {
             let fs = self.modulo(&spirv(pasta, "ps", i)?)?;
             let estagios = [

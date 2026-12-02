@@ -167,7 +167,11 @@ fn meta(pasta: &Path, candidatos: &[String], apis: &[String], rodadas: u32, segu
         .args(["status", "--porcelain", "--", "crates", "regras"])
         .output()
         .is_ok_and(|o| !o.stdout.is_empty());
-    let commit = if sujo { format!("{commit}+mudanças") } else { commit };
+    let commit = if sujo {
+        format!("{commit}+mudanças")
+    } else {
+        commit
+    };
     let (driver, gpu) = match nvt_drs::NvApi::load() {
         Ok(api) => (
             api.driver_version()
@@ -250,8 +254,7 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
 
     let pasta = execucoes().join(carimbo());
     for a in &apis {
-        std::fs::create_dir_all(pasta.join(a))
-            .map_err(|e| format!("{}: {e}", pasta.display()))?;
+        std::fs::create_dir_all(pasta.join(a)).map_err(|e| format!("{}: {e}", pasta.display()))?;
     }
     meta(&pasta, &lista, &apis, rodadas, segundos);
     let total = apis.len() as u32 + rodadas * sessoes_por_rodada as u32;
