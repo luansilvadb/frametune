@@ -1,5 +1,3 @@
-<p align="center"><img src="assets/logo.svg" alt="Logo do nv-tuner" width="96" height="96"></p>
-
 # nv-tuner
 
 Ajusta o driver NVIDIA, global e por jogo, para menor input lag e frametime estável.
