@@ -265,8 +265,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
           $arquivo = Join-Path $env:RUNNER_TEMP "notas-$tag.md"
-          $titulo = & ./.github/scripts/notas-release.ps1 -Tag $tag -Repo $env:GITHUB_REPOSITORY `
-            -MsiNome (Split-Path -Leaf $env:MSI) -Saida $arquivo
+          $titulo = & ./.github/scripts/notas-release.ps1 -Tag $tag -Repo $env:GITHUB_REPOSITORY -Saida $arquivo
           "arquivo=$arquivo" >> $env:GITHUB_OUTPUT
           "titulo=$titulo" >> $env:GITHUB_OUTPUT
           "## $titulo`n`nNotas: ``$arquivo``" >> $env:GITHUB_STEP_SUMMARY

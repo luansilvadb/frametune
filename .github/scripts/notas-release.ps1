@@ -4,7 +4,6 @@
 param(
   [Parameter(Mandatory)] [string] $Tag,
   [Parameter(Mandatory)] [string] $Repo,
-  [Parameter(Mandatory)] [string] $MsiNome,
   [Parameter(Mandatory)] [string] $Saida
 )
 $ErrorActionPreference = 'Stop'
@@ -31,7 +30,7 @@ $novidades = ($secao | ForEach-Object { $_ -replace '^### ', '#### ' }) -join "`
 
 $t = (Get-Content -Raw -Encoding UTF8 (Join-Path $raiz '.github/release-notes-template.md')) -replace "`r`n", "`n"
 $t = $t.Replace('{{REPO}}', $Repo).Replace('{{TAG}}', $Tag).Replace('{{VERSAO}}', $versao)
-$t = $t.Replace('{{MSI}}', $MsiNome).Replace('{{NOVIDADES}}', $novidades)
+$t = $t.Replace('{{NOVIDADES}}', $novidades)
 if ($t -match '\{\{[A-Z_]+\}\}') { throw "Marcador não preenchido no template: $($Matches[0])" }
 
 [IO.File]::WriteAllText($Saida, $t, (New-Object System.Text.UTF8Encoding $false))
