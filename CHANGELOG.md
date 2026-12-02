@@ -9,6 +9,10 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 
 ## [Não lançado]
 
+## [0.9.1] - 2026-12-02
+
+*Medição em três APIs*
+
 ### Alterado
 
 - Medição (só desenvolvimento): o simulador `nvt-sim` desenha a mesma cena em DirectX 11, DirectX 12 e Vulkan, com uma fase nova presa na CPU (milhares de draw calls). O `nvt-medir auto` mede cada candidato nas três APIs, com a oscilação quadro a quadro como métrica nova, e decide pela ordem frametime estável > latência > FPS médio. A ordem das sessões gira a cada rodada, para a base não rodar sempre primeiro.
@@ -261,7 +265,8 @@ v-tuner.json`. O estado das versões anteriores não é lido: use **Desfazer tud
 - **Interface em GPUI** com 6 telas em português e restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.9.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/luansilvadb/nv-tuner/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.6.0...v0.7.0
