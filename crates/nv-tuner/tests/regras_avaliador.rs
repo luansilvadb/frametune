@@ -57,6 +57,13 @@ fn tem_preset_e(plan: &Plan, id: &str) -> bool {
         && valor(plan, &a, "dlss_preset") == Some(5)
 }
 
+fn tem_recomendado(plan: &Plan, id: &str) -> bool {
+    let a = jogo(id);
+    valor(plan, &a, "dlss_override") == Some(1)
+        && valor(plan, &a, "dlss_perfil_preset") == Some(1)
+        && valor(plan, &a, "dlss_preset") == Some(0x00FF_FFFF)
+}
+
 /// Jogo da base curada (spec competitivo F1-07): recebe a energia por jogo.
 fn competitivo(id: &str) -> GameFacts {
     GameFacts {
@@ -70,7 +77,7 @@ fn competitivo(id: &str) -> GameFacts {
 fn carrega_regras_reais() {
     let r = regras();
     // Só regras estáveis: o app não tem aceite de experimentais.
-    assert_eq!(r.regras.len(), 9);
+    assert_eq!(r.regras.len(), 10);
     assert!(r.regras.iter().all(|r| r.status == Status::Estavel));
     assert!(r.catalogo.len() >= 21);
     let ids = r.catalogo.ids_permitidos();
@@ -80,7 +87,7 @@ fn carrega_regras_reais() {
 }
 
 #[test]
-fn turing_com_dlss_recebe_preset_e() {
+fn gpu_sem_fp8_com_dlss_recebe_preset_e() {
     let caps = Capabilities::tipicas(Arquitetura::Turing);
     let plan = plano(&caps, &[jogo_dlss("jogo-a")], &Preferences::default());
     assert!(tem_preset_e(&plan, "jogo-a"));
@@ -90,25 +97,36 @@ fn turing_com_dlss_recebe_preset_e() {
     assert_eq!(
         m.origem,
         Origem::Regra {
-            id: "dlss-preset-e-turing".into()
+            id: "dlss-cnn-sem-fp8".into()
         }
     );
     assert!(!m.explicacao.is_empty());
 }
 
 #[test]
-fn ampere_nao_recebe_override() {
+fn ampere_sem_fp8_recebe_preset_e() {
     let caps = Capabilities::tipicas(Arquitetura::Ampere);
     let plan = plano(&caps, &[jogo_dlss("jogo-a")], &Preferences::default());
-    assert!(!plan.por_jogo.contains_key("jogo-a"));
+    assert!(tem_preset_e(&plan, "jogo-a"));
 }
 
 #[test]
-fn ada_e_blackwell_nao_recebem_override() {
+fn gpu_com_fp8_recebe_preset_recomendado() {
     for arq in [Arquitetura::Ada, Arquitetura::Blackwell] {
         let caps = Capabilities::tipicas(arq);
         let plan = plano(&caps, &[jogo_dlss("jogo-a")], &Preferences::default());
-        assert!(plan.por_jogo.is_empty(), "{arq}: {:?}", plan.por_jogo);
+        assert!(
+            tem_recomendado(&plan, "jogo-a"),
+            "{arq}: {:?}",
+            plan.por_jogo
+        );
+        let m = plan.mudanca(&jogo("jogo-a"), "dlss_preset").unwrap();
+        assert_eq!(
+            m.origem,
+            Origem::Regra {
+                id: "dlss-recomendado-com-fp8".into()
+            }
+        );
         // F1-11: energia saiu do global; jogo não competitivo não a recebe.
         assert_eq!(valor(&plan, &Alvo::Global, "energia"), None);
     }
@@ -121,12 +139,24 @@ fn gtx16_sem_tensor_cores_nao_recebe_override() {
 }
 
 #[test]
-fn arquitetura_desconhecida_nao_recebe_override() {
-    let caps = Capabilities {
+fn arquitetura_desconhecida_decide_so_pelas_capacidades() {
+    // O nome da arquitetura não entra nas regras: valem os fatos detectados.
+    let sem_fp8 = Capabilities {
         tem_tensor_cores: true,
         ..Capabilities::tipicas(Arquitetura::Unknown(0x1C0))
     };
-    let plan = plano(&caps, &[jogo_dlss("jogo-a")], &Preferences::default());
+    let plan = plano(&sem_fp8, &[jogo_dlss("jogo-a")], &Preferences::default());
+    assert!(tem_preset_e(&plan, "jogo-a"));
+
+    let com_fp8 = Capabilities {
+        tensor_fp8: true,
+        ..sem_fp8
+    };
+    let plan = plano(&com_fp8, &[jogo_dlss("jogo-a")], &Preferences::default());
+    assert!(tem_recomendado(&plan, "jogo-a"));
+
+    let sem_tensor = Capabilities::tipicas(Arquitetura::Unknown(0x1C0));
+    let plan = plano(&sem_tensor, &[jogo_dlss("jogo-a")], &Preferences::default());
     assert!(plan.por_jogo.is_empty());
 }
 
@@ -159,7 +189,7 @@ fn fidelidade_bloqueia_preset_e() {
     let plan = plano(&caps, &[jogo_dlss("jogo-a")], &prefs);
     assert!(plan.por_jogo.is_empty());
     assert!(plan.descartes.iter().any(|d| {
-        d.regra.as_deref() == Some("dlss-preset-e-turing")
+        d.regra.as_deref() == Some("dlss-cnn-sem-fp8")
             && d.alvo == jogo("jogo-a")
             && d.motivo.contains("teto")
     }));

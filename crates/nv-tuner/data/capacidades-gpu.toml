@@ -1,9 +1,11 @@
-# Capacidades por arquitetura de GPU NVIDIA (GeForce RTX) — regras portáveis do nv-tuner.
+# Capacidades por arquitetura de GPU NVIDIA (GeForce RTX). Esta tabela só traduz o ID de arquitetura
+# em fatos (Tensor Cores, FP8, FG, MFG, ReBAR); as regras decidem por esses fatos, nunca pelo nome
+# da arquitetura.
 #
 # Detecção: NvAPI_EnumPhysicalGPUs (0xE5AC921F) -> NvAPI_GPU_GetArchInfo (0xD8265D24) com
 # NV_GPU_ARCH_INFO_V2 (16 bytes; version = 16 | (2 << 16)): { version, architecture (NV_GPU_ARCHITECTURE_ID),
 # implementation (NV_GPU_ARCH_IMPLEMENTATION_ID), revision (NV_GPU_CHIP_REVISION) }.
-# Validado nesta máquina (2026-11-25, driver 621.40): RTX 2060 SUPER -> architecture=0x160 (TU100),
+# Exemplo validado em GPU real (2026-11-25, driver 621.40): RTX 20 TU106 -> architecture=0x160 (TU100),
 # implementation=0x06 (TU106), revision=0xA1.
 #
 # Fonte dos IDs: NVAPI Reference, enum _NV_GPU_ARCHITECTURE_ID
@@ -17,9 +19,9 @@
 #   dlss_mfg     = DLSS Multi Frame Generation (3x/4x) — exige Blackwell (Flip Metering em hardware).
 #   rebar_oficial = Resizable BAR suportado oficialmente pela NVIDIA na arquitetura.
 #                  ATIVO é outro fato: detectar em runtime (ver [deteccao_runtime]).
-#   dlss_transformer_custo = custo relativo do modelo transformer (presets J/K) — Turing/Ampere sem FP8
-#                  pagam mais caro; regra conservadora do app: preferir CNN/preset E em Turing/Ampere
-#                  quando a meta é FPS (medido no WARDOGS: preset E +16,8% FPS).
+#   dlss_transformer_custo = custo relativo do modelo transformer (presets J/K e seguintes): alto sem
+#                  FP8, baixo com FP8. As regras de DLSS decidem por tensor_fp8: sem FP8, preset E
+#                  (CNN); com FP8, o preset recomendado pelo driver (regras/base.toml).
 
 versao_schema = 1
 
@@ -119,11 +121,11 @@ regra_menor = "fora_de_escopo"
 [deteccao_runtime]
 # VRAM: NvAPI_GPU_GetMemoryInfo (NV_DISPLAY_DRIVER_MEMORY_INFO, dedicatedVideoMemory em KB)
 #   ou DXGI IDXGIAdapter1::GetDesc1 -> DedicatedVideoMemory (bytes; casar VendorId 0x10DE).
-#   Medido aqui: 8192 MiB (nvidia-smi / NVML).
+#   Exemplo: 8192 MiB numa RTX 20 de 8 GB (nvidia-smi / NVML).
 vram = ["NvAPI_GPU_GetMemoryInfo", "DXGI GetDesc1.DedicatedVideoMemory", "NVML nvmlDeviceGetMemoryInfo"]
 # ReBAR ATIVO: NVML nvmlDeviceGetBAR1MemoryInfo -> bar1Total. 256 MiB = desligado; ≈ VRAM = ligado.
-#   Medido aqui: BAR1 Total = 256 MiB (Turing: esperado, sem suporte oficial).
+#   Exemplo: BAR1 Total = 256 MiB numa GPU sem ReBAR oficial (esperado).
 #   nvml.dll vem com o driver (C:\Windows\System32\nvml.dll); não precisa de admin.
 rebar_ativo = "NVML nvmlDeviceGetBAR1MemoryInfo: bar1Total >= 0.9 * vram"
-# Driver: NvAPI_SYS_GetDriverAndBranchVersion (0x2926AAAD). Medido aqui: 621.40.
+# Driver: NvAPI_SYS_GetDriverAndBranchVersion (0x2926AAAD). Exemplo: 621.40.
 driver = "NvAPI_SYS_GetDriverAndBranchVersion"

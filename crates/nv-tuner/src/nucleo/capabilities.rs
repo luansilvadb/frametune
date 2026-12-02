@@ -36,7 +36,7 @@ impl Arquitetura {
         }
     }
 
-    /// Nome usado nas condições das regras (`quando.arquitetura`).
+    /// Nome curto (exibição e diagnóstico).
     pub const fn nome_regra(self) -> &'static str {
         match self {
             Self::Turing => "turing",
@@ -46,10 +46,6 @@ impl Arquitetura {
             Self::Unknown(_) => "desconhecida",
         }
     }
-
-    /// Nomes aceitos em `quando.arquitetura`.
-    pub const NOMES_REGRA: [&'static str; 5] =
-        ["turing", "ampere", "ada", "blackwell", "desconhecida"];
 }
 
 impl fmt::Display for Arquitetura {

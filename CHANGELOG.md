@@ -21,6 +21,8 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 - O estado fica num arquivo só, `%ProgramData%
 v-tuner
 v-tuner.json`. O estado das versões anteriores não é lido: use **Desfazer tudo** na versão antiga antes de trocar.
+- O DLSS é escolhido pela capacidade da GPU, não pelo modelo da placa: sem FP8 nos Tensor Cores (RTX 20 e 30), preset E (CNN); com FP8 (RTX 40, 50 e mais novas), o preset recomendado pelo driver. Antes só as RTX 20 recebiam ajuste.
+- Regras não podem mais depender da arquitetura da GPU; os motivos e evidências deixaram de citar uma máquina específica.
 
 ### Removido
 

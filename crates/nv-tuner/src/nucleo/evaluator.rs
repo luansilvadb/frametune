@@ -108,11 +108,7 @@ pub fn avaliar(
             let falhas = regra.quando.falhas(caps, jogo, prefs);
             if !falhas.is_empty() {
                 if jogo.is_some() {
-                    nao(
-                        alvo,
-                        &regra.id,
-                        regra.motivo_nao_casou(&falhas, caps.arquitetura),
-                    );
+                    nao(alvo, &regra.id, regra.motivo_nao_casou(&falhas));
                 }
                 continue;
             }

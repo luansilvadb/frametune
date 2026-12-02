@@ -6,7 +6,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::nucleo::capabilities::{Arquitetura, Capabilities};
+use crate::nucleo::capabilities::Capabilities;
 use crate::nucleo::carga;
 use crate::nucleo::catalogo::{Catalogo, DefSetting, PreferenciaGovernante, VERSAO_SCHEMA};
 use crate::nucleo::explicacao::{
@@ -66,8 +66,8 @@ pub enum ValorAcao {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Condicoes {
-    // Capacidades.
-    pub arquitetura: Option<Vec<String>>,
+    // Capacidades. Regras decidem por capacidade detectada, nunca por
+    // arquitetura/placa: não há condição de arquitetura.
     pub tem_tensor_cores: Option<bool>,
     pub tensor_fp8: Option<bool>,
     pub frame_gen: Option<bool>,
@@ -179,13 +179,12 @@ struct Condicao<'a> {
 
 impl Condicoes {
     /// Registro único das condições, na ordem usada para explicar as falhas:
-    /// fatos do jogo, Tensor Cores, arquitetura, demais capacidades e
+    /// fatos do jogo, Tensor Cores, demais capacidades e
     /// preferências. A desestruturação sem `..` faz uma condição nova que
     /// não entrar aqui virar erro de compilação.
-    fn registro(&self) -> [Condicao<'_>; 22] {
+    fn registro(&self) -> [Condicao<'_>; 21] {
         use Teste::{Booleano, DlssMin, Lista, MinimoU32, MinimoVersao};
         let Self {
-            arquitetura,
             tem_tensor_cores,
             tensor_fp8,
             frame_gen,
@@ -259,14 +258,6 @@ impl Condicoes {
             geral(
                 "tensor_fp8",
                 Booleano(*tensor_fp8, |f| Some(f.caps.tensor_fp8)),
-            ),
-            geral(
-                "arquitetura",
-                Lista {
-                    lista: arquitetura,
-                    aceitos: &Arquitetura::NOMES_REGRA,
-                    fato: |f| (f.caps.arquitetura.nome_regra(), true),
-                },
             ),
             geral(
                 "frame_gen",
@@ -431,11 +422,7 @@ impl Rule {
     /// declarado em `motivo_quando_nao_aplica` ou com motivo padrão
     /// ([`motivo_padrao`]) vence; sem nenhuma, a primeira falha vira
     /// `FatoDesconhecido` ou `CondicaoNaoAtendida`.
-    pub fn motivo_nao_casou(
-        &self,
-        falhas: &[Falha],
-        arquitetura: Arquitetura,
-    ) -> MotivoNaoAplicada {
+    pub fn motivo_nao_casou(&self, falhas: &[Falha]) -> MotivoNaoAplicada {
         let especifico = falhas.iter().find_map(|f| {
             let declarado = self
                 .motivos
@@ -449,7 +436,7 @@ impl Rule {
             })
         });
         match (especifico, falhas.first()) {
-            (Some(t), _) => MotivoNaoAplicada::de_tipo(t, arquitetura),
+            (Some(t), _) => MotivoNaoAplicada::de_tipo(t),
             (None, Some(f)) => MotivoNaoAplicada::generico(f),
             (None, None) => MotivoNaoAplicada::CondicaoNaoAtendida {
                 condicao: String::new(),
@@ -757,12 +744,9 @@ fn validar(
         });
     }
 
-    // Condições. As listas seguem o registro, mas `arquitetura` vem
-    // primeiro para manter a ordem histórica das mensagens de erro.
+    // Condições (listas na ordem do registro).
     let q = &r.quando;
-    let mut listas: Vec<_> = q.listas().collect();
-    listas.sort_by_key(|(nome, _, _)| *nome != "arquitetura");
-    for (campo, lista, aceitos) in listas {
+    for (campo, lista, aceitos) in q.listas() {
         validar_lista(&id, campo, lista, aceitos, erros);
     }
     let cond = |mensagem: &str| ErroRegra::CondicaoInvalida {

@@ -7,7 +7,10 @@ use nv_tuner::nucleo::{
     Versao, avaliar,
 };
 
-const TURING: &str = "dlss-preset-e-turing";
+// Regras de DLSS por capacidade: uma para GPU sem FP8 (CNN), outra com FP8
+// (recomendado do driver). Em cada GPU RTX exatamente uma casa.
+const CNN: &str = "dlss-cnn-sem-fp8";
+const FP8: &str = "dlss-recomendado-com-fp8";
 // Regra por jogo da fase competitiva: só vale para jogo competitivo, então
 // aparece como não aplicada nos jogos fora da base; os testes de DLSS a
 // descontam.
@@ -64,24 +67,28 @@ fn dlss_settings() -> Vec<String> {
 }
 
 #[test]
-fn turing_com_dlss_aplica_preset_e() {
+fn gpu_sem_fp8_com_dlss_aplica_preset_e() {
     let caps = Capabilities::tipicas(Arquitetura::Turing);
     let p = plano(&caps, &[com_dlss("WARDOGS")], &Preferences::default());
     let r = resumo(&p, "WARDOGS");
     assert_eq!(
         r.aplicadas,
         vec![RegraAplicada {
-            regra: TURING.into(),
+            regra: CNN.into(),
             settings: dlss_settings(),
         }]
     );
     assert_eq!(
         r.nao_aplicadas
             .iter()
-            .filter(|n| n.regra != ENERGIA)
+            .filter(|n| n.regra != ENERGIA && n.regra != FP8)
             .count(),
         0
     );
+    assert!(matches!(
+        motivo(r, FP8),
+        MotivoNaoAplicada::CondicaoNaoAtendida { condicao, .. } if condicao == "tensor_fp8"
+    ));
     // Herda todo o global (o jogo não sobrescreve nenhuma setting global).
     assert_eq!(r.herda_do_global.len(), p.global.len());
     // F1-11: energia saiu do global e só vale para jogo competitivo.
@@ -113,29 +120,34 @@ fn jogo_competitivo_recebe_energia_por_jogo() {
 }
 
 #[test]
-fn ampere_com_dlss_nao_casa_a_regra_de_turing() {
+fn ampere_sem_fp8_recebe_a_mesma_regra_que_turing() {
     let caps = Capabilities::tipicas(Arquitetura::Ampere);
     let p = plano(&caps, &[com_dlss("j")], &Preferences::default());
     let r = resumo(&p, "j");
-    assert!(r.aplicadas.is_empty());
-    assert!(matches!(
-        motivo(r, TURING),
-        MotivoNaoAplicada::CondicaoNaoAtendida { condicao, .. } if condicao == "arquitetura"
-    ));
+    assert_eq!(
+        r.aplicadas,
+        vec![RegraAplicada {
+            regra: CNN.into(),
+            settings: dlss_settings(),
+        }]
+    );
 }
 
 #[test]
-fn ada_e_blackwell_com_dlss_nao_precisam() {
+fn gpu_com_fp8_aplica_recomendado_e_dispensa_cnn() {
     for arq in [Arquitetura::Ada, Arquitetura::Blackwell] {
         let caps = Capabilities::tipicas(arq);
         let p = plano(&caps, &[com_dlss("j")], &Preferences::default());
         let r = resumo(&p, "j");
-        assert!(r.aplicadas.is_empty(), "{arq}");
         assert_eq!(
-            motivo(r, TURING),
-            &MotivoNaoAplicada::ArquiteturaNaoPrecisa { arquitetura: arq },
+            r.aplicadas,
+            vec![RegraAplicada {
+                regra: FP8.into(),
+                settings: dlss_settings(),
+            }],
             "{arq}"
         );
+        assert_eq!(motivo(r, CNN), &MotivoNaoAplicada::GpuNaoPrecisa, "{arq}");
         assert!(!r.herda_do_global.is_empty());
     }
 }
@@ -148,8 +160,10 @@ fn gtx16_sem_tensor_cores() {
     };
     let p = plano(&caps, &[com_dlss("j")], &Preferences::default());
     let r = resumo(&p, "j");
-    // Tensor Cores vêm antes da arquitetura.
-    assert_eq!(motivo(r, TURING), &MotivoNaoAplicada::SemTensorCores);
+    // Tensor Cores vêm antes do FP8: nenhuma regra de DLSS se aplica.
+    assert!(r.aplicadas.is_empty());
+    assert_eq!(motivo(r, CNN), &MotivoNaoAplicada::SemTensorCores);
+    assert_eq!(motivo(r, FP8), &MotivoNaoAplicada::SemTensorCores);
 }
 
 #[test]
@@ -165,7 +179,8 @@ fn jogo_sem_dlss_em_qualquer_gpu() {
         let r = resumo(&p, "LoL");
         assert!(r.aplicadas.is_empty());
         // Fatos do jogo vêm antes das capacidades.
-        assert_eq!(motivo(r, TURING), &MotivoNaoAplicada::JogoSemDlss, "{arq}");
+        assert_eq!(motivo(r, CNN), &MotivoNaoAplicada::JogoSemDlss, "{arq}");
+        assert_eq!(motivo(r, FP8), &MotivoNaoAplicada::JogoSemDlss, "{arq}");
     }
 }
 
@@ -180,7 +195,7 @@ fn fidelidade_bloqueia_pelo_teto() {
     let r = resumo(&p, "j");
     assert!(r.aplicadas.is_empty());
     assert_eq!(
-        motivo(r, TURING),
+        motivo(r, CNN),
         &MotivoNaoAplicada::BloqueadaPeloTetoDeQualidade {
             teto: Qualidade::Fidelidade,
             impacto: nv_tuner::nucleo::ImpactoVisual::Leve,
@@ -275,7 +290,7 @@ fn motivo_declarado_sempre_substitui_o_padrao() {
     let r = carregar(&arquivo(&[regra(
         "x",
         "[regra.quando]\njogo_dlss = true\n\
-         [regra.motivo_quando_nao_aplica]\njogo_dlss = \"arquitetura_nao_precisa\"\n\
+         [regra.motivo_quando_nao_aplica]\njogo_dlss = \"gpu_nao_precisa\"\n\
          [regra.aplicar]\nshader_cache = \"on\"\n",
     )]))
     .unwrap();
@@ -283,9 +298,7 @@ fn motivo_declarado_sempre_substitui_o_padrao() {
     let p = avaliar(&caps, &[GameFacts::new("j")], &Preferences::default(), &r);
     assert_eq!(
         motivo(&p.resumos["j"], "x"),
-        &MotivoNaoAplicada::ArquiteturaNaoPrecisa {
-            arquitetura: Arquitetura::Ada
-        }
+        &MotivoNaoAplicada::GpuNaoPrecisa
     );
 }
 
@@ -293,15 +306,15 @@ fn motivo_declarado_sempre_substitui_o_padrao() {
 fn motivo_quando_nao_aplica_invalido() {
     let casos = [
         // Condição ausente em `quando`.
-        "[regra.motivo_quando_nao_aplica]\narquitetura = \"sem_tensor_cores\"\n",
+        "[regra.motivo_quando_nao_aplica]\ntensor_fp8 = \"sem_tensor_cores\"\n",
         // Motivo desconhecido.
         "[regra.quando]\njogo_dlss = true\n[regra.motivo_quando_nao_aplica]\njogo_dlss = \"qualquer\"\n",
         // Tabela em condição que não é lista.
         "[regra.quando]\njogo_dlss = true\n[regra.motivo_quando_nao_aplica]\njogo_dlss = { ada = \"jogo_sem_dlss\" }\n",
         // Valor que está na lista (nunca falharia).
-        "[regra.quando]\narquitetura = [\"ada\"]\n[regra.motivo_quando_nao_aplica]\narquitetura = { ada = \"arquitetura_nao_precisa\" }\n",
+        "[regra.quando]\nsincronismo = [\"gsync\"]\n[regra.motivo_quando_nao_aplica]\nsincronismo = { gsync = \"gpu_nao_precisa\" }\n",
         // Valor desconhecido.
-        "[regra.quando]\narquitetura = [\"ada\"]\n[regra.motivo_quando_nao_aplica]\narquitetura = { rtx = \"arquitetura_nao_precisa\" }\n",
+        "[regra.quando]\nsincronismo = [\"gsync\"]\n[regra.motivo_quando_nao_aplica]\nsincronismo = { rtx = \"gpu_nao_precisa\" }\n",
     ];
     for extra in casos {
         let e = carregar(&arquivo(&[regra(

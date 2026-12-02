@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::nucleo::capabilities::Arquitetura;
 use crate::nucleo::jogos::Orientacao;
 use crate::nucleo::preferences::{Qualidade, enum_nomeado};
 use crate::nucleo::rules::ImpactoVisual;
@@ -18,8 +17,9 @@ enum_nomeado! {
     pub enum TipoMotivo {
         /// O jogo não tem DLSS.
         JogoSemDlss => "jogo_sem_dlss",
-        /// A arquitetura da GPU não precisa do ajuste (ex.: Ada com FP8).
-        ArquiteturaNaoPrecisa => "arquitetura_nao_precisa",
+        /// A GPU não precisa do ajuste (ex.: Tensor Cores com FP8 rodam o
+        /// modelo transformer do DLSS sem custo extra).
+        GpuNaoPrecisa => "gpu_nao_precisa",
         /// A GPU não tem Tensor Cores (GTX 16).
         SemTensorCores => "sem_tensor_cores",
     }
@@ -37,10 +37,10 @@ impl TipoMotivo {
 /// Motivo declarado para uma condição que falhou.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MotivoDeclarado {
-    /// Vale sempre que a condição falha (`arquitetura = "arquitetura_nao_precisa"`).
+    /// Vale sempre que a condição falha (`tensor_fp8 = "gpu_nao_precisa"`).
     Sempre(TipoMotivo),
     /// Só para condições de lista: vale quando o valor encontrado é uma das
-    /// chaves (`arquitetura = { ada = "arquitetura_nao_precisa" }`); outros
+    /// chaves (`jogo_api = { dx11 = "jogo_sem_dlss" }`); outros
     /// valores caem no motivo genérico.
     PorValor(BTreeMap<String, TipoMotivo>),
 }
@@ -58,9 +58,9 @@ impl MotivoDeclarado {
 /// Uma condição de `quando` que não casou.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Falha {
-    /// Nome da condição (`"arquitetura"`, `"jogo_dlss"`…).
+    /// Nome da condição (`"tensor_fp8"`, `"jogo_dlss"`…).
     pub condicao: &'static str,
-    /// O que a regra pede (forma do TOML: `"turing"`, `"true"`, `"310.0"`).
+    /// O que a regra pede (forma do TOML: `"dx12"`, `"true"`, `"310.0"`).
     pub esperado: String,
     /// O que foi encontrado; `None` = fato desconhecido.
     pub encontrado: Option<String>,
@@ -71,8 +71,8 @@ pub struct Falha {
 pub enum MotivoNaoAplicada {
     /// O jogo não tem DLSS (nenhum `nvngx_dlss.dll` encontrado).
     JogoSemDlss,
-    /// A arquitetura da GPU não precisa do ajuste.
-    ArquiteturaNaoPrecisa { arquitetura: Arquitetura },
+    /// A GPU não precisa do ajuste (capacidade que o dispensa).
+    GpuNaoPrecisa,
     /// A GPU não tem Tensor Cores.
     SemTensorCores,
     /// Regra experimental: fora do plano até ser confirmada por medição.
@@ -97,10 +97,10 @@ pub enum MotivoNaoAplicada {
 
 impl MotivoNaoAplicada {
     /// Motivo específico a partir de um tipo declarado (ou padrão).
-    pub fn de_tipo(t: TipoMotivo, arquitetura: Arquitetura) -> Self {
+    pub fn de_tipo(t: TipoMotivo) -> Self {
         match t {
             TipoMotivo::JogoSemDlss => Self::JogoSemDlss,
-            TipoMotivo::ArquiteturaNaoPrecisa => Self::ArquiteturaNaoPrecisa { arquitetura },
+            TipoMotivo::GpuNaoPrecisa => Self::GpuNaoPrecisa,
             TipoMotivo::SemTensorCores => Self::SemTensorCores,
         }
     }

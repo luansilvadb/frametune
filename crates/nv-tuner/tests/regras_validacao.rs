@@ -114,7 +114,7 @@ fn condicao_com_nome_desconhecido() {
     let e = erros(&arquivo(&[regra(
         "x",
         "global",
-        "[regra.quando]\narquitetura = [\"pascal\"]\n[regra.aplicar]\nenergia = \"desempenho_maximo\"\n",
+        "[regra.quando]\nqualidade = [\"pascal\"]\n[regra.aplicar]\nenergia = \"desempenho_maximo\"\n",
     )]));
     assert!(
         matches!(&e[..], [ErroRegra::CondicaoInvalida { mensagem, .. }] if mensagem.contains("pascal"))
@@ -129,6 +129,19 @@ fn condicao_desconhecida_e_erro_de_toml() {
         "[regra.quando]\ntem_rtx = true\n[regra.aplicar]\nenergia = \"desempenho_maximo\"\n",
     )]));
     assert!(matches!(&e[..], [ErroRegra::Toml { mensagem, .. }] if mensagem.contains("tem_rtx")));
+}
+
+#[test]
+fn regra_por_arquitetura_nao_existe() {
+    // Regras decidem por capacidade detectada, nunca por placa/arquitetura.
+    let e = erros(&arquivo(&[regra(
+        "x",
+        "global",
+        "[regra.quando]\narquitetura = [\"turing\"]\n[regra.aplicar]\nenergia = \"desempenho_maximo\"\n",
+    )]));
+    assert!(
+        matches!(&e[..], [ErroRegra::Toml { mensagem, .. }] if mensagem.contains("arquitetura"))
+    );
 }
 
 #[test]
@@ -275,7 +288,7 @@ fn conflito_resolvido_por_especificidade_prioridade_e_id() {
             "especifica",
             "global",
             &format!(
-                "[regra.quando]\narquitetura = [\"turing\"]\n{}",
+                "[regra.quando]\ntem_tensor_cores = true\n{}",
                 aplicar("otimizado")
             ),
         ),

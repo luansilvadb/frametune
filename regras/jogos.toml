@@ -48,7 +48,7 @@ anticheat = "vanguard"
 anticheat_kernel = true
 processos_protegidos = []
 orientacoes = ["limitador_do_jogo", "tela_cheia", "vsync_jogo_off"]
-evidencia = "competitivo-jogos.md §4; laboratório do projeto (DX11, sem Reflex)"
+evidencia = "competitivo-jogos.md §4 (DX11, sem Reflex)"
 
 [[jogo]]
 id = "fortnite"
