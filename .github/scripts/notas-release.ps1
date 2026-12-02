@@ -39,9 +39,8 @@ $t = (Get-Content -Raw -Encoding UTF8 (Join-Path $raiz '.github/release-notes-te
 if ($anterior) {
   $t = $t.Replace('{{TAG_ANTERIOR}}', $anterior)
 } else {
-  # Primeira versão: sem "Atualizando da..." e changelog apontando para os commits.
-  $t = [regex]::Replace($t, '(?m)^Atualizando da \{\{TAG_ANTERIOR\}\}\?.*\n\n', '')
-  $t = [regex]::Replace($t, '(?m)^\[Changelog completo\]\(.*\)$', "[Changelog completo](https://github.com/$Repo/commits/$Tag)")
+  # Primeira versão: sem "Atualizando da...".
+  $t = [regex]::Replace($t, '(?m)^Atualizando da \{\{TAG_ANTERIOR\}\}\?.*\n?', '')
 }
 $t = $t.Replace('{{REPO}}', $Repo).Replace('{{TAG}}', $Tag).Replace('{{VERSAO}}', $versao)
 $t = $t.Replace('{{MSI}}', $MsiNome).Replace('{{SHA256}}', $Sha256).Replace('{{NOVIDADES}}', $novidades)

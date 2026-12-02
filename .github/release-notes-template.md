@@ -12,6 +12,3 @@ SHA256: `{{SHA256}}`
 
 Atualizando da {{TAG_ANTERIOR}}? Instale por cima.
 
----
-
-[Changelog completo](https://github.com/{{REPO}}/compare/{{TAG_ANTERIOR}}...{{TAG}})
