@@ -2,7 +2,7 @@
 
 use nv_tuner::nucleo::{
     Alvo, Api, Arquitetura, Capabilities, ConjuntoRegras, EstadoVrr, GameFacts, Origem, Plan,
-    Preferences, Qualidade, Sincronismo, Status, Versao, avaliar,
+    Preferences, Qualidade, Status, Versao, avaliar,
 };
 
 fn regras() -> ConjuntoRegras {
@@ -77,7 +77,7 @@ fn competitivo(id: &str) -> GameFacts {
 fn carrega_regras_reais() {
     let r = regras();
     // Só regras estáveis: o app não tem aceite de experimentais.
-    assert_eq!(r.regras.len(), 10);
+    assert_eq!(r.regras.len(), 8);
     assert!(r.regras.iter().all(|r| r.status == Status::Estavel));
     assert!(r.catalogo.len() >= 21);
     let ids = r.catalogo.ids_permitidos();
@@ -231,74 +231,40 @@ fn baseline_global_completo() {
 }
 
 #[test]
-fn sem_sync_desliga_vsync_e_gsync() {
-    let caps = Capabilities::tipicas(Arquitetura::Turing);
-    let plan = plano(&caps, &[], &Preferences::default());
-    let g = Alvo::Global;
-    assert_eq!(valor(&plan, &g, "vsync"), Some(0x08416747));
-    assert_eq!(valor(&plan, &g, "gsync_global"), Some(0));
-    assert_eq!(valor(&plan, &g, "gsync_app_state"), Some(1));
-    assert_eq!(valor(&plan, &g, "limite_fps"), None);
-    let m = plan.mudanca(&g, "vsync").unwrap();
-    assert_eq!(
-        m.origem,
-        Origem::Preferencia {
-            preferencia: "sincronismo".into(),
-            regra: Some("sincronismo-sem-sync".into())
-        }
-    );
-}
-
-#[test]
-fn gsync_com_refresh_conhecido_nao_grava_limite() {
-    // Nenhuma regra estável grava limite com G-SYNC: o limite automático do
-    // driver no modo G-SYNC já fica abaixo do refresh.
+fn vsync_e_gsync_sempre_desligados() {
+    // Mesmo num monitor com VRR ligado: o app não oferece sincronismo.
     let caps = Capabilities {
         refresh_mhz: Some(239_760),
         vrr: EstadoVrr {
             possivel: Some(true),
             ativo: Some(true),
         },
-        ..Capabilities::tipicas(Arquitetura::Ada)
+        ..Capabilities::tipicas(Arquitetura::Turing)
     };
-    let prefs = Preferences {
-        sincronismo: Sincronismo::GSync,
-        ..Preferences::default()
-    };
-    let plan = plano(&caps, &[], &prefs);
-    let g = Alvo::Global;
-    assert_eq!(valor(&plan, &g, "gsync_global"), Some(1));
-    assert_eq!(valor(&plan, &g, "gsync_app_mode"), Some(2));
-    assert_eq!(valor(&plan, &g, "gsync_app_state"), Some(0));
-    assert_eq!(valor(&plan, &g, "vsync"), Some(0x47814940));
-    assert_eq!(valor(&plan, &g, "limite_fps"), None);
-}
-
-#[test]
-fn gsync_sem_refresh_nao_grava_limite() {
-    let caps = Capabilities::tipicas(Arquitetura::Ada);
-    let prefs = Preferences {
-        sincronismo: Sincronismo::GSync,
-        ..Preferences::default()
-    };
-    let plan = plano(&caps, &[], &prefs);
-    assert_eq!(valor(&plan, &Alvo::Global, "limite_fps"), None);
-    assert_eq!(valor(&plan, &Alvo::Global, "gsync_global"), Some(1));
-}
-
-#[test]
-fn vsync_liga_vsync_e_desliga_gsync() {
-    let caps = Capabilities::tipicas(Arquitetura::Turing);
-    let prefs = Preferences {
-        sincronismo: Sincronismo::VSync,
-        ..Preferences::default()
-    };
-    let plan = plano(&caps, &[], &prefs);
-    assert_eq!(valor(&plan, &Alvo::Global, "vsync"), Some(0x47814940));
-    // Escolher V-Sync depois de G-SYNC não pode deixar o VRR ligado.
-    assert_eq!(valor(&plan, &Alvo::Global, "gsync_global"), Some(0));
-    assert_eq!(valor(&plan, &Alvo::Global, "gsync_app_state"), Some(1));
-    assert_eq!(valor(&plan, &Alvo::Global, "gsync_app_mode"), None);
+    for qualidade in [
+        Qualidade::Desempenho,
+        Qualidade::Equilibrado,
+        Qualidade::Fidelidade,
+    ] {
+        let prefs = Preferences {
+            qualidade,
+            ..Preferences::default()
+        };
+        let plan = plano(&caps, &[], &prefs);
+        let g = Alvo::Global;
+        assert_eq!(valor(&plan, &g, "vsync"), Some(0x08416747));
+        assert_eq!(valor(&plan, &g, "gsync_global"), Some(0));
+        assert_eq!(valor(&plan, &g, "gsync_app_state"), Some(1));
+        assert_eq!(valor(&plan, &g, "gsync_app_mode"), None);
+        assert_eq!(valor(&plan, &g, "limite_fps"), None);
+        let m = plan.mudanca(&g, "vsync").unwrap();
+        assert_eq!(
+            m.origem,
+            Origem::Regra {
+                id: "sync-desligado".into()
+            }
+        );
+    }
 }
 
 #[test]
@@ -312,7 +278,6 @@ fn limite_do_usuario_vence_limite_da_regra() {
         ..Capabilities::tipicas(Arquitetura::Turing)
     };
     let prefs = Preferences {
-        sincronismo: Sincronismo::GSync,
         limite_fps: Some(120),
         ..Preferences::default()
     };

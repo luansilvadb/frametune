@@ -312,9 +312,9 @@ fn motivo_quando_nao_aplica_invalido() {
         // Tabela em condição que não é lista.
         "[regra.quando]\njogo_dlss = true\n[regra.motivo_quando_nao_aplica]\njogo_dlss = { ada = \"jogo_sem_dlss\" }\n",
         // Valor que está na lista (nunca falharia).
-        "[regra.quando]\nsincronismo = [\"gsync\"]\n[regra.motivo_quando_nao_aplica]\nsincronismo = { gsync = \"gpu_nao_precisa\" }\n",
+        "[regra.quando]\nqualidade = [\"desempenho\"]\n[regra.motivo_quando_nao_aplica]\nqualidade = { desempenho = \"gpu_nao_precisa\" }\n",
         // Valor desconhecido.
-        "[regra.quando]\nsincronismo = [\"gsync\"]\n[regra.motivo_quando_nao_aplica]\nsincronismo = { rtx = \"gpu_nao_precisa\" }\n",
+        "[regra.quando]\nqualidade = [\"desempenho\"]\n[regra.motivo_quando_nao_aplica]\nqualidade = { rtx = \"gpu_nao_precisa\" }\n",
     ];
     for extra in casos {
         let e = carregar(&arquivo(&[regra(

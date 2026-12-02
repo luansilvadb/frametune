@@ -181,9 +181,24 @@ fn setting_governada_exige_condicao_na_preferencia() {
     let e = erros(&arquivo(&[regra(
         "x",
         "global",
-        "[regra.aplicar]\nvsync = \"force_off\"\n",
+        "[regra.aplicar]\nlimite_fps = 60\n",
     )]));
-    assert!(matches!(&e[..], [ErroRegra::SettingGovernada { setting, .. }] if setting == "vsync"));
+    assert!(
+        matches!(&e[..], [ErroRegra::SettingGovernada { setting, .. }] if setting == "limite_fps")
+    );
+}
+
+#[test]
+fn condicao_sincronismo_nao_existe_mais() {
+    let e = erros(&arquivo(&[regra(
+        "x",
+        "global",
+        "[regra.quando]\nsincronismo = [\"gsync\"]\n[regra.aplicar]\nvsync = \"force_off\"\n",
+    )]));
+    assert!(
+        matches!(&e[..], [ErroRegra::Toml { mensagem, .. }] if mensagem.contains("sincronismo")),
+        "{e:?}"
+    );
 }
 
 #[test]
@@ -191,7 +206,7 @@ fn refresh_menos_exige_refresh_conhecido() {
     let e = erros(&arquivo(&[regra(
         "x",
         "global",
-        "[regra.quando]\nsincronismo = [\"gsync\"]\n[regra.aplicar]\nlimite_fps = { refresh_menos = 3 }\n",
+        "[regra.quando]\nlimite_fps_definido = false\n[regra.aplicar]\nlimite_fps = { refresh_menos = 3 }\n",
     )]));
     assert!(
         matches!(&e[..], [ErroRegra::CondicaoInvalida { mensagem, .. }] if mensagem.contains("refresh_conhecido"))
@@ -366,7 +381,7 @@ fn refresh_menos_usa_piso_do_refresh() {
     let regras = carregar(&arquivo(&[regra(
         "x",
         "global",
-        "[regra.quando]\nsincronismo = [\"gsync\"]\nrefresh_conhecido = true\n[regra.aplicar]\nlimite_fps = { refresh_menos = 3 }\n",
+        "[regra.quando]\nlimite_fps_definido = false\nrefresh_conhecido = true\n[regra.aplicar]\nlimite_fps = { refresh_menos = 3 }\n",
     )]))
     .expect("regra válida");
     for (mhz, esperado, exibido) in [
@@ -378,15 +393,7 @@ fn refresh_menos_usa_piso_do_refresh() {
             refresh_mhz: Some(mhz),
             ..Capabilities::tipicas(Arquitetura::Ada)
         };
-        let plan = avaliar(
-            &caps,
-            &[],
-            &Preferences {
-                sincronismo: nv_tuner::nucleo::Sincronismo::GSync,
-                ..Preferences::default()
-            },
-            &regras,
-        );
+        let plan = avaliar(&caps, &[], &Preferences::default(), &regras);
         let m = plan
             .mudanca(&Alvo::Global, "limite_fps")
             .unwrap_or_else(|| panic!("{mhz} mHz: sem limite"));

@@ -11,7 +11,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::nucleo::preferences::{Sincronismo, enum_nomeado};
+use crate::nucleo::preferences::enum_nomeado;
 
 /// Conteúdo de `regras/jogos.toml`, embutido no binário.
 pub const JOGOS_TOML: &str = include_str!("../../../../regras/jogos.toml");
@@ -64,7 +64,6 @@ enum_nomeado! {
         SemLimiteComReflex => "sem_limite_com_reflex",
         TelaCheia => "tela_cheia",
         VsyncJogoOff => "vsync_jogo_off",
-        VsyncDriverComGsync => "vsync_driver_com_gsync",
         FpsMaxLaunchEa => "fps_max_launch_ea",
         FpsMaxPadraoBaixo => "fps_max_padrao_baixo",
         OneFrameThreadLagOff => "one_frame_thread_lag_off",
@@ -77,7 +76,7 @@ enum_nomeado! {
 
 impl Orientacao {
     /// Todos os códigos conhecidos.
-    pub const TODAS: [Self; 14] = Self::VARIANTES;
+    pub const TODAS: [Self; 13] = Self::VARIANTES;
 
     /// Código usado no TOML e no IPC.
     pub const fn codigo(self) -> &'static str {
@@ -361,31 +360,6 @@ impl BaseJogos {
     pub fn vazia() -> Self {
         Self::nova(Vec::new())
     }
-}
-
-/// Orientações de um jogo filtradas pelas preferências (F1-12), sem
-/// repetição e na ordem da base:
-///
-/// - com `sincronismo = gsync`, `vsync_jogo_off` vira `vsync_driver_com_gsync`
-///   (V-Sync desligado no jogo e ligado no driver);
-/// - sem G-SYNC, `vsync_driver_com_gsync` sai.
-pub fn filtrar_orientacoes(
-    orientacoes: &[Orientacao],
-    sincronismo: Sincronismo,
-) -> Vec<Orientacao> {
-    let gsync = sincronismo == Sincronismo::GSync;
-    let mut saida = Vec::with_capacity(orientacoes.len());
-    for &o in orientacoes {
-        let o = match o {
-            Orientacao::VsyncJogoOff if gsync => Orientacao::VsyncDriverComGsync,
-            Orientacao::VsyncDriverComGsync if !gsync => continue,
-            outra => outra,
-        };
-        if !saida.contains(&o) {
-            saida.push(o);
-        }
-    }
-    saida
 }
 
 fn validar(

@@ -9,6 +9,16 @@ As notas de cada release no GitHub são montadas a partir da seção da versão
 
 ## [Não lançado]
 
+## [0.7.0] - 2026-12-02
+
+*Sem sincronismo*
+
+### Removido
+
+- A escolha "Sincronismo de tela" (Desligado, G-SYNC ou V-Sync) saiu da tela. O app agora deixa V-Sync e G-SYNC sempre desligados no driver, para a menor latência. Quem tinha G-SYNC ou V-Sync escolhido passa a ter os dois desligados na próxima aplicação.
+- Saíram os avisos de G-SYNC sem VRR e de VRR desligado no painel, e a orientação de V-Sync ligado no driver com G-SYNC.
+- Regras não aceitam mais a condição `quando.sincronismo`.
+
 ## [0.6.0] - 2026-12-02
 
 *Um app só*
@@ -206,7 +216,8 @@ v-tuner.json`. O estado das versões anteriores não é lido: use **Desfazer tud
 - **Interface em GPUI** com 6 telas em português e restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.6.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/luansilvadb/nv-tuner/compare/v0.3.2...v0.4.0

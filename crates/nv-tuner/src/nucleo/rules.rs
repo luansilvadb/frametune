@@ -13,7 +13,7 @@ use crate::nucleo::explicacao::{
     DLSS_AUSENTE, Falha, MotivoDeclarado, MotivoNaoAplicada, TipoMotivo, motivo_padrao,
 };
 use crate::nucleo::facts::{Api, GameFacts};
-use crate::nucleo::preferences::{Preferences, Qualidade, Sincronismo};
+use crate::nucleo::preferences::{Preferences, Qualidade};
 use crate::nucleo::versao::Versao;
 
 /// Maturidade da regra.
@@ -92,7 +92,6 @@ pub struct Condicoes {
     /// Limitador de FPS nativo (base curada); não casa se desconhecido.
     pub jogo_limitador_nativo: Option<bool>,
     // Preferências.
-    pub sincronismo: Option<Vec<String>>,
     pub qualidade: Option<Vec<String>>,
     pub limite_fps_definido: Option<bool>,
 }
@@ -182,7 +181,7 @@ impl Condicoes {
     /// fatos do jogo, Tensor Cores, demais capacidades e
     /// preferências. A desestruturação sem `..` faz uma condição nova que
     /// não entrar aqui virar erro de compilação.
-    fn registro(&self) -> [Condicao<'_>; 21] {
+    fn registro(&self) -> [Condicao<'_>; 20] {
         use Teste::{Booleano, DlssMin, Lista, MinimoU32, MinimoVersao};
         let Self {
             tem_tensor_cores,
@@ -203,7 +202,6 @@ impl Condicoes {
             jogo_anticheat_kernel,
             jogo_competitivo,
             jogo_limitador_nativo,
-            sincronismo,
             qualidade,
             limite_fps_definido,
         } = self;
@@ -287,14 +285,6 @@ impl Condicoes {
             ),
             geral("vrr_ativo", Booleano(*vrr_ativo, |f| f.caps.vrr.ativo)),
             geral(
-                "sincronismo",
-                Lista {
-                    lista: sincronismo,
-                    aceitos: &Sincronismo::NOMES_REGRA,
-                    fato: |f| (f.prefs.sincronismo.nome_regra(), true),
-                },
-            ),
-            geral(
                 "qualidade",
                 Lista {
                     lista: qualidade,
@@ -326,7 +316,6 @@ impl Condicoes {
     /// Verdadeiro se a regra está condicionada à preferência.
     pub fn condiciona(&self, pref: PreferenciaGovernante) -> bool {
         match pref {
-            PreferenciaGovernante::Sincronismo => self.sincronismo.is_some(),
             PreferenciaGovernante::LimiteFps => self.limite_fps_definido.is_some(),
         }
     }

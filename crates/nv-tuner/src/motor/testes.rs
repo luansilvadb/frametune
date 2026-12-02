@@ -6,7 +6,7 @@ use nvt_drs::ProfileRef;
 
 use super::falso::DriverFalso;
 use super::*;
-use crate::nucleo::{Api, Qualidade, Sincronismo, Versao};
+use crate::nucleo::{Api, Qualidade, Versao};
 
 fn regras() -> ConjuntoRegras {
     ConjuntoRegras::embutido().unwrap()
@@ -148,14 +148,13 @@ fn ajuste_que_sai_do_plano_volta_ao_original() {
 }
 
 #[test]
-fn preferencia_de_sincronismo_muda_o_driver() {
+fn vsync_e_gsync_ficam_desligados_no_driver() {
     let mut d = DriverFalso::turing();
     let mut e = Estado::default();
     aplicar_(&mut d, &mut e, &[]);
-    let sem_sync = d.valor(&ProfileRef::Base, id("vsync"));
-    e.preferencias.sincronismo = Sincronismo::VSync;
-    aplicar_(&mut d, &mut e, &[]);
-    assert_ne!(d.valor(&ProfileRef::Base, id("vsync")), sem_sync);
+    assert_eq!(d.valor(&ProfileRef::Base, id("vsync")), Some(0x0841_6747));
+    assert_eq!(d.valor(&ProfileRef::Base, id("gsync_global")), Some(0));
+    assert_eq!(d.valor(&ProfileRef::Base, id("gsync_app_state")), Some(1));
 }
 
 #[test]

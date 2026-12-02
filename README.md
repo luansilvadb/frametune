@@ -22,9 +22,9 @@ são assinados com Minisign.
 - Avalia as regras de [`regras/`](regras/) e grava no driver só o que estiver
   diferente, conferindo depois de gravar. Só regras **estáveis**, com
   evidência medida, entram.
-- Preferências na tela: **sincronismo** (desligado, G-SYNC ou V-Sync),
-  **perfil** (desempenho máximo, equilibrado ou alta fidelidade) e **limite de
-  FPS**. Cada escolha é aplicada na hora.
+- Deixa V-Sync e G-SYNC sempre desligados no driver (menor latência).
+- Preferências na tela: **perfil** (desempenho máximo, equilibrado ou alta
+  fidelidade) e **limite de FPS**. Cada escolha é aplicada na hora.
 - Mostra, para os jogos competitivos conhecidos, o que ajustar dentro do jogo.
 - A cada logon, uma tarefa agendada roda `nv-tuner --aplicar` e recoloca os
   ajustes (por exemplo, depois de um driver novo). **O plano do app sempre

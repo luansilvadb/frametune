@@ -27,10 +27,9 @@ pub use explicacao::{
 pub use facts::{Api, GameFacts};
 pub use jogos::{
     Anticheat, BaseJogos, ErroJogo, ErrosJogos, IdJogo, JOGOS_TOML, JogoCurado, Orientacao,
-    filtrar_orientacoes,
 };
-pub use plan::{AvisoPlano, Descarte, Origem, Plan, SettingChange};
-pub use preferences::{Alvo, Preferences, Qualidade, Sincronismo};
+pub use plan::{Descarte, Origem, Plan, SettingChange};
+pub use preferences::{Alvo, Preferences, Qualidade};
 pub use rules::{
     Condicoes, ConjuntoRegras, ErroRegra, ErrosRegras, Escopo, ImpactoVisual, Rule, Status,
     ValorAcao,

@@ -17,8 +17,6 @@ use crate::nucleo::rules::{ErroRegra, ErrosRegras};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreferenciaGovernante {
-    /// `Preferences::sincronismo` (condição `quando.sincronismo`).
-    Sincronismo,
     /// `Preferences::limite_fps` (condição `quando.limite_fps_definido`).
     LimiteFps,
 }
@@ -26,7 +24,6 @@ pub enum PreferenciaGovernante {
 impl fmt::Display for PreferenciaGovernante {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Sincronismo => "sincronismo",
             Self::LimiteFps => "limite_fps",
         })
     }

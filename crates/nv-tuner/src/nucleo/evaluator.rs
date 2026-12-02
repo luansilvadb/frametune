@@ -3,7 +3,7 @@
 //!
 //! Ordem de decisão para cada par (alvo, setting):
 //! 1. preferência direta do usuário (ex.: `limite_fps`);
-//! 2. regra que traduz uma preferência (condicionada a ela, ex.: sincronismo);
+//! 2. regra que traduz uma preferência (condicionada a ela);
 //! 3. regra comum.
 //!
 //! Empate dentro da mesma classe: escopo por jogo > global; mais condições >
@@ -17,9 +17,8 @@ use crate::nucleo::capabilities::Capabilities;
 use crate::nucleo::catalogo::{Catalogo, PreferenciaGovernante};
 use crate::nucleo::explicacao::{MotivoNaoAplicada, RegraAplicada, RegraNaoAplicada, ResumoJogo};
 use crate::nucleo::facts::GameFacts;
-use crate::nucleo::jogos::filtrar_orientacoes;
-use crate::nucleo::plan::{AvisoPlano, Descarte, Origem, Plan, SettingChange};
-use crate::nucleo::preferences::{Alvo, Preferences, Sincronismo};
+use crate::nucleo::plan::{Descarte, Origem, Plan, SettingChange};
+use crate::nucleo::preferences::{Alvo, Preferences};
 use crate::nucleo::rules::{ConjuntoRegras, Escopo, Rule, Status, ValorAcao};
 
 /// Setting do catálogo usada pela preferência `limite_fps`.
@@ -39,18 +38,6 @@ pub fn limite_vrr(hz: u32) -> Option<u32> {
         .filter(|&v| v > 0)
 }
 
-/// Avisos do plano sobre o sincronismo (F1-15): só com `sincronismo = gsync`.
-fn avisos(caps: &Capabilities, prefs: &Preferences) -> Vec<AvisoPlano> {
-    if prefs.sincronismo != Sincronismo::GSync {
-        return Vec::new();
-    }
-    match (caps.vrr.possivel, caps.vrr.ativo) {
-        (Some(false), _) => vec![AvisoPlano::GsyncSemVrr],
-        (Some(true), Some(false)) => vec![AvisoPlano::VrrDesligadoNoPainel],
-        _ => Vec::new(),
-    }
-}
-
 /// Chave de precedência; maior vence.
 pub(crate) type Chave = (u8, u8, usize, i32, Reverse<String>);
 
@@ -68,10 +55,7 @@ pub fn avaliar(
 ) -> Plan {
     let catalogo = &conjunto.catalogo;
     let teto = prefs.qualidade.impacto_maximo();
-    let mut plan = Plan {
-        avisos: avisos(caps, prefs),
-        ..Plan::default()
-    };
+    let mut plan = Plan::default();
     let mut candidatos: BTreeMap<(Alvo, String), Vec<Candidato>> = BTreeMap::new();
     // Explicação por jogo: motivos de regras por jogo que ficaram de fora.
     let mut nao_aplicadas: BTreeMap<String, Vec<RegraNaoAplicada>> = BTreeMap::new();
@@ -272,7 +256,7 @@ pub fn avaliar(
                 aplicadas,
                 nao_aplicadas,
                 herda_do_global,
-                orientacoes: filtrar_orientacoes(&j.orientacoes, prefs.sincronismo),
+                orientacoes: j.orientacoes.clone(),
             },
         );
     }

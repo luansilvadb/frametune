@@ -88,60 +88,20 @@ af_otimizacao = "off"
 af_otimizacao_amostras = "off"
 aa_modo = "aplicacao"
 
-# ── Sincronismo (traduz a preferência do usuário) ────────────────────────────
+# ── Sincronismo ──────────────────────────────────────────────────────────────
 
 [[regra]]
-id = "sincronismo-sem-sync"
+id = "sync-desligado"
 descricao = "Sem sincronismo: V-Sync forçado desligado e G-SYNC desligado"
 status = "estavel"
 escopo = "global"
 impacto_visual = "nenhum"
 prioridade = 60
-motivo = "Menor latência e sem teto automático de FPS; aceita tearing. Desligar o recurso global e o estado herdado deixa o G-SYNC desligado de forma redundante."
+motivo = "Menor latência e sem teto automático de FPS; aceita tearing. O app não oferece G-SYNC nem V-Sync. Desligar o recurso global e o estado herdado deixa o G-SYNC desligado de forma redundante."
 evidencia = "Medição em jogo DX11 a 240 Hz: G-SYNC + V-Sync + limite ficou em 224,3 FPS (contra 391,5 sem sincronismo) e entrada→fóton p99 5,27 ms (contra 3,58); sem sincronismo, Present→exibição média caiu de 0,86 para 0,64 ms."
-
-[regra.quando]
-sincronismo = ["sem_sync"]
 
 [regra.aplicar]
 vsync = "force_off"
-gsync_global = "off"
-gsync_app_state = "forcar_off"
-
-[[regra]]
-id = "sincronismo-gsync"
-descricao = "G-SYNC em tela cheia e janela, com V-Sync ligado"
-status = "estavel"
-escopo = "global"
-impacto_visual = "nenhum"
-prioridade = 60
-motivo = "Combinação recomendada para VRR sem tearing: o V-Sync do driver cobre os picos acima do refresh e o modo janela cobre jogos em janela sem bordas."
-evidencia = "Guia de G-SYNC da NVIDIA (G-SYNC + V-Sync no driver + limite abaixo do refresh). Medição: VRR ativo em janela sem bordas com o modo tela cheia e janela; o driver capou o FPS automaticamente (224,3 FPS a 240 Hz)."
-
-[regra.quando]
-sincronismo = ["gsync"]
-
-[regra.aplicar]
-gsync_global = "on"
-gsync_app_mode = "tela_cheia_e_janela"
-gsync_app_state = "permitir"
-vsync = "force_on"
-
-[[regra]]
-id = "sincronismo-vsync"
-descricao = "V-Sync tradicional forçado no driver, com G-SYNC desligado"
-status = "estavel"
-escopo = "global"
-impacto_visual = "nenhum"
-prioridade = 60
-motivo = "Para quem prefere imagem sem tearing e não tem (ou não quer) VRR. O G-SYNC é desligado no recurso global e no estado herdado, como em sem sincronismo: escolher V-Sync depois de G-SYNC não pode deixar o VRR ligado."
-evidencia = "Valor Force on (0x47814940) conferido no NvApiDriverSettings.h; não medido isoladamente. Desligamento do G-SYNC pelos mesmos valores da regra sincronismo-sem-sync."
-
-[regra.quando]
-sincronismo = ["vsync"]
-
-[regra.aplicar]
-vsync = "force_on"
 gsync_global = "off"
 gsync_app_state = "forcar_off"
 

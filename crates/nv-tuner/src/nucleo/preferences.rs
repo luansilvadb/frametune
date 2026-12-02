@@ -1,5 +1,4 @@
-//! Preferências do usuário: sincronismo, teto de qualidade visual e limite
-//! de FPS.
+//! Preferências do usuário: teto de qualidade visual e limite de FPS.
 
 use serde::{Deserialize, Serialize};
 
@@ -63,30 +62,6 @@ macro_rules! enum_nomeado {
 pub(crate) use enum_nomeado;
 
 enum_nomeado! {
-    /// Estratégia de sincronismo de tela.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-    pub enum Sincronismo {
-        /// Sem G-SYNC e sem V-Sync: menor latência, aceita tearing.
-        #[default]
-        SemSync => "sem_sync",
-        /// G-SYNC (VRR) com V-Sync e limite abaixo do refresh.
-        GSync => "gsync",
-        /// V-Sync tradicional, sem VRR.
-        VSync => "vsync",
-    }
-}
-
-impl Sincronismo {
-    /// Nome usado nas condições das regras (`quando.sincronismo`).
-    pub const fn nome_regra(self) -> &'static str {
-        self.nome_variante()
-    }
-
-    /// Nomes aceitos em `quando.sincronismo`.
-    pub const NOMES_REGRA: [&'static str; 3] = Self::NOMES_VARIANTES;
-}
-
-enum_nomeado! {
     /// Teto de qualidade visual: quanto impacto visual uma regra pode ter.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
     pub enum Qualidade {
@@ -130,10 +105,23 @@ pub enum Alvo {
 /// Preferências do usuário.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Preferences {
-    /// Padrão configurável: `SemSync`.
-    pub sincronismo: Sincronismo,
     /// Padrão: `Equilibrado`.
     pub qualidade: Qualidade,
     /// Limite global de FPS escolhido pelo usuário; `None` = automático.
     pub limite_fps: Option<u32>,
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn estado_antigo_com_sincronismo_carrega() {
+        let p: Preferences = serde_json::from_str(
+            r#"{"sincronismo":"GSync","qualidade":"Desempenho","limite_fps":141}"#,
+        )
+        .unwrap();
+        assert_eq!(p.qualidade, Qualidade::Desempenho);
+        assert_eq!(p.limite_fps, Some(141));
+    }
 }

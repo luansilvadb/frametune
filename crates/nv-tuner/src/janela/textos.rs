@@ -3,20 +3,13 @@
 
 use nv_tuner::app::{Painel, Recusa};
 use nv_tuner::motor::Resultado;
-use nv_tuner::nucleo::{Orientacao, Qualidade, Sincronismo};
+use nv_tuner::nucleo::{Orientacao, Qualidade};
 
 pub const TITULO_JANELA: &str = "nv-tuner";
 
-pub const ROTULO_SINCRONISMO: &str = "Sincronismo de tela";
 pub const ROTULO_PERFIL: &str = "Perfil";
 pub const ROTULO_LIMITE: &str = "Limite de FPS";
 pub const ROTULO_JOGOS: &str = "Jogos";
-
-pub const SINCRONISMO: [(Sincronismo, &str); 3] = [
-    (Sincronismo::SemSync, "Desligado"),
-    (Sincronismo::GSync, "G-SYNC"),
-    (Sincronismo::VSync, "V-Sync"),
-];
 
 pub const QUALIDADE: [(Qualidade, &str); 3] = [
     (Qualidade::Desempenho, "Desempenho máximo"),
@@ -147,9 +140,6 @@ pub fn orientacao(o: Orientacao) -> &'static str {
         }
         Orientacao::TelaCheia => "Use tela cheia (não janela nem janela sem bordas).",
         Orientacao::VsyncJogoOff => "Desligue o V-Sync nas opções do jogo.",
-        Orientacao::VsyncDriverComGsync => {
-            "Desligue o V-Sync no jogo: com G-SYNC, o app já liga o V-Sync no driver."
-        }
         Orientacao::FpsMaxLaunchEa => {
             "No EA app, em Propriedades > Opções de inicialização avançadas, use +fps_max 0 \
              com o Reflex ligado (ou um teto estável, ex.: +fps_max 200)."

@@ -1,11 +1,9 @@
 //! Fase competitiva 1 no núcleo:
-//! `limite_vrr`, condições de VRR e de jogo curado,
-//! avisos de G-SYNC/VRR e orientações por jogo.
+//! `limite_vrr`, condições de VRR e de jogo curado e orientações por jogo.
 
 use nv_tuner::nucleo::{
-    Alvo, Api, Arquitetura, AvisoPlano, Capabilities, ConjuntoRegras, Escopo, EstadoVrr, GameFacts,
-    MotivoNaoAplicada, Orientacao, Plan, Preferences, SETTINGS_TOML, Sincronismo, Status, avaliar,
-    limite_vrr,
+    Alvo, Api, Arquitetura, Capabilities, ConjuntoRegras, Escopo, EstadoVrr, GameFacts,
+    MotivoNaoAplicada, Orientacao, Plan, Preferences, SETTINGS_TOML, Status, avaliar, limite_vrr,
 };
 
 fn regras() -> ConjuntoRegras {
@@ -18,13 +16,6 @@ fn plano(caps: &Capabilities, jogos: &[GameFacts], prefs: &Preferences) -> Plan 
 
 fn jogo(id: &str) -> Alvo {
     Alvo::Jogo(id.into())
-}
-
-fn gsync() -> Preferences {
-    Preferences {
-        sincronismo: Sincronismo::GSync,
-        ..Preferences::default()
-    }
 }
 
 fn com_vrr(hz: u32, possivel: Option<bool>, ativo: Option<bool>) -> Capabilities {
@@ -125,26 +116,7 @@ fn energia_por_jogo_e_estavel_e_nao_fala_de_latencia() {
 }
 
 #[test]
-fn avisos_de_gsync_e_vrr() {
-    let sem_vrr = plano(&com_vrr(144, Some(false), Some(false)), &[], &gsync());
-    assert_eq!(sem_vrr.avisos, [AvisoPlano::GsyncSemVrr]);
-    let desligado = plano(&com_vrr(144, Some(true), Some(false)), &[], &gsync());
-    assert_eq!(desligado.avisos, [AvisoPlano::VrrDesligadoNoPainel]);
-    let ok = plano(&com_vrr(144, Some(true), Some(true)), &[], &gsync());
-    assert!(ok.avisos.is_empty());
-    let desconhecido = plano(&com_vrr(144, None, None), &[], &gsync());
-    assert!(desconhecido.avisos.is_empty());
-    // Sem G-SYNC escolhido, nenhum aviso.
-    let sem_sync = plano(
-        &com_vrr(144, Some(false), Some(false)),
-        &[],
-        &Preferences::default(),
-    );
-    assert!(sem_sync.avisos.is_empty());
-}
-
-#[test]
-fn orientacoes_filtradas_pelo_sincronismo() {
+fn orientacoes_da_base_no_resumo() {
     let caps = Capabilities::tipicas(Arquitetura::Turing);
     let jogos = [competitivo("cs2", true), GameFacts::new("outro")];
     let p = plano(&caps, &jogos, &Preferences::default());
@@ -158,16 +130,6 @@ fn orientacoes_filtradas_pelo_sincronismo() {
         ]
     );
     assert!(p.resumos["outro"].orientacoes.is_empty());
-    let p = plano(&caps, &jogos, &gsync());
-    assert_eq!(
-        p.resumos["cs2"].orientacoes,
-        [
-            Orientacao::ReflexOnBoost,
-            Orientacao::LimitadorDoJogo,
-            Orientacao::TelaCheia,
-            Orientacao::VsyncDriverComGsync
-        ]
-    );
 }
 
 fn regra_teste(quando: &str, escopo: &str, aplicar: &str) -> String {
@@ -233,7 +195,7 @@ fn condicoes_novas_casam_so_com_fato_conhecido() {
 #[test]
 fn limite_vrr_exige_refresh_conhecido_e_vrr_ativo() {
     let aplicar = "limite_fps = { limite_vrr = true }";
-    let base = "sincronismo = [\"gsync\"]";
+    let base = "limite_fps_definido = false";
     assert!(
         carregar(
             &format!("{base}\nrefresh_conhecido = true\nvrr_ativo = true"),

@@ -165,9 +165,8 @@ pub struct ResumoJogo {
     /// Settings do perfil global que o jogo herda (as que o perfil do jogo
     /// não sobrescreve no plano), ordenadas.
     pub herda_do_global: Vec<String>,
-    /// Códigos de orientação da base curada para o jogo, filtrados pelas
-    /// preferências (F1-12; ver [`crate::nucleo::jogos::filtrar_orientacoes`]). Vazio
-    /// para jogo fora da base. A UI traduz cada código.
+    /// Códigos de orientação da base curada para o jogo, na ordem da base.
+    /// Vazio para jogo fora da base. A UI traduz cada código.
     #[serde(default)]
     pub orientacoes: Vec<Orientacao>,
 }

@@ -291,15 +291,6 @@ impl Janela {
         let bloqueado = self.ocupado || !self.painel.as_ref().is_some_and(|p| p.ligado);
         Some(
             cartao(tema)
-                .child(rotulo(t::ROTULO_SINCRONISMO, tema))
-                .child(segmentado(
-                    "sincronismo",
-                    &t::SINCRONISMO,
-                    p.sincronismo,
-                    bloqueado,
-                    |p, v| p.sincronismo = v,
-                    cx,
-                ))
                 .child(rotulo(t::ROTULO_PERFIL, tema))
                 .child(segmentado(
                     "qualidade",
