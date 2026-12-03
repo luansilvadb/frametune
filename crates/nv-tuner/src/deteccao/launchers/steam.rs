@@ -1,5 +1,6 @@
 //! Steam: registro → `libraryfolders.vdf` → `appmanifest_*.acf`.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::deteccao::model::{DetectedGame, Launcher, caminho_windows};
@@ -105,7 +106,32 @@ pub fn varrer_raiz(raiz: &Path) -> Result<Vec<DetectedGame>, String> {
             }
         }
     }
+    let ids: HashSet<u32> = (out.iter())
+        .filter_map(|j| j.app_id.as_deref()?.parse().ok())
+        .collect();
+    aplicar_sugestoes(&mut out, &super::steam_appinfo::ler(raiz, &ids));
     Ok(out)
+}
+
+/// Põe em cada jogo o primeiro exe de lançamento do `appinfo.vdf` que existe na
+/// pasta e, pelo nome, pode ser o jogo (o launcher do jogo fica de fora).
+pub fn aplicar_sugestoes(jogos: &mut [DetectedGame], lancamentos: &HashMap<u32, Vec<String>>) {
+    for j in jogos {
+        let Some(exes) = (j.app_id.as_deref())
+            .and_then(|id| id.parse::<u32>().ok())
+            .and_then(|id| lancamentos.get(&id))
+        else {
+            continue;
+        };
+        j.exe_sugerido = (exes.iter())
+            .filter(|e| Path::new(e.as_str()).is_relative() && !e.contains(".."))
+            .filter(|e| {
+                let nome = Path::new(e.as_str()).file_name().unwrap_or_default();
+                crate::deteccao::facts::exe::sugestao_pelo_nome(&nome.to_string_lossy())
+            })
+            .map(|e| j.pasta.join(e))
+            .find(|p| p.is_file());
+    }
 }
 
 /// Ícone do jogo no cache da biblioteca da Steam: o `.jpg` com nome de hash

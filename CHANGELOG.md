@@ -5,6 +5,9 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+- Jogos da Steam que antes sumiam da lista, como Where Winds Meet, passam a aparecer: o executável vem das configurações de lançamento da Steam.
+- Versões de avaliação (como `NFS16_trial.exe`) não são mais escolhidas no lugar do jogo completo.
+
 ## [0.10.0] - 2026-12-02
 
 - A janela segue o visual do Windows 11, com uma cor de destaque só.

@@ -158,3 +158,34 @@ fn steam_icone_do_cache_da_biblioteca() {
     assert!(ico.ends_with("0123456789abcdef0123456789abcdef01234567.jpg"));
     assert_eq!(steam::icone(&raiz, "2000"), None);
 }
+
+#[test]
+fn steam_sugestao_do_appinfo_pula_launcher_e_inexistente() {
+    use nv_tuner::deteccao::DetectedGame;
+    use std::collections::HashMap;
+
+    let d = std::env::temp_dir().join(format!("nvt-appinfo-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    std::fs::write(d.join("Jogo_Launcher.exe"), b"").unwrap();
+    std::fs::write(d.join("bin").join("Jogo.exe"), b"").unwrap();
+    let mut jogos = vec![
+        DetectedGame::new(Launcher::Steam, "Jogo", &d).with_app_id("10"),
+        DetectedGame::new(Launcher::Steam, "Outro", &d).with_app_id("20"),
+    ];
+    let lanc = HashMap::from([
+        (
+            10,
+            vec![
+                "Jogo_Launcher.exe".to_string(),
+                r"..\fora.exe".to_string(),
+                "naoexiste.exe".to_string(),
+                r"bin\Jogo.exe".to_string(),
+            ],
+        ),
+        (20, vec!["Jogo_Launcher.exe".to_string()]),
+    ]);
+    steam::aplicar_sugestoes(&mut jogos, &lanc);
+    std::fs::remove_dir_all(&d).ok();
+    assert_eq!(jogos[0].exe_sugerido, Some(d.join("bin").join("Jogo.exe")));
+    assert_eq!(jogos[1].exe_sugerido, None);
+}

@@ -18,10 +18,17 @@ pub enum MotivoExe {
     UnrealShipping,
     /// Unity: exe ao lado de `UnityPlayer.dll`.
     Unity,
+    /// Sugerido pelo launcher (Steam `appinfo.vdf`): o que ele executa, que
+    /// pode ser um bootstrap; por isso vem depois das assinaturas de engine.
+    Sugerido,
     /// Maior exe fora das listas de exclusão.
     Tamanho,
-    /// Maior exe com nome de cliente/launcher ou que não é jogo (último recurso).
+    /// Maior exe com nome de cliente/launcher, de versão de teste ou que não é
+    /// jogo (último recurso).
     TamanhoNomeDeCliente,
+    /// Exe dentro de `engine` (pasta excluída), quando a pasta não tem outro:
+    /// motores próprios põem o jogo lá (Where Winds Meet).
+    PastaEngine,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -478,9 +485,52 @@ fn em_pasta_excluida(a: &Arquivo) -> bool {
     a.pastas().any(|p| PASTAS_EXCLUIDAS.contains(&p))
 }
 
+/// Excluído só por estar sob `engine`: nenhuma outra pasta excluída no caminho.
+fn so_na_pasta_engine(a: &Arquivo) -> bool {
+    a.em_pasta("engine")
+        && a.pastas()
+            .all(|p| p == "engine" || !PASTAS_EXCLUIDAS.contains(&p))
+}
+
+/// Nome com trecho de [`NOMES_EXCLUIDOS`].
+fn nome_excluido(stem: &str) -> bool {
+    NOMES_EXCLUIDOS.iter().any(|x| stem.contains(x))
+}
+
+/// Versão de avaliação ao lado do jogo completo (`NFS16_trial.exe`).
+fn versao_trial(stem: &str) -> bool {
+    ["_trial", "-trial", " trial"]
+        .iter()
+        .any(|x| stem.ends_with(x))
+}
+
+/// Build de teste ou depuração (`*-Win64-Test.exe`, `*_debug.exe`).
+fn build_de_teste(stem: &str) -> bool {
+    ["-test", "_test", "-debug", "_debug"]
+        .iter()
+        .any(|x| stem.ends_with(x))
+}
+
+/// Pelo nome (com ou sem `.exe`), a sugestão do launcher pode ser o jogo: nada
+/// de launcher, cliente, versão de teste ou nome genérico.
+pub fn sugestao_pelo_nome(nome: &str) -> bool {
+    let nome = nome.to_lowercase();
+    let s = stem(&nome);
+    !nao_e_jogo(&nome)
+        && !nome_excluido(s)
+        && !nome_de_cliente(s)
+        && !versao_trial(s)
+        && !build_de_teste(s)
+        && !SO_SEM_OUTRO.contains(&s)
+}
+
+/// [`sugestao_pelo_nome`] e fora de pasta excluída (salvo `engine`).
+fn sugestao_aceita(a: &Arquivo) -> bool {
+    sugestao_pelo_nome(&a.nome) && (!em_pasta_excluida(a) || so_na_pasta_engine(a))
+}
+
 fn excluido(a: &Arquivo) -> bool {
-    let stem = a.nome.trim_end_matches(".exe");
-    NOMES_EXCLUIDOS.iter().any(|x| stem.contains(x)) || em_pasta_excluida(a)
+    nome_excluido(a.nome.trim_end_matches(".exe")) || em_pasta_excluida(a)
 }
 
 fn e_unreal_shipping(a: &Arquivo) -> bool {
@@ -529,13 +579,17 @@ pub fn candidatos(listagem: &Listagem, exe_indicado: Option<&Path>) -> Vec<Candi
     candidatos_com_chave(
         listagem,
         exe_indicado,
+        None,
         crate::deteccao::model::pasta_canonica,
     )
 }
 
+/// `exe_sugerido`: o que o launcher executa sem provar que é o jogo
+/// ([`MotivoExe::Sugerido`]).
 pub(super) fn candidatos_com_chave(
     listagem: &Listagem,
     exe_indicado: Option<&Path>,
+    exe_sugerido: Option<&Path>,
     chave: impl Fn(&Path) -> String,
 ) -> Vec<CandidatoExe> {
     let exes: Vec<&Arquivo> = listagem
@@ -575,13 +629,20 @@ pub(super) fn candidatos_com_chave(
         }
     }
 
+    if let Some(sug) = exe_sugerido {
+        let alvo = chave(sug);
+        if let Some(a) = (exes.iter()).find(|a| chave(&a.caminho) == alvo && sugestao_aceita(a)) {
+            push(a, MotivoExe::Sugerido, Confianca::Media);
+        }
+    }
+
     let mut resto: Vec<&&Arquivo> = exes.iter().filter(|a| !excluido(a)).collect();
     resto.sort_by_key(|a| (std::cmp::Reverse(a.tamanho), e_dosbox(&a.nome)));
     let rebaixado = |a: &Arquivo| {
         let s = stem(&a.nome);
         // O DOSBox maior que o resto é o jogo.
         let generico = !e_dosbox(&a.nome) && SO_SEM_OUTRO.contains(&s);
-        nome_de_cliente(s) || nao_e_jogo(&a.nome) || generico
+        nome_de_cliente(s) || nao_e_jogo(&a.nome) || generico || versao_trial(s)
     };
     let maior = resto.iter().find(|a| !rebaixado(a)).map(|a| a.tamanho);
     let java_do_jogo = |a: &Arquivo| e_java(&a.nome) && Some(a.tamanho) > maior;
@@ -593,7 +654,21 @@ pub(super) fn candidatos_com_chave(
     for a in normais {
         push(a, MotivoExe::Tamanho, Confianca::Media);
     }
+    let (nunca, clientes): (Vec<&&Arquivo>, Vec<_>) = clientes
+        .into_iter()
+        .partition(|a| nao_e_jogo(&a.nome) && !e_runtime(&a.nome));
     for a in clientes {
+        push(a, MotivoExe::TamanhoNomeDeCliente, Confianca::Baixa);
+    }
+    // Sob `engine`, antes só do que nunca é o jogo.
+    let mut engine: Vec<&&Arquivo> = (exes.iter())
+        .filter(|a| so_na_pasta_engine(a) && !nome_excluido(stem(&a.nome)) && !nao_e_jogo(&a.nome))
+        .collect();
+    engine.sort_by_key(|a| std::cmp::Reverse(a.tamanho));
+    for a in engine {
+        push(a, MotivoExe::PastaEngine, Confianca::Baixa);
+    }
+    for a in nunca {
         push(a, MotivoExe::TamanhoNomeDeCliente, Confianca::Baixa);
     }
     out
@@ -602,6 +677,130 @@ pub(super) fn candidatos_com_chave(
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    fn principal_de(l: &Listagem, sugerido: Option<&str>) -> Option<(String, MotivoExe)> {
+        let c = candidatos_com_chave(
+            l,
+            None,
+            sugerido.map(Path::new),
+            crate::deteccao::model::pasta_canonica,
+        );
+        principal(&c).map(|c| (nome_do(&c.caminho), c.motivo))
+    }
+
+    #[test]
+    fn jogo_dentro_de_engine_como_where_winds_meet() {
+        let l = lst(vec![
+            arq(r"Engine\Binaries\Win64r\wwm.exe", 58_000_000),
+            arq(r"Engine\Binaries\Win64r\UniCrashReporter.exe", 2_800_000),
+            arq(r"Engine\Binaries\Win64r\cc\CCMini.exe", 400_000),
+            arq(
+                r"Engine\Binaries\Win64r\webviewsupport.cef904430\render.exe",
+                400_000,
+            ),
+        ]);
+        assert_eq!(
+            principal_de(&l, None),
+            Some(("wwm.exe".into(), MotivoExe::PastaEngine))
+        );
+        // Com a sugestão da Steam, a confiança sobe.
+        assert_eq!(
+            principal_de(&l, Some(r"X:\J\Engine\Binaries\Win64r\wwm.exe")),
+            Some(("wwm.exe".into(), MotivoExe::Sugerido))
+        );
+    }
+
+    #[test]
+    fn engine_so_sem_outro_exe() {
+        // Unreal: o exe do jogo fora de Engine continua vencendo.
+        let l = lst(vec![
+            arq("Jogo.exe", 300_000),
+            arq(r"Engine\Binaries\Win64\Ferramenta.exe", 90_000_000),
+            arq(r"Engine\Binaries\ThirdParty\Redist\x.exe", 90_000_000),
+        ]);
+        assert_eq!(principal_de(&l, None).unwrap().0, "jogo.exe");
+        // Só o que nunca é o jogo e o que está em outra pasta excluída: nada.
+        let l = lst(vec![
+            arq(r"Engine\Extras\Redist\en-us\UEPrereqSetup_x64.exe", 9),
+            arq(r"Engine\Binaries\Win64\CrashReportClient.exe", 9),
+        ]);
+        assert_eq!(principal_de(&l, None), None);
+    }
+
+    #[test]
+    fn versao_trial_fica_atras_do_jogo_como_nfs_2015() {
+        let l = lst(vec![
+            arq("NFS16.exe", 106_474_272),
+            arq("NFS16_trial.exe", 120_940_000),
+            arq("ActivationUI.exe", 2_020_000),
+            arq("dbxMotionPanel.exe", 594_000),
+            arq(r"__Installer\Touchup.exe", 938_000),
+            arq(r"__Installer\OriginThinSetup.exe", 64_170_000),
+        ]);
+        assert_eq!(
+            principal_de(&l, None),
+            Some(("nfs16.exe".into(), MotivoExe::Tamanho))
+        );
+        // Sozinho, o trial ainda é o jogo.
+        let l = lst(vec![arq("Jogo_trial.exe", 10), arq("Setup.exe", 99)]);
+        assert_eq!(principal_de(&l, None).unwrap().0, "jogo_trial.exe");
+    }
+
+    #[test]
+    fn sugestao_vence_tamanho_mas_nao_engine_conhecida() {
+        let l = lst(vec![arq("Grande.exe", 900), arq(r"bin\Jogo.exe", 100)]);
+        assert_eq!(
+            principal_de(&l, Some(r"X:\J\bin\Jogo.exe")),
+            Some(("jogo.exe".into(), MotivoExe::Sugerido))
+        );
+        // Bootstrap na raiz de um Unreal: o Shipping vence.
+        let l = lst(vec![
+            arq("Jogo.exe", 300_000),
+            arq(r"Jogo\Binaries\Win64\Jogo-Win64-Shipping.exe", 90_000_000),
+        ]);
+        assert_eq!(
+            principal_de(&l, Some(r"X:\J\Jogo.exe")).unwrap().1,
+            MotivoExe::UnrealShipping
+        );
+        // Sugestão de launcher, cliente, teste, inexistente ou em pasta excluída: ignorada.
+        let l = lst(vec![
+            arq("MarvelRivals_Launcher.exe", 900),
+            arq("JogoClient.exe", 900),
+            arq("Jogo-Win64-Test.exe", 900),
+            arq(r"__Installer\Jogo.exe", 900),
+            arq("Real.exe", 100),
+        ]);
+        for s in [
+            r"X:\J\MarvelRivals_Launcher.exe",
+            r"X:\J\JogoClient.exe",
+            r"X:\J\Jogo-Win64-Test.exe",
+            r"X:\J\__Installer\Jogo.exe",
+            r"X:\J\naoexiste.exe",
+        ] {
+            assert_ne!(
+                principal_de(&l, Some(s)).unwrap().1,
+                MotivoExe::Sugerido,
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn filtro_de_nome_da_sugestao() {
+        for ok in ["wwm.exe", "NFS16.exe", "Jogo"] {
+            assert!(sugestao_pelo_nome(ok), "{ok}");
+        }
+        for nao in [
+            "MarvelRivals_Launcher.exe",
+            "WardogsClient-Win64-Test.exe",
+            "NFS16_trial.exe",
+            "steam.exe",
+            "launcher.exe",
+            "UnityCrashHandler64.exe",
+        ] {
+            assert!(!sugestao_pelo_nome(nao), "{nao}");
+        }
+    }
 
     fn arq(rel: &str, tamanho: u64) -> Arquivo {
         let rel = rel.to_lowercase();

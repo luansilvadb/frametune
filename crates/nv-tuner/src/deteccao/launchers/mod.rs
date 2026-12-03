@@ -8,6 +8,7 @@ pub mod generico;
 pub mod por_registro;
 pub mod riot;
 pub mod steam;
+pub mod steam_appinfo;
 pub mod xbox;
 
 mod dados;

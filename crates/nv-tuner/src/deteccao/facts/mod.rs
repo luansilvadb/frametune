@@ -592,7 +592,12 @@ fn analisar_listagem_verificada<E>(
     chave: impl Fn(&std::path::Path) -> String,
     mut ler: impl FnMut(&std::path::Path) -> Result<Result<Vec<u8>, pe::ErroPe>, E>,
 ) -> Result<GameTraits, E> {
-    let candidatos = exe::candidatos_com_chave(listagem, jogo.exe_indicado.as_deref(), chave);
+    let candidatos = exe::candidatos_com_chave(
+        listagem,
+        jogo.exe_indicado.as_deref(),
+        jogo.exe_sugerido.as_deref(),
+        chave,
+    );
     let principal = exe::principal(&candidatos);
 
     let mut imports = Vec::new();
