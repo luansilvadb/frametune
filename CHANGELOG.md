@@ -5,7 +5,9 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
-- O nv-tuner abre sozinho ao terminar de instalar, atualizar ou reparar, sem pedir permissão ao Windows de novo.
+## [0.10.3] - 2026-12-03
+
+- O nv-tuner abre sozinho ao terminar de instalar, atualizar ou reparar.
 - Se uma atualização falhar ou for cancelada, a versão anterior abre de novo.
 
 ## [0.10.2] - 2026-12-03
@@ -162,7 +164,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.10.2...HEAD
+[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.3
 [0.10.2]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.2
 [0.10.1]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.1
 [0.10.0]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.0
