@@ -1,4 +1,4 @@
-//! nv-tuner: um app só que ajusta o perfil do driver NVIDIA.
+//! FrameTune: um app só que ajusta o perfil do driver NVIDIA.
 //!
 //! - [`nucleo`]: regras, catálogo de settings e avaliador (puro, sem E/S).
 //! - [`deteccao`]: GPU, jogos instalados e fatos de cada jogo (somente leitura).

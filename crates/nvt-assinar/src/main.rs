@@ -117,7 +117,7 @@ Secreta: {sec}
 Próximos passos:
 1. Grave no secret {VAR_CHAVE} SÓ a segunda linha (base64) de {sec} (Q11: o GitHub
    mascara por linha), ex.: (Get-Content {sec})[1] | gh secret set {VAR_CHAVE}
-2. Copie {pub} para instalador/nv-tuner-minisign.pub e faça commit.
+2. Copie {pub} para instalador/frametune-minisign.pub e faça commit.
 3. Faça backup offline de {sec} (dois meios, ex.: pendrive cifrado + cofre de senhas)
    e apague a cópia desta máquina.",
         pub = publica.display(),

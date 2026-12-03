@@ -100,6 +100,10 @@ struct Bruto {
     sha256: String,
 }
 
+// Os três formatos abaixo continuam "nv-tuner" de propósito: as versões já
+// instaladas exigem exatamente estes textos e este nome de arquivo (ver
+// `PRODUTO`).
+
 /// Comentário confiável exato da assinatura do manifesto.
 pub fn comentario_manifesto(versao: Versao) -> String {
     format!("nv-tuner atualizacao formato={FORMATO} versao={versao}")
@@ -259,7 +263,7 @@ mod testes {
         assert_eq!(r.msi, "nv-tuner-0.1.0-x64.msi");
         assert_eq!(
             r.url_msi(),
-            "https://github.com/luansilvadb/nv-tuner/releases/download/v0.1.0/nv-tuner-0.1.0-x64.msi"
+            "https://github.com/luansilvadb/frametune/releases/download/v0.1.0/nv-tuner-0.1.0-x64.msi"
         );
     }
 

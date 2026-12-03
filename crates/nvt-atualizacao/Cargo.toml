@@ -1,6 +1,6 @@
 [package]
 name = "nvt-atualizacao"
-description = "Atualização do nv-tuner: chave, manifesto assinado, versões e URLs permitidas (puro)"
+description = "Atualização do FrameTune: chave, manifesto assinado, versões e URLs permitidas (puro)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

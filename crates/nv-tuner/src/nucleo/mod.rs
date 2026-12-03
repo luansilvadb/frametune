@@ -1,4 +1,4 @@
-//! Núcleo do nv-tuner.
+//! Núcleo do FrameTune.
 //!
 //! Contém o modelo de domínio puro (sem FFI nem E/S de sistema): o que a GPU
 //! sabe fazer, o que se sabe sobre cada jogo, o que o usuário prefere, as

@@ -1,6 +1,6 @@
 //! Chave pública oficial (§6.2, U-15, U-15a).
 //!
-//! Vem de um único arquivo, `instalador/nv-tuner-minisign.pub`, embutido por
+//! Vem de um único arquivo, `instalador/frametune-minisign.pub`, embutido por
 //! `include_str!`. Enquanto o arquivo tiver o marcador provisório, toda verificação
 //! com a chave oficial falha fechada ([`ErroVerificacao::ChaveProvisoria`]).
 
@@ -9,7 +9,7 @@ use minisign_verify::PublicKey;
 use crate::manifesto::ErroVerificacao;
 
 /// Conteúdo completo do `.pub` oficial.
-pub const PUB_OFICIAL: &str = include_str!("../../../instalador/nv-tuner-minisign.pub");
+pub const PUB_OFICIAL: &str = include_str!("../../../instalador/frametune-minisign.pub");
 
 /// Marcador da chave provisória (Lote 0 adiado).
 pub const MARCADOR_PROVISORIO: &str = "NVT-CHAVE-PROVISORIA";
@@ -88,7 +88,7 @@ mod testes {
     fn chave_oficial_vem_do_arquivo_pub() {
         let arquivo = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../instalador/nv-tuner-minisign.pub"
+            "/../../instalador/frametune-minisign.pub"
         ))
         .unwrap();
         let linha = arquivo.lines().nth(1).unwrap();

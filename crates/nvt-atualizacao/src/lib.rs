@@ -1,4 +1,4 @@
-//! Núcleo puro da atualização do nv-tuner: chave, manifesto assinado, versões e
+//! Núcleo puro da atualização do FrameTune: chave, manifesto assinado, versões e
 //! URLs permitidas.
 //!
 //! Sem Windows, sem rede e sem E/S: só funções sobre bytes e estruturas. O app
@@ -27,18 +27,26 @@ pub use politica::{ErroUrl, UrlPermitida, politica_url};
 pub use versao::Versao;
 
 /// Nome exato do produto no manifesto.
+///
+/// Fica "nv-tuner" mesmo com o app chamado FrameTune: as versões já
+/// instaladas recusam um manifesto com outro produto e param de atualizar.
+/// Vale o mesmo para os comentários assinados e o nome do MSI em
+/// [`manifesto`].
 pub const PRODUTO: &str = "nv-tuner";
 
-/// Base fixa das releases (nunca lida da rede).
-pub const URL_REPOSITORIO: &str = "https://github.com/luansilvadb/nv-tuner";
+/// Base fixa das releases (nunca lida da rede). O repositório antigo
+/// (`luansilvadb/nv-tuner`) redireciona para este; as versões até a 0.11.0
+/// dependem desse redirecionamento, então nunca crie outro repositório com
+/// aquele nome.
+pub const URL_REPOSITORIO: &str = "https://github.com/luansilvadb/frametune";
 
 /// URL fixa do manifesto da release Latest (§6.1).
 pub const URL_MANIFESTO: &str =
-    "https://github.com/luansilvadb/nv-tuner/releases/latest/download/atualizacao.json";
+    "https://github.com/luansilvadb/frametune/releases/latest/download/atualizacao.json";
 
 /// URL fixa da assinatura do manifesto (§6.1).
 pub const URL_ASSINATURA: &str =
-    "https://github.com/luansilvadb/nv-tuner/releases/latest/download/atualizacao.json.minisig";
+    "https://github.com/luansilvadb/frametune/releases/latest/download/atualizacao.json.minisig";
 
 /// URL base do repositório em uso: a oficial; com a feature `laboratorio`, a de
 /// ensaio (`NVT_ATUALIZACAO_URL_ENSAIO` em compilação), se definida.
@@ -85,7 +93,7 @@ pub const LIMITE_MSI: u64 = 64 * 1024 * 1024;
 /// `laboratorio`, que não compila em release; valores vêm do ambiente de compilação.
 #[cfg(feature = "laboratorio")]
 pub mod laboratorio {
-    /// URL base do repositório de ensaio, ex.: `https://github.com/<fork>/nv-tuner`.
+    /// URL base do repositório de ensaio, ex.: `https://github.com/<fork>/frametune`.
     pub const URL_BASE_ENSAIO: Option<&str> = option_env!("NVT_ATUALIZACAO_URL_ENSAIO");
     /// Linha base64 da chave pública de ensaio.
     pub const CHAVE_ENSAIO: Option<&str> = option_env!("NVT_ATUALIZACAO_CHAVE_ENSAIO");

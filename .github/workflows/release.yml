@@ -303,6 +303,22 @@ jobs:
           & ./target/release/nvt-assinar.exe verificar --dir $limpa
           if ($LASTEXITCODE -ne 0) { throw "nvt-assinar verificar falhou ($LASTEXITCODE); a release fica em rascunho." }
 
+      - name: Anexar cópia FrameTune-X.Y.Z-x64.msi
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MSI: ${{ steps.hash.outputs.msi }}
+          VERSAO: ${{ steps.versao.outputs.versao }}
+        run: |
+          # Mesmos bytes do MSI verificado, com o nome que quem baixa pela página
+          # reconhece. O updater continua usando nv-tuner-X.Y.Z-x64.msi, e o
+          # .minisig desse arquivo vale também para a cópia.
+          $copia = Join-Path $env:RUNNER_TEMP "FrameTune-$($env:VERSAO)-x64.msi"
+          Copy-Item -LiteralPath $env:MSI -Destination $copia
+          if ((Get-FileHash $copia).Hash -ne (Get-FileHash $env:MSI).Hash) { throw 'Cópia do MSI divergente.' }
+          gh release upload $env:GITHUB_REF_NAME $copia --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload falhou ($LASTEXITCODE)" }
+
       - name: Publicar como Latest (U-65)
         shell: pwsh
         env:

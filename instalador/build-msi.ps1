@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  Compila o nv-tuner em release e gera o MSI + SHA256 em target\dist\.
+  Compila o FrameTune em release e gera o MSI + SHA256 em target\dist\.
 
 .DESCRIPTION
   Requisitos: Rust (cargo) e .NET SDK 8 ou superior (só para rodar o WiX como

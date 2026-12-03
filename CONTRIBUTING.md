@@ -1,6 +1,6 @@
 # Como contribuir
 
-Obrigado pelo interesse! O nv-tuner está em pré-alfa: issues, discussões e
+Obrigado pelo interesse! O FrameTune está em pré-alfa: issues, discussões e
 pull requests pequenos e focados são bem-vindos.
 
 ## Propor uma regra
@@ -67,12 +67,12 @@ português do Brasil, com acentuação correta.
 
 A atualização automática só instala o que foi assinado com a chave Minisign do
 projeto. A chave pública fica no
-repositório, em [`instalador/nv-tuner-minisign.pub`](instalador/nv-tuner-minisign.pub),
+repositório, em [`instalador/frametune-minisign.pub`](instalador/frametune-minisign.pub),
 e é embutida nos binários por `include_str!`; a secreta fica só no secret
 `NV_TUNER_MINISIGN_KEY` do Environment `release` e em backup offline.
 
 > **Estado atual:** a chave oficial já foi gerada (ID `8F707ABC3095F8DE`) e está em
-> `instalador/nv-tuner-minisign.pub`; o Environment `release` e o secret
+> `instalador/frametune-minisign.pub`; o Environment `release` e o secret
 > `NV_TUNER_MINISIGN_KEY` já existem, e a v0.1.0 foi publicada assinada com ela.
 > Os passos abaixo ficam como referência para recuperação (perda da chave) e
 > rotação.
@@ -96,8 +96,8 @@ O `.key` tem duas linhas; o GitHub mascara os logs **por linha**, e a primeira
 
 ```powershell
 # GitHub CLI autenticado como mantenedor; a linha vai pelo pipe, sem eco no terminal.
-(Get-Content C:\chave\nv-tuner-minisign.key)[1] | gh secret set NV_TUNER_MINISIGN_KEY --env release --repo luansilvadb/nv-tuner
-gh secret list --env release --repo luansilvadb/nv-tuner   # mostra só nome e data
+(Get-Content C:\chave\nv-tuner-minisign.key)[1] | gh secret set NV_TUNER_MINISIGN_KEY --env release --repo luansilvadb/frametune
+gh secret list --env release --repo luansilvadb/frametune   # mostra só nome e data
 ```
 
 **Não** crie o secret no nível do repositório: só o job ligado ao Environment
@@ -118,8 +118,8 @@ gh secret list --env release --repo luansilvadb/nv-tuner   # mostra só nome e d
    continuam recomendados). Pela CLI (revisores, se adotados, pela interface):
 
    ```powershell
-   gh api -X PUT repos/luansilvadb/nv-tuner/environments/release -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"
-   gh api -X POST repos/luansilvadb/nv-tuner/environments/release/deployment-branch-policies -f name="v*" -f type=tag
+   gh api -X PUT repos/luansilvadb/frametune/environments/release -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"
+   gh api -X POST repos/luansilvadb/frametune/environments/release/deployment-branch-policies -f name="v*" -f type=tag
    ```
 
 2. **Ruleset de tags**: *Settings → Rules → Rulesets → New tag ruleset*, alvo
@@ -145,9 +145,9 @@ entregue. Sem eles, o workflow sozinho não fecha esse risco.
 ### Publicar a chave pública
 
 ```powershell
-Copy-Item C:\chave\nv-tuner-minisign.pub instalador\nv-tuner-minisign.pub
+Copy-Item C:\chave\nv-tuner-minisign.pub instalador\frametune-minisign.pub
 cargo test -p nvt-atualizacao   # a chave decodifica e não é a de teste
-git add instalador/nv-tuner-minisign.pub
+git add instalador/frametune-minisign.pub
 git commit -m "Chave pública oficial de atualização"
 ```
 
@@ -167,7 +167,7 @@ quem tem versão anterior instala essa à mão uma vez (bootstrap).
 
 1. Gere a chave nova offline (`gerar-chave` em outra pasta) e faça backup.
 2. Publique a versão **N** assinada pela chave **antiga** (secret ainda antigo),
-   com a pública **nova** em `instalador/nv-tuner-minisign.pub`.
+   com a pública **nova** em `instalador/frametune-minisign.pub`.
 3. Com N já Latest, troque o secret pela linha base64 da chave nova; de N+1 em
    diante o workflow assina com ela.
 4. Máquinas que pularem N continuam aceitando só a antiga: N é intermediária
@@ -178,11 +178,11 @@ quem tem versão anterior instala essa à mão uma vez (bootstrap).
 
 Cada release traz `nv-tuner-X.Y.Z-x64.msi.minisig` e `atualizacao.json.minisig`.
 Com o [minisign](https://jedisct1.github.io/minisign/) oficial e o
-`nv-tuner-minisign.pub` do repositório:
+`instalador/frametune-minisign.pub` do repositório:
 
 ```powershell
-minisign -Vm nv-tuner-X.Y.Z-x64.msi -p nv-tuner-minisign.pub
-minisign -Vm atualizacao.json -p nv-tuner-minisign.pub
+minisign -Vm nv-tuner-X.Y.Z-x64.msi -p frametune-minisign.pub
+minisign -Vm atualizacao.json -p frametune-minisign.pub
 ```
 
 O comentário confiável exibido deve ser `nv-tuner msi versao=X.Y.Z sha256=<hash>`
@@ -205,7 +205,9 @@ aponta para ele) e, em ordem: confere a presença do secret; compila em release
 `.sha256`; roda `nvt-assinar assinar --versao X.Y.Z --msi <msi>` (gera
 `atualizacao.json`, `atualizacao.json.minisig` e `<msi>.minisig`); cria a release
 em **rascunho** com os cinco arquivos; baixa os cinco para uma pasta limpa e roda
-`nvt-assinar verificar --dir`; espera o workflow `CI` do mesmo commit **na `main`**
+`nvt-assinar verificar --dir`; anexa uma cópia idêntica do MSI com o nome
+`FrameTune-X.Y.Z-x64.msi`, para quem baixa pela página (o updater usa só o
+`nv-tuner-X.Y.Z-x64.msi`); espera o workflow `CI` do mesmo commit **na `main`**
 terminar com sucesso; e só então publica como **normal e Latest**. As notas saem
 de [`.github/release-notes-template.md`](.github/release-notes-template.md) + a
 seção da versão no [`CHANGELOG.md`](CHANGELOG.md), via
@@ -241,12 +243,12 @@ A release fica em **rascunho** (nunca vira Latest, então nenhuma máquina a vê
 Corrija a causa e, antes de reexecutar, apague o rascunho (a tag continua):
 
 ```powershell
-gh release delete vX.Y.Z --repo luansilvadb/nv-tuner --yes
-gh run rerun <id-da-execução> --repo luansilvadb/nv-tuner
+gh release delete vX.Y.Z --repo luansilvadb/frametune --yes
+gh run rerun <id-da-execução> --repo luansilvadb/frametune
 ```
 
 Se a correção exigir commit novo, apague também a tag
-(`gh release delete vX.Y.Z --repo luansilvadb/nv-tuner --cleanup-tag --yes` e
+(`gh release delete vX.Y.Z --repo luansilvadb/frametune --cleanup-tag --yes` e
 `git tag -d vX.Y.Z`) e crie-a de novo no commit corrigido. Nunca publique um
 rascunho à mão: a verificação e a espera do CI são o que garante o que as
 máquinas vão instalar.

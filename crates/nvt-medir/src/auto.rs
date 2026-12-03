@@ -67,12 +67,12 @@ fn simulador() -> Result<PathBuf, String> {
         .ok_or_else(|| "target/release/nvt-sim.exe não encontrado".into())
 }
 
-/// O nv-tuner precisa estar ligado: a base é o nv-tuner aplicado.
+/// O FrameTune precisa estar ligado: a base é o FrameTune aplicado.
 fn conferir_nv_tuner() -> Result<(), String> {
     let base = std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
     let caminho = Path::new(&base).join("nv-tuner").join("nv-tuner.json");
     let texto = std::fs::read_to_string(&caminho)
-        .map_err(|e| format!("estado do nv-tuner ({}): {e}", caminho.display()))?;
+        .map_err(|e| format!("estado do FrameTune ({}): {e}", caminho.display()))?;
     let ligado = serde_json::from_str::<serde_json::Value>(&texto)
         .ok()
         .and_then(|v| v.get("ligado")?.as_bool())
@@ -80,7 +80,7 @@ fn conferir_nv_tuner() -> Result<(), String> {
     if ligado {
         Ok(())
     } else {
-        Err("o nv-tuner está desligado: abra-o e clique em “Voltar a ajustar” (a base é o nv-tuner aplicado)".into())
+        Err("o FrameTune está desligado: abra-o e clique em “Voltar a ajustar” (a base é o FrameTune aplicado)".into())
     }
 }
 

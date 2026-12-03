@@ -1,6 +1,6 @@
 [package]
 name = "nv-tuner"
-description = "nv-tuner: ajusta o perfil do driver NVIDIA a partir de regras (app único)"
+description = "FrameTune: ajusta o perfil do driver NVIDIA a partir de regras (app único)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -22,9 +22,9 @@ pub(crate) const TIMEOUTS_MS: [i32; 4] = [15_000, 15_000, 30_000, 30_000];
 pub(crate) const CABECALHOS_ADICIONAIS: &str = "Accept: */*\r\n";
 const BLOCO: usize = 64 * 1024;
 
-/// `nv-tuner-atualizador/<versão>`, sem identificadores — U-08.
+/// `frametune-atualizador/<versão>`, sem identificadores — U-08.
 pub(crate) fn user_agent() -> String {
-    format!("nv-tuner-atualizador/{}", env!("CARGO_PKG_VERSION"))
+    format!("frametune-atualizador/{}", env!("CARGO_PKG_VERSION"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -582,7 +582,7 @@ mod testes {
         let ua = user_agent();
         assert_eq!(
             ua,
-            format!("nv-tuner-atualizador/{}", env!("CARGO_PKG_VERSION"))
+            format!("frametune-atualizador/{}", env!("CARGO_PKG_VERSION"))
         );
         assert!(ua.is_ascii() && !ua.contains(' '));
         assert_eq!(CABECALHOS_ADICIONAIS, "Accept: */*\r\n");
@@ -794,7 +794,7 @@ mod testes {
             Err(ErroRede::NaoEncontrado) => {}
             Err(e) => panic!("{e}"),
         }
-        let fora = politica_url("https://github.com/luansilvadb/nv-tuner/nao-existe-xyz").unwrap();
+        let fora = politica_url("https://github.com/luansilvadb/frametune/nao-existe-xyz").unwrap();
         assert_eq!(rede.obter(&fora, 1 << 20), Err(ErroRede::NaoEncontrado));
     }
 }

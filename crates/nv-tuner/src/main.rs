@@ -1,4 +1,4 @@
-//! nv-tuner: ajusta o perfil do driver NVIDIA (um app só).
+//! FrameTune: ajusta o perfil do driver NVIDIA (um app só).
 //!
 //! - sem argumentos: abre a janela (pede administrador se precisar);
 //! - `--aplicar`: aplica sem janela e sai (tarefa agendada no logon);

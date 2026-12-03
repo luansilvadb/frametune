@@ -63,7 +63,7 @@
 
     <Icon Id="nvtuner.ico" SourceFile="$(RaizRepo)\assets\nv-tuner.ico" />
     <Property Id="ARPPRODUCTICON" Value="nvtuner.ico" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/luansilvadb/nv-tuner" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/luansilvadb/frametune" />
 
     <!--
       Tarefa no logon: nv-tuner.exe no modo aplicar, como SYSTEM, com privilégio

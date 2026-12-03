@@ -1,6 +1,6 @@
 //! Preferências do usuário: limite de FPS.
 //!
-//! Não há teto de qualidade visual: o nv-tuner é feito para quem nunca troca
+//! Não há teto de qualidade visual: o FrameTune é feito para quem nunca troca
 //! FPS, frametime ou latência por qualidade, então toda regra estável entra,
 //! qualquer que seja o impacto visual.
 

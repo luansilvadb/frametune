@@ -22,7 +22,7 @@ const PSTATE: &str = "DisableDynamicPstate";
 enum Valor {
     Fixo(u32),
     /// Volta ao padrão do driver (tira o valor próprio do perfil base). Serve
-    /// para rejulgar uma regra: mede o nv-tuner sem ela.
+    /// para rejulgar uma regra: mede o FrameTune sem ela.
     Padrao,
 }
 
@@ -50,7 +50,7 @@ struct Candidato {
     drs: &'static [Drs],
     /// APIs do simulador em que o candidato pode mudar algo (vazio = todas).
     apis: &'static [&'static str],
-    /// Regra do nv-tuner que este candidato tira (rejulgamento): um ganho aqui
+    /// Regra do FrameTune que este candidato tira (rejulgamento): um ganho aqui
     /// quer dizer que a regra atrapalha.
     rejulga: Option<&'static str>,
     /// Fica fora de `auto todos` (só roda quando pedido pelo nome).
@@ -180,7 +180,7 @@ const CANDIDATOS: &[Candidato] = &[
         // ANSEL_ALLOW_DISALLOWED.
         &[fixo(0x1035_DB89, Some("ansel"), 0)],
     ),
-    // ── Rejulgamento: o nv-tuner sem cada regra que o simulador alcança ──────
+    // ── Rejulgamento: o FrameTune sem cada regra que o simulador alcança ──────
     Candidato {
         rejulga: Some("baseline-baixa-latencia-ultra"),
         ..drs(
