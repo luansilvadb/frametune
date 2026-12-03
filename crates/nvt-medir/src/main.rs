@@ -7,19 +7,25 @@
 //! ```text
 //! nvt-medir conferir                 só lê: nome e valor atual de cada setting candidata
 //! nvt-medir ligar <candidato>        grava o candidato (guarda o original antes)
-//! nvt-medir voltar                   volta tudo ao original
+//! nvt-medir voltar                   volta tudo ao original (candidato e cenários)
 //! nvt-medir estado                   mostra o candidato ligado
 //! nvt-medir capturar [rotulo]        uma sessão com o PresentMon (rótulo padrão: o candidato ligado ou "base")
 //! nvt-medir relatorio [pasta]        métricas por sessão e comparação com "base"
-//! nvt-medir auto [candidatos|todos] [--apis dx11,dx12,vulkan]
+//! nvt-medir auto [candidatos|todos] [--tudo] [--regressao] [--plano] [--apis dx11,dx12,vulkan]
+//!                [--uteis 12] [--ciclo 6] [--semente N]
 //!                                    tudo sozinho com o simulador nvt-sim (veja `auto.rs`)
+//! nvt-medir checar                   uma sessão curta de cada candidato: cada ajuste pegou?
+//! nvt-medir calibrar [--sessoes 8]   variação entre bases curtas, por API
 //! ```
 //!
-//! Tudo fica em `local/medicao/` (fora do git): os CSVs do PresentMon e
-//! `originais.json`.
+//! Tudo fica em `local/medicao/` (fora do git): os CSVs do PresentMon,
+//! `originais.json`, `preparo.json` e `decisoes.json`.
 
 mod auto;
 mod candidatos;
+mod estatistica;
+mod promocao;
+mod quadros;
 mod relatorio;
 
 use std::path::{Path, PathBuf};
@@ -54,6 +60,8 @@ fn main() -> ExitCode {
             relatorio::imprimir(Path::new(args.get(1).map_or(PASTA, String::as_str)))
         }
         Some("auto") => auto::rodar(&args[1..]),
+        Some("checar") => auto::checar(&args[1..]),
+        Some("calibrar") => auto::calibrar(&args[1..]),
         _ => {
             eprintln!("{}", AJUDA);
             return ExitCode::from(2);
@@ -69,7 +77,9 @@ fn main() -> ExitCode {
 }
 
 const AJUDA: &str = "uso: nvt-medir conferir | ligar <candidato> | voltar | estado | \
-capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \nauto [candidatos|todos] [--apis dx11,dx12,vulkan] [--rodadas N] [--segundos N]";
+capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \n\
+auto [candidatos|todos] [--tudo] [--regressao] [--plano] [--apis dx11,dx12,vulkan] [--uteis N] [--ciclo N] [--semente N] | \n\
+checar | calibrar [--sessoes N]";
 
 pub(crate) fn opcao(args: &[String], nome: &str) -> Option<String> {
     args.iter()

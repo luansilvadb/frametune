@@ -1,28 +1,91 @@
-//! Candidatos a regra (guia do AtlasOS, garimpo de settings DRS e
-//! rejulgamento das regras atuais) e como ligá-los e voltá-los.
+//! Candidatos a regra (guia do AtlasOS, garimpo de settings DRS, ajustes do
+//! Windows e rejulgamento das regras atuais) e como ligá-los e voltá-los.
+//!
+//! Cada candidato pertence a um **cenário** do simulador:
+//! - `livre`: o simulador como é, com o FrameTune aplicado (a base);
+//! - `jogo`: o simulador como um jogo competitivo, com outro nome de exe
+//!   (`nvt-sim-jogo.exe`) e um perfil DRS de teste com o que o FrameTune dá
+//!   a esses jogos (energia em desempenho máximo);
+//! - `legado`: DirectX 11 com a swap chain no modelo antigo (blt), como um
+//!   jogo antigo em janela.
 //!
 //! Antes de gravar, o nome de cada setting é conferido no próprio driver: se
 //! o ID não for o esperado, nada é gravado. O original vai para
-//! `originais.json` antes de qualquer gravação, e `voltar` o restaura.
+//! `originais.json` antes de qualquer gravação, e `voltar` o restaura. O
+//! preparo do cenário `jogo` fica em `preparo.json` e também volta.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nvt_drs::{NvApi, Profile, Session, SettingValue};
 use serde::{Deserialize, Serialize};
 use winreg::RegKey;
-use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE};
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WRITE};
 
 /// Classe de adaptadores de vídeo no registro.
 const CLASSE_VIDEO: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
 const PSTATE: &str = "DisableDynamicPstate";
 
+/// Exe do simulador no cenário `jogo`.
+pub const EXE_JOGO: &str = "nvt-sim-jogo.exe";
+/// Exe do simulador nos outros cenários.
+pub const EXE_SIM: &str = "nvt-sim.exe";
+/// Perfil DRS de teste do cenário `jogo`.
+const PERFIL_TESTE: &str = "nvt-medir: jogo de teste";
+/// Energia (Power management mode) e o valor que o FrameTune grava nos jogos
+/// competitivos (`energia-desempenho-maximo-por-jogo`).
+const ENERGIA: u32 = 0x1057_EB71;
+const ENERGIA_MAXIMA: u32 = 1;
+
+/// Cenário do simulador.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Cenario {
+    Livre,
+    Jogo,
+    Legado,
+}
+
+impl Cenario {
+    pub const TODOS: [Cenario; 3] = [Cenario::Livre, Cenario::Jogo, Cenario::Legado];
+
+    pub fn nome(self) -> &'static str {
+        match self {
+            Cenario::Livre => "livre",
+            Cenario::Jogo => "jogo",
+            Cenario::Legado => "legado",
+        }
+    }
+
+    /// APIs em que o cenário existe.
+    pub fn apis(self) -> &'static [&'static str] {
+        match self {
+            Cenario::Legado => &["dx11"],
+            _ => &crate::APIS,
+        }
+    }
+
+    pub fn exe(self) -> &'static str {
+        match self {
+            Cenario::Jogo => EXE_JOGO,
+            _ => EXE_SIM,
+        }
+    }
+
+    /// Argumentos extras do simulador.
+    pub fn args_sim(self) -> &'static [&'static str] {
+        match self {
+            Cenario::Legado => &["--legado"],
+            _ => &[],
+        }
+    }
+}
+
 /// Valor que o candidato grava numa setting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Valor {
     Fixo(u32),
-    /// Volta ao padrão do driver (tira o valor próprio do perfil base). Serve
-    /// para rejulgar uma regra: mede o FrameTune sem ela.
+    /// Volta ao padrão do driver (tira o valor próprio do perfil). Serve para
+    /// rejulgar uma regra: mede o FrameTune sem ela.
     Padrao,
 }
 
@@ -35,44 +98,113 @@ impl std::fmt::Display for Valor {
     }
 }
 
-/// Uma setting DRS no perfil base.
+/// Perfil DRS onde a setting é gravada.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Perfil {
+    /// Perfil base (global).
+    Base,
+    /// Perfil de teste do cenário `jogo`.
+    Teste,
+}
+
+/// Uma setting DRS.
 struct Drs {
     id: u32,
     /// Trecho que o nome da setting no driver precisa conter. `None` = a
     /// setting não tem nome no driver; o ID vem da fonte citada no candidato.
     nome_contem: Option<&'static str>,
     valor: Valor,
+    perfil: Perfil,
 }
 
-struct Candidato {
-    nome: &'static str,
+/// Raiz do registro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Raiz {
+    Hklm,
+    Hkcu,
+}
+
+impl Raiz {
+    fn chave(self) -> RegKey {
+        RegKey::predef(match self {
+            Raiz::Hklm => HKEY_LOCAL_MACHINE,
+            Raiz::Hkcu => HKEY_CURRENT_USER,
+        })
+    }
+}
+
+/// Um valor no registro. `{exe}` na chave vira o exe do cenário.
+struct Registro {
+    raiz: Raiz,
+    chave: &'static str,
+    valor: &'static str,
+    /// Item `nome=valor;` dentro de um REG_SZ; `None` = o valor é um DWORD.
+    item: Option<&'static str>,
+    dado: u32,
+}
+
+/// A regra que o candidato vira se for promovido (bloco `[[regra]]` de
+/// `regras/base.toml`, sem `evidencia`, que vem da medição).
+pub struct ModeloRegra {
+    pub id: &'static str,
+    pub descricao: &'static str,
+    pub escopo: &'static str,
+    pub impacto_visual: &'static str,
+    pub motivo: &'static str,
+    /// Linhas de `[regra.quando]` (vazio = sem condição).
+    pub quando: &'static [(&'static str, &'static str)],
+    /// Linhas de `[regra.aplicar]`.
+    pub aplicar: &'static [(&'static str, &'static str)],
+}
+
+pub struct Candidato {
+    pub nome: &'static str,
     descricao: &'static str,
+    pub cenario: Cenario,
     drs: &'static [Drs],
-    /// APIs do simulador em que o candidato pode mudar algo (vazio = todas).
+    registro: &'static [Registro],
+    /// APIs do simulador em que o candidato pode mudar algo (vazio = todas as
+    /// do cenário).
     apis: &'static [&'static str],
     /// Regra do FrameTune que este candidato tira (rejulgamento): um ganho aqui
     /// quer dizer que a regra atrapalha.
-    rejulga: Option<&'static str>,
-    /// Fica fora de `auto todos` (só roda quando pedido pelo nome).
+    pub rejulga: Option<&'static str>,
+    /// Fica fora do `auto` (só roda quando pedido pelo nome).
     so_pedido: bool,
+    /// Já foi medido e descartado: só volta ao `auto` com `--tudo`.
+    pub arquivado: bool,
     /// Grava `DisableDynamicPstate = 1` nas chaves de vídeo da NVIDIA.
     pstate: bool,
     /// Só vale depois de o driver recarregar o registro: o kit reinicia o
     /// driver de vídeo (`pnputil /restart-device`), sem reiniciar o PC.
     reiniciar: bool,
+    /// A regra que o candidato vira se for promovido.
+    pub regra: Option<&'static ModeloRegra>,
 }
 
-/// Candidato só de DRS, para todas as APIs.
+/// Candidato só de DRS no perfil base, cenário `livre`, todas as APIs.
 const fn drs(nome: &'static str, descricao: &'static str, drs: &'static [Drs]) -> Candidato {
     Candidato {
         nome,
         descricao,
+        cenario: Cenario::Livre,
         drs,
+        registro: &[],
         apis: &[],
         rejulga: None,
         so_pedido: false,
+        arquivado: false,
         pstate: false,
         reiniciar: false,
+        regra: None,
+    }
+}
+
+/// Candidato já medido e descartado (fica fora do `auto` padrão).
+const fn arquivado(nome: &'static str, descricao: &'static str, d: &'static [Drs]) -> Candidato {
+    Candidato {
+        arquivado: true,
+        ..drs(nome, descricao, d)
     }
 }
 
@@ -81,6 +213,7 @@ const fn fixo(id: u32, nome_contem: Option<&'static str>, valor: u32) -> Drs {
         id,
         nome_contem,
         valor: Valor::Fixo(valor),
+        perfil: Perfil::Base,
     }
 }
 
@@ -89,28 +222,48 @@ const fn padrao(id: u32, nome_contem: Option<&'static str>) -> Drs {
         id,
         nome_contem,
         valor: Valor::Padrao,
+        perfil: Perfil::Base,
     }
 }
+
+const fn no_teste(d: Drs) -> Drs {
+    Drs {
+        perfil: Perfil::Teste,
+        ..d
+    }
+}
+
+// ── Regras que os candidatos novos viram se promovidos ─────────────────────
+
+const REGRA_PRIORIDADE: ModeloRegra = ModeloRegra {
+    id: "windows-prioridade-alta-por-jogo",
+    descricao: "Prioridade de CPU alta para o executável do jogo competitivo",
+    escopo: "por_jogo",
+    impacto_visual: "nenhum",
+    motivo: "Com prioridade alta, a thread do jogo perde menos tempo para processos de fundo; vale para os executáveis da base competitiva.",
+    quando: &[("jogo_competitivo", "true")],
+    aplicar: &[("prioridade_cpu", "alta")],
+};
 
 // IDs e valores: `NvApiDriverSettings.h` do SDK da NVAPI, salvo onde indicado.
 // O nome de cada setting com nome no driver é conferido antes de gravar.
 const CANDIDATOS: &[Candidato] = &[
-    // ── Guia do AtlasOS, já medidos uma vez (rejulgados pelo critério novo) ──
-    drs(
+    // ── Guia do AtlasOS, já medidos e descartados ────────────────────────────
+    arquivado(
         "shader-cache-ilimitado",
         "Shader Cache Size: Unlimited (perfil global)",
         // PS_SHADERDISKCACHE_MAX_SIZE_MAX.
         &[fixo(0x00AC_8497, Some("shader disk cache"), 0xFFFF_FFFF)],
     ),
-    drs(
+    arquivado(
         "energia-global",
         "Power management mode: Prefer maximum performance (perfil global)",
         // PREFERRED_PSTATE_PREFER_MAX.
-        &[fixo(0x1057_EB71, Some("power management"), 1)],
+        &[fixo(ENERGIA, Some("power management"), ENERGIA_MAXIMA)],
     ),
     Candidato {
         apis: &["dx11"],
-        ..drs(
+        ..arquivado(
             "low-latency-on",
             "Low Latency Mode: On em vez de Ultra (perfil global; só DX9/DX11)",
             // Como o Painel grava "On": CPL State = On e Ultra desligado (sem
@@ -124,8 +277,8 @@ const CANDIDATOS: &[Candidato] = &[
         )
     },
     Candidato {
-        // Ajuste de registro: fora do escopo atual (só DRS). Fica para
-        // consulta manual, fora de `auto todos`.
+        // Exige reiniciar o driver: fora do `auto` (ajustes com reinício
+        // estão fora do escopo).
         so_pedido: true,
         pstate: true,
         reiniciar: true,
@@ -137,14 +290,14 @@ const CANDIDATOS: &[Candidato] = &[
             &[fixo(0x5016_6C5E, None, 0)],
         )
     },
-    // ── Garimpo: settings DRS globais fora do guia do Atlas ──────────────────
-    drs(
+    // ── Garimpo: settings DRS globais fora do guia do Atlas, descartados ─────
+    arquivado(
         "threaded-optimization-on",
         "Threaded optimization: On (perfil global; padrão Auto)",
         // OGL_THREAD_CONTROL_ENABLE.
         &[fixo(0x20C1_221E, Some("threaded optimization"), 1)],
     ),
-    drs(
+    arquivado(
         "threaded-optimization-off",
         "Threaded optimization: Off (perfil global; padrão Auto)",
         // OGL_THREAD_CONTROL_DISABLE.
@@ -152,20 +305,20 @@ const CANDIDATOS: &[Candidato] = &[
     ),
     Candidato {
         apis: &["vulkan"],
-        ..drs(
+        ..arquivado(
             "vulkan-present-dxgi",
             "Vulkan/OpenGL present method: Prefer layered on DXGI Swapchain (perfil global; padrão Auto)",
             // OGL_CPL_PREFER_DXPRESENT_PREFER_ENABLED.
             &[fixo(0x20D6_90F8, Some("present method"), 1)],
         )
     },
-    drs(
+    arquivado(
         "lod-bias-clamp",
         "Texture filtering - Negative LOD bias: Clamp (perfil global; padrão Allow)",
         // PS_TEXFILTER_NO_NEG_LODBIAS_ON.
         &[fixo(0x0019_BB68, Some("negative lod bias"), 1)],
     ),
-    drs(
+    arquivado(
         "af-otimizacoes-on",
         "Texture filtering - Anisotropic filter e sample optimization: On (hoje Off por baseline-filtragem-pela-aplicacao)",
         // PS_TEXFILTER_BILINEAR_IN_ANISO_ON e PS_TEXFILTER_ANISO_OPTS2_ON.
@@ -174,12 +327,65 @@ const CANDIDATOS: &[Candidato] = &[
             fixo(0x00E7_3211, Some("anisotropic sample optimization"), 1),
         ],
     ),
-    drs(
+    arquivado(
         "ansel-off",
         "Ansel: desligado (perfil global)",
         // ANSEL_ALLOW_DISALLOWED.
         &[fixo(0x1035_DB89, Some("ansel"), 0)],
     ),
+    // ── Ajustes do Windows (sem reinício, fora do que o AtlasOS aplica) ──────
+    // Modo de Jogo e otimizações para jogos em janela não são alcançados pelo
+    // simulador (checagem de 2026-12-03): o Windows não trata o nvt-sim como
+    // jogo (sem recursos de jogo, Modo de Jogo sem efeito), e as otimizações
+    // já vêm ligadas no Windows 11 26H2 e não promovem a swap chain antiga
+    // dele (continua "Composed: Copy with GPU GDI"). Ficam só por pedido.
+    Candidato {
+        so_pedido: true,
+        registro: &[Registro {
+            raiz: Raiz::Hkcu,
+            chave: r"Software\Microsoft\GameBar",
+            valor: "AutoGameModeEnabled",
+            item: None,
+            dado: 0,
+        }],
+        ..drs(
+            "game-mode-off",
+            "Modo de Jogo do Windows desligado (HKCU GameBar AutoGameModeEnabled = 0; padrão ligado)",
+            &[],
+        )
+    },
+    Candidato {
+        cenario: Cenario::Legado,
+        so_pedido: true,
+        registro: &[Registro {
+            raiz: Raiz::Hkcu,
+            chave: r"Software\Microsoft\DirectX\UserGpuPreferences",
+            valor: "DirectXUserGlobalSettings",
+            item: Some("SwapEffectUpgradeEnable"),
+            dado: 1,
+        }],
+        ..drs(
+            "owg-on",
+            "Otimizações para jogos em janela ligadas (DirectXUserGlobalSettings SwapEffectUpgradeEnable=1)",
+            &[],
+        )
+    },
+    Candidato {
+        cenario: Cenario::Jogo,
+        registro: &[Registro {
+            raiz: Raiz::Hklm,
+            chave: r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}\PerfOptions",
+            valor: "CpuPriorityClass",
+            item: None,
+            dado: 3,
+        }],
+        regra: Some(&REGRA_PRIORIDADE),
+        ..drs(
+            "prioridade-alta-jogo",
+            "Prioridade de CPU alta para o exe do jogo (IFEO PerfOptions CpuPriorityClass = 3)",
+            &[],
+        )
+    },
     // ── Rejulgamento: o FrameTune sem cada regra que o simulador alcança ──────
     Candidato {
         rejulga: Some("baseline-baixa-latencia-ultra"),
@@ -213,24 +419,35 @@ const CANDIDATOS: &[Candidato] = &[
             ],
         )
     },
+    Candidato {
+        cenario: Cenario::Jogo,
+        rejulga: Some("energia-desempenho-maximo-por-jogo"),
+        ..drs(
+            "sem-energia-por-jogo",
+            "Sem a regra de energia por jogo: Power management mode no padrão do driver no perfil do jogo",
+            &[no_teste(padrao(ENERGIA, Some("power management")))],
+        )
+    },
 ];
 
-fn candidato(nome: &str) -> Option<&'static Candidato> {
+pub fn candidato(nome: &str) -> Option<&'static Candidato> {
     CANDIDATOS.iter().find(|c| c.nome == nome)
 }
 
-/// Candidatos de `auto todos`.
-pub fn nomes_auto() -> Vec<&'static str> {
+/// Candidatos do `auto`: sem os só-pedidos e, sem `tudo`, sem os arquivados.
+pub fn nomes_auto(tudo: bool) -> Vec<&'static str> {
     CANDIDATOS
         .iter()
-        .filter(|c| !c.so_pedido)
+        .filter(|c| !c.so_pedido && (tudo || !c.arquivado))
         .map(|c| c.nome)
         .collect()
 }
 
 /// O candidato roda nesta API do simulador?
 pub fn vale_para(nome: &str, api: &str) -> bool {
-    candidato(nome).is_some_and(|c| c.apis.is_empty() || c.apis.contains(&api))
+    candidato(nome).is_some_and(|c| {
+        c.cenario.apis().contains(&api) && (c.apis.is_empty() || c.apis.contains(&api))
+    })
 }
 
 /// Regra que o candidato tira, se for um rejulgamento.
@@ -246,8 +463,12 @@ pub fn nomes() -> Vec<&'static str> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct OriginalDrs {
     id: u32,
-    /// Valor próprio do perfil base; `None` = não estava gravado.
+    /// Valor próprio do perfil; `None` = não estava gravado.
     valor: Option<SettingValue>,
+    /// Perfil de teste? (`false` = perfil base; arquivos antigos não têm o
+    /// campo.)
+    #[serde(default)]
+    teste: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -257,14 +478,33 @@ struct OriginalRegistro {
     valor: Option<u32>,
 }
 
+/// Valor de registro antes do kit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+enum Anterior {
+    Dword(Option<u32>),
+    Texto(Option<String>),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OriginalReg {
+    raiz: Raiz,
+    chave: String,
+    valor: String,
+    anterior: Anterior,
+    /// Chaves que não existiam e o kit criou (da mais funda para a raiz).
+    criadas: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Originais {
     candidato: String,
     drs: Vec<OriginalDrs>,
     registro: Vec<OriginalRegistro>,
+    #[serde(default)]
+    reg: Vec<OriginalReg>,
 }
 
-fn arquivo(pasta: &Path) -> std::path::PathBuf {
+fn arquivo(pasta: &Path) -> PathBuf {
     pasta.join("originais.json")
 }
 
@@ -331,13 +571,143 @@ fn subchaves_nvidia() -> Result<Vec<String>, String> {
     Ok(v)
 }
 
-/// Só lê: nome e valor atual de cada setting candidata, e o P-State.
+/// Perfil onde a setting vai: o base ou o de teste (que precisa existir).
+fn perfil<'s>(s: &'s Session<'_>, p: Perfil) -> Result<Profile<'s>, String> {
+    match p {
+        Perfil::Base => s.base_profile().map_err(texto),
+        Perfil::Teste => s
+            .find_profile_by_name(PERFIL_TESTE)
+            .map_err(texto)?
+            .ok_or_else(|| {
+                format!("o perfil “{PERFIL_TESTE}” não existe: o cenário `jogo` não foi preparado")
+            }),
+    }
+}
+
+/// Chave do registro com `{exe}` trocado pelo exe do cenário.
+fn chave_de(r: &Registro, c: Cenario) -> String {
+    r.chave.replace("{exe}", c.exe())
+}
+
+/// Itens `nome=valor;` de um REG_SZ, na ordem.
+pub fn itens(texto: &str) -> Vec<(String, String)> {
+    texto
+        .split(';')
+        .filter_map(|p| {
+            let p = p.trim();
+            if p.is_empty() {
+                return None;
+            }
+            let (n, v) = p.split_once('=').unwrap_or((p, ""));
+            Some((n.trim().to_owned(), v.trim().to_owned()))
+        })
+        .collect()
+}
+
+/// `texto` com o item `nome` igual a `valor`, preservando os outros e a
+/// ordem; um item novo vai para o fim.
+pub fn com_item(texto: &str, nome: &str, valor: &str) -> String {
+    let mut v = itens(texto);
+    match v.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(nome)) {
+        Some(x) => x.1 = valor.to_owned(),
+        None => v.push((nome.to_owned(), valor.to_owned())),
+    }
+    v.iter().map(|(n, x)| format!("{n}={x};")).collect()
+}
+
+fn ler_anterior(r: &Registro, chave: &str) -> Anterior {
+    let k = r.raiz.chave().open_subkey_with_flags(chave, KEY_READ).ok();
+    match r.item {
+        None => Anterior::Dword(k.and_then(|k| k.get_value::<u32, _>(r.valor).ok())),
+        Some(_) => Anterior::Texto(k.and_then(|k| k.get_value::<String, _>(r.valor).ok())),
+    }
+}
+
+/// Chaves de `chave` para cima que ainda não existem (da mais funda à raiz).
+fn chaves_ausentes(raiz: Raiz, chave: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    let mut atual = chave.to_owned();
+    while raiz
+        .chave()
+        .open_subkey_with_flags(&atual, KEY_READ)
+        .is_err()
+    {
+        v.push(atual.clone());
+        match atual.rsplit_once('\\') {
+            Some((pai, _)) => atual = pai.to_owned(),
+            None => break,
+        }
+    }
+    v
+}
+
+fn gravar_registro(r: &Registro, chave: &str) -> Result<(), String> {
+    let (k, _) = r
+        .raiz
+        .chave()
+        .create_subkey_with_flags(chave, KEY_READ | KEY_WRITE)
+        .map_err(|e| format!("registro {chave}: {e}"))?;
+    match r.item {
+        None => k.set_value(r.valor, &r.dado),
+        Some(item) => {
+            let atual: String = k.get_value(r.valor).unwrap_or_default();
+            k.set_value(r.valor, &com_item(&atual, item, &r.dado.to_string()))
+        }
+    }
+    .map_err(|e| format!("registro {chave}\\{}: {e}", r.valor))
+}
+
+fn conferir_registro(r: &Registro, chave: &str) -> bool {
+    let Ok(k) = r.raiz.chave().open_subkey_with_flags(chave, KEY_READ) else {
+        return false;
+    };
+    match r.item {
+        None => k.get_value::<u32, _>(r.valor).ok() == Some(r.dado),
+        Some(item) => k.get_value::<String, _>(r.valor).is_ok_and(|t| {
+            itens(&t)
+                .iter()
+                .any(|(n, v)| n.eq_ignore_ascii_case(item) && *v == r.dado.to_string())
+        }),
+    }
+}
+
+fn voltar_registro(o: &OriginalReg) -> Result<(), String> {
+    let raiz = o.raiz.chave();
+    if let Ok(k) = raiz.open_subkey_with_flags(&o.chave, KEY_SET_VALUE) {
+        let feito = match &o.anterior {
+            Anterior::Dword(Some(v)) => k.set_value(&o.valor, v),
+            Anterior::Texto(Some(t)) => k.set_value(&o.valor, t),
+            Anterior::Dword(None) | Anterior::Texto(None) => match k.delete_value(&o.valor) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                x => x,
+            },
+        };
+        feito.map_err(|e| format!("registro {}\\{}: {e}", o.chave, o.valor))?;
+    }
+    for c in &o.criadas {
+        match raiz.delete_subkey(c) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("apagar a chave {c}: {e}"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Só lê: nome e valor atual de cada setting candidata, o registro e o
+/// P-State.
 pub fn conferir() -> Result<(), String> {
     let api = NvApi::load().map_err(texto)?;
     let s = Session::open(&api).map_err(texto)?;
-    let base = s.base_profile().map_err(texto)?;
     for c in CANDIDATOS {
-        println!("{} — {}", c.nome, c.descricao);
+        println!(
+            "{} [{}{}] — {}",
+            c.nome,
+            c.cenario.nome(),
+            if c.arquivado { ", arquivado" } else { "" },
+            c.descricao
+        );
         for d in c.drs {
             let nome = s.api().setting_name(d.id).unwrap_or_else(|| "?".into());
             let ok = match d.nome_contem {
@@ -345,7 +715,12 @@ pub fn conferir() -> Result<(), String> {
                 Some(_) => "NOME DIFERENTE",
                 None => "sem nome no driver (ID da fonte)",
             };
-            let atual = s.get_setting(base, d.id).map_err(texto)?;
+            let Ok(p) = perfil(&s, d.perfil) else {
+                println!("  0x{:08X} “{nome}” {ok} · perfil de teste ausente", d.id);
+                continue;
+            };
+            let atual = s.get_setting(p, d.id).map_err(texto)?;
+            let padrao = atual.as_ref().and_then(|a| a.predefined.as_ref()?.as_u32());
             let atual = atual.map_or("não definido".into(), |a| {
                 format!(
                     "{:?}{}",
@@ -361,14 +736,20 @@ pub fn conferir() -> Result<(), String> {
                 "  0x{:08X} “{nome}” {} · atual {atual} · candidato {}",
                 d.id, ok, d.valor
             );
-            if let Some(p) = s
-                .get_setting(base, d.id)
-                .map_err(texto)?
-                .and_then(|a| a.predefined)
-                .and_then(|p| p.as_u32())
-            {
+            if let Some(p) = padrao {
                 println!("    padrão do driver {p}");
             }
+        }
+        for r in c.registro {
+            let chave = chave_de(r, c.cenario);
+            println!(
+                "  registro {:?}\\{chave}\\{}{}: {:?} · candidato {}",
+                r.raiz,
+                r.valor,
+                r.item.map(|i| format!(" ({i})")).unwrap_or_default(),
+                ler_anterior(r, &chave),
+                r.dado
+            );
         }
         if c.pstate {
             for k in subchaves_nvidia()? {
@@ -396,19 +777,30 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
     let api = NvApi::load().map_err(texto)?;
     let s = Session::open(&api).map_err(texto)?;
     conferir_nomes(&s, c)?;
-    let base = s.base_profile().map_err(texto)?;
 
     // 1. Originais, gravados antes de mexer.
     let mut o = Originais {
         candidato: c.nome.into(),
         drs: Vec::new(),
         registro: Vec::new(),
+        reg: Vec::new(),
     };
     for d in c.drs {
-        let atual = s.get_setting(base, d.id).map_err(texto)?;
+        let atual = s.get_setting(perfil(&s, d.perfil)?, d.id).map_err(texto)?;
         o.drs.push(OriginalDrs {
             id: d.id,
             valor: atual.filter(|a| a.is_user_specified()).map(|a| a.value),
+            teste: d.perfil == Perfil::Teste,
+        });
+    }
+    for r in c.registro {
+        let chave = chave_de(r, c.cenario);
+        o.reg.push(OriginalReg {
+            raiz: r.raiz,
+            chave: chave.clone(),
+            valor: r.valor.to_owned(),
+            anterior: ler_anterior(r, &chave),
+            criadas: chaves_ausentes(r.raiz, &chave),
         });
     }
     let chaves = if c.pstate {
@@ -433,12 +825,18 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
 
     // 2. Gravações.
     for d in c.drs {
+        let p = perfil(&s, d.perfil)?;
         match d.valor {
-            Valor::Fixo(v) => s.set_setting_u32(base, d.id, v).map_err(texto)?,
-            Valor::Padrao => tirar_proprio(&s, base, d.id)?,
+            Valor::Fixo(v) => s.set_setting_u32(p, d.id, v).map_err(texto)?,
+            Valor::Padrao => tirar_proprio(&s, p, d.id)?,
         }
     }
-    s.save().map_err(texto)?;
+    if !c.drs.is_empty() {
+        s.save().map_err(texto)?;
+    }
+    for r in c.registro {
+        gravar_registro(r, &chave_de(r, c.cenario))?;
+    }
     for k in &chaves {
         RegKey::predef(HKEY_LOCAL_MACHINE)
             .open_subkey_with_flags(format!(r"{CLASSE_VIDEO}\{k}"), KEY_SET_VALUE)
@@ -448,9 +846,10 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
 
     // 3. Confere numa sessão nova.
     let s2 = Session::open(&api).map_err(texto)?;
-    let base2 = s2.base_profile().map_err(texto)?;
     for d in c.drs {
-        let lido = s2.get_setting(base2, d.id).map_err(texto)?;
+        let lido = s2
+            .get_setting(perfil(&s2, d.perfil)?, d.id)
+            .map_err(texto)?;
         let certo = match d.valor {
             Valor::Fixo(v) => lido.as_ref().and_then(|x| x.value.as_u32()) == Some(v),
             Valor::Padrao => lido.as_ref().is_none_or(|x| !x.is_user_specified()),
@@ -460,6 +859,15 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
             return Err(format!(
                 "0x{:08X}: lido {lido:?} depois de gravar {} (rode `nvt-medir voltar`)",
                 d.id, d.valor
+            ));
+        }
+    }
+    for r in c.registro {
+        let chave = chave_de(r, c.cenario);
+        if !conferir_registro(r, &chave) {
+            return Err(format!(
+                "registro {chave}\\{}: não ficou {} (rode `nvt-medir voltar`)",
+                r.valor, r.dado
             ));
         }
     }
@@ -480,36 +888,43 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Tira o valor próprio do perfil base: volta ao padrão do driver (ou apaga,
-/// se a setting não tem padrão).
-fn tirar_proprio(s: &Session<'_>, base: Profile<'_>, id: u32) -> Result<(), String> {
-    match s.get_setting(base, id).map_err(texto)? {
+/// Tira o valor próprio do perfil: volta ao padrão do driver (ou apaga, se a
+/// setting não tem padrão).
+fn tirar_proprio(s: &Session<'_>, p: Profile<'_>, id: u32) -> Result<(), String> {
+    match s.get_setting(p, id).map_err(texto)? {
         Some(a) if a.is_user_specified() => {
             if a.predefined.is_some() {
-                s.restore_setting_default(base, id).map_err(texto)
+                s.restore_setting_default(p, id).map_err(texto)
             } else {
-                s.delete_setting(base, id).map_err(texto)
+                s.delete_setting(p, id).map_err(texto)
             }
         }
         _ => Ok(()),
     }
 }
 
-pub fn voltar(pasta: &Path) -> Result<(), String> {
+/// Volta o candidato ligado (se houver). Não mexe no preparo do cenário.
+pub fn voltar_candidato(pasta: &Path) -> Result<Option<String>, String> {
     let Some(o) = ler_originais(pasta)? else {
-        println!("nada a voltar.");
-        return Ok(());
+        return Ok(None);
     };
     let api = NvApi::load().map_err(texto)?;
     let s = Session::open(&api).map_err(texto)?;
-    let base = s.base_profile().map_err(texto)?;
     for d in &o.drs {
+        let p = perfil(&s, if d.teste { Perfil::Teste } else { Perfil::Base });
+        // Perfil de teste já apagado: nada a voltar nele.
+        let Ok(p) = p else { continue };
         match &d.valor {
-            Some(v) => s.set_setting(base, d.id, v).map_err(texto)?,
-            None => tirar_proprio(&s, base, d.id)?,
+            Some(v) => s.set_setting(p, d.id, v).map_err(texto)?,
+            None => tirar_proprio(&s, p, d.id)?,
         }
     }
-    s.save().map_err(texto)?;
+    if !o.drs.is_empty() {
+        s.save().map_err(texto)?;
+    }
+    for r in &o.reg {
+        voltar_registro(r)?;
+    }
     for r in &o.registro {
         let k = RegKey::predef(HKEY_LOCAL_MACHINE)
             .open_subkey_with_flags(format!(r"{CLASSE_VIDEO}\{}", r.subchave), KEY_SET_VALUE)
@@ -528,8 +943,99 @@ pub fn voltar(pasta: &Path) -> Result<(), String> {
     if !o.registro.is_empty() {
         reiniciar_driver()?;
     }
-    println!("voltou ao original: {}", o.candidato);
+    Ok(Some(o.candidato))
+}
+
+/// Volta tudo: o candidato ligado e o preparo dos cenários.
+pub fn voltar(pasta: &Path) -> Result<(), String> {
+    let c = voltar_candidato(pasta)?;
+    let p = desfazer_preparo(pasta)?;
+    match (c, p) {
+        (None, false) => println!("nada a voltar."),
+        (Some(c), _) => println!("voltou ao original: {c}"),
+        (None, true) => println!("preparo dos cenários desfeito."),
+    }
     Ok(())
+}
+
+// ── Preparo do cenário `jogo` ───────────────────────────────────────────────
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Preparo {
+    /// O kit criou o perfil de teste (e o apaga no fim).
+    perfil_criado: bool,
+    /// Cópia do simulador com o nome do jogo.
+    exe: Option<PathBuf>,
+}
+
+fn arquivo_preparo(pasta: &Path) -> PathBuf {
+    pasta.join("preparo.json")
+}
+
+/// Prepara o cenário `jogo`: copia o simulador para `nvt-sim-jogo.exe` e
+/// cria o perfil de teste com o exe e a energia em desempenho máximo (o que
+/// o FrameTune dá a um jogo competitivo).
+pub fn preparar_jogo(pasta: &Path, sim: &Path) -> Result<(), String> {
+    if arquivo_preparo(pasta).exists() {
+        desfazer_preparo(pasta)?;
+    }
+    let exe = sim.with_file_name(EXE_JOGO);
+    let api = NvApi::load().map_err(texto)?;
+    let s = Session::open(&api).map_err(texto)?;
+    if let Some((p, _)) = s.find_application(EXE_JOGO).map_err(texto)? {
+        let nome = s.profile_info(p).map_err(texto)?.name;
+        if nome != PERFIL_TESTE {
+            return Err(format!(
+                "{EXE_JOGO} já está no perfil “{nome}” do driver: tire-o antes"
+            ));
+        }
+    }
+    let mut preparo = Preparo {
+        perfil_criado: false,
+        exe: Some(exe.clone()),
+    };
+    let existe = s.find_profile_by_name(PERFIL_TESTE).map_err(texto)?;
+    preparo.perfil_criado = existe.is_none();
+    std::fs::create_dir_all(pasta).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec_pretty(&preparo).map_err(|e| e.to_string())?;
+    std::fs::write(arquivo_preparo(pasta), json).map_err(|e| format!("preparo.json: {e}"))?;
+
+    std::fs::copy(sim, &exe).map_err(|e| format!("copiar o simulador: {e}"))?;
+    let p = match existe {
+        Some(p) => p,
+        None => s.create_profile(PERFIL_TESTE).map_err(texto)?,
+    };
+    if s.find_application(EXE_JOGO).map_err(texto)?.is_none() {
+        s.create_application(p, EXE_JOGO, None).map_err(texto)?;
+    }
+    s.set_setting_u32(p, ENERGIA, ENERGIA_MAXIMA)
+        .map_err(texto)?;
+    s.save().map_err(texto)?;
+    Ok(())
+}
+
+/// Desfaz o preparo: apaga o perfil de teste (se o kit o criou) e a cópia do
+/// simulador. `true` se havia algo a desfazer.
+pub fn desfazer_preparo(pasta: &Path) -> Result<bool, String> {
+    let Ok(b) = std::fs::read(arquivo_preparo(pasta)) else {
+        return Ok(false);
+    };
+    let p: Preparo =
+        serde_json::from_slice(&b).map_err(|e| format!("preparo.json ilegível: {e}"))?;
+    if p.perfil_criado {
+        let api = NvApi::load().map_err(texto)?;
+        let s = Session::open(&api).map_err(texto)?;
+        if let Some(perfil) = s.find_profile_by_name(PERFIL_TESTE).map_err(texto)? {
+            s.delete_profile(perfil).map_err(texto)?;
+            s.save().map_err(texto)?;
+        }
+    }
+    if let Some(exe) = &p.exe {
+        let _ = std::fs::remove_file(exe);
+    }
+    std::fs::remove_file(arquivo_preparo(pasta))
+        .map_err(|e| format!("apagar preparo.json: {e}"))?;
+    Ok(true)
 }
 
 /// Reinicia o driver de vídeo da NVIDIA (`pnputil /restart-device`) para ele
@@ -578,4 +1084,86 @@ fn pstate_atual() -> String {
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .unwrap_or_else(|_| "?".into())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn item_preserva_os_vizinhos() {
+        assert_eq!(
+            com_item("VRROptimizeEnable=0;", "SwapEffectUpgradeEnable", "1"),
+            "VRROptimizeEnable=0;SwapEffectUpgradeEnable=1;"
+        );
+        assert_eq!(
+            com_item(
+                "SwapEffectUpgradeEnable=0;VRROptimizeEnable=1;",
+                "swapeffectupgradeenable",
+                "1"
+            ),
+            "SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;"
+        );
+        assert_eq!(com_item("", "A", "1"), "A=1;");
+    }
+
+    #[test]
+    fn nomes_unicos_e_regras_coerentes() {
+        let mut n = nomes();
+        n.sort();
+        n.dedup();
+        assert_eq!(n.len(), CANDIDATOS.len());
+        for c in CANDIDATOS {
+            // Rejulgamento não vira regra nova; candidato novo do auto padrão
+            // precisa saber que regra vira.
+            assert!(!(c.rejulga.is_some() && c.regra.is_some()), "{}", c.nome);
+            if !c.arquivado && !c.so_pedido && c.rejulga.is_none() {
+                assert!(c.regra.is_some(), "{} sem regra", c.nome);
+            }
+            assert!(
+                CANDIDATOS
+                    .iter()
+                    .any(|x| x.nome == c.nome && !c.cenario.apis().is_empty())
+            );
+        }
+    }
+
+    #[test]
+    fn padrao_do_auto_deixa_os_arquivados_de_fora() {
+        let padrao = nomes_auto(false);
+        assert!(padrao.contains(&"sem-sync"));
+        assert!(padrao.contains(&"prioridade-alta-jogo"));
+        // Não alcançados pelo simulador: só por pedido.
+        assert!(!padrao.contains(&"owg-on"));
+        assert!(!padrao.contains(&"game-mode-off"));
+        assert!(!padrao.contains(&"ansel-off"));
+        assert!(!padrao.contains(&"pstate0"));
+        let tudo = nomes_auto(true);
+        assert!(tudo.contains(&"ansel-off"));
+        assert!(!tudo.contains(&"pstate0"));
+    }
+
+    #[test]
+    fn apis_por_cenario() {
+        assert!(vale_para("owg-on", "dx11"));
+        assert!(!vale_para("owg-on", "dx12"));
+        assert!(vale_para("prioridade-alta-jogo", "vulkan"));
+        assert!(!vale_para("low-latency-on", "vulkan"));
+    }
+
+    #[test]
+    fn exe_do_cenario_entra_na_chave() {
+        let c = candidato("prioridade-alta-jogo").unwrap();
+        let chave = chave_de(&c.registro[0], c.cenario);
+        assert!(chave.ends_with(r"\nvt-sim-jogo.exe\PerfOptions"));
+    }
+
+    #[test]
+    fn originais_antigos_ainda_carregam() {
+        let json =
+            r#"{"candidato":"ansel-off","drs":[{"id":271900553,"valor":null}],"registro":[]}"#;
+        let o: Originais = serde_json::from_str(json).unwrap();
+        assert!(o.reg.is_empty());
+        assert!(!o.drs[0].teste);
+    }
 }
