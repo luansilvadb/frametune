@@ -1,7 +1,7 @@
 //! Estado do app num arquivo só (`%ProgramData%\nv-tuner\nv-tuner.json`):
 //! ligado ou desligado, preferências, valor original de cada ajuste que o app
-//! gravou (para o Desfazer), perfis que o app criou no driver e a tela antes
-//! do app.
+//! gravou (para o Desfazer), perfis que o app criou no driver, a tela e os
+//! ajustes do Windows antes do app.
 
 use std::fs;
 use std::io::Write;
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use nvt_drs::{ProfileRef, SettingValue};
 use serde::{Deserialize, Serialize};
 
+use crate::motor::sistema::OriginalSistema;
 use crate::motor::tela::OriginalTela;
 use crate::nucleo::Preferences;
 
@@ -39,6 +40,9 @@ pub struct Estado {
     /// versões anteriores).
     #[serde(default)]
     pub tela: Option<OriginalTela>,
+    /// Ajustes do Windows antes do app (ausente nas versões anteriores).
+    #[serde(default)]
+    pub sistema: Vec<OriginalSistema>,
 }
 
 impl Default for Estado {
@@ -50,6 +54,7 @@ impl Default for Estado {
             originais: Vec::new(),
             perfis_criados: Vec::new(),
             tela: None,
+            sistema: Vec::new(),
         }
     }
 }
@@ -168,6 +173,20 @@ mod testes {
         e.salvar(&c).unwrap();
         e.salvar(&c).unwrap();
         assert_eq!(Estado::carregar(&c), (e, None));
+    }
+
+    #[test]
+    fn estado_da_versao_anterior_carrega() {
+        // nv-tuner.json da 0.11.2: sem `sistema`.
+        let c = pasta().join("antigo.json");
+        fs::write(
+            &c,
+            r#"{"formato":1,"ligado":true,"preferencias":{"limite_fps":null},"originais":[],"perfis_criados":[],"tela":null}"#,
+        )
+        .unwrap();
+        let (e, erro) = Estado::carregar(&c);
+        assert!(erro.is_none());
+        assert!(e.ligado && e.sistema.is_empty());
     }
 
     #[test]

@@ -68,6 +68,13 @@ pub struct Plan {
     pub global: Vec<SettingChange>,
     /// Mudanças por jogo (`GameFacts::id`), ordenadas por setting.
     pub por_jogo: BTreeMap<String, Vec<SettingChange>>,
+    /// Ajustes do Windows globais (`[[sistema]]` do catálogo), ordenados por
+    /// setting. `id` vem 0.
+    #[serde(default)]
+    pub sistema_global: Vec<SettingChange>,
+    /// Ajustes do Windows por jogo (`GameFacts::id`).
+    #[serde(default)]
+    pub sistema_por_jogo: BTreeMap<String, Vec<SettingChange>>,
     /// Regras ou mudanças descartadas (conflito, valor fora da faixa etc.).
     pub descartes: Vec<Descarte>,
     /// Explicação por jogo (`GameFacts::id`): regras aplicadas, não
@@ -78,7 +85,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Mudanças de um alvo.
+    /// Mudanças do driver de um alvo.
     pub fn mudancas(&self, alvo: &Alvo) -> &[SettingChange] {
         match alvo {
             Alvo::Global => &self.global,
@@ -91,8 +98,19 @@ impl Plan {
         self.mudancas(alvo).iter().find(|m| m.setting == setting)
     }
 
+    /// Ajustes do Windows de um alvo.
+    pub fn sistema(&self, alvo: &Alvo) -> &[SettingChange] {
+        match alvo {
+            Alvo::Global => &self.sistema_global,
+            Alvo::Jogo(id) => self.sistema_por_jogo.get(id).map_or(&[], Vec::as_slice),
+        }
+    }
+
     /// Verdadeiro se o plano não altera nada.
     pub fn vazio(&self) -> bool {
-        self.global.is_empty() && self.por_jogo.values().all(Vec::is_empty)
+        self.global.is_empty()
+            && self.por_jogo.values().all(Vec::is_empty)
+            && self.sistema_global.is_empty()
+            && self.sistema_por_jogo.values().all(Vec::is_empty)
     }
 }

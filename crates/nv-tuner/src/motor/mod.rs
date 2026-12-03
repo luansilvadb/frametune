@@ -5,12 +5,14 @@
 //! novo. Antes da primeira gravação de cada (perfil, setting), o valor original
 //! vai para o [`Estado`], que é salvo antes de o driver ser tocado; o Desfazer
 //! volta cada um deles. Só settings e valores do catálogo
-//! (`regras/settings.toml`) são gravados.
+//! (`regras/settings.toml`) são gravados. Os ajustes do Windows do catálogo
+//! ficam em [`sistema`], com o mesmo contrato.
 
 pub mod driver;
 pub mod estado;
 #[cfg(test)]
 mod falso;
+pub mod sistema;
 pub mod tela;
 #[cfg(test)]
 mod testes;

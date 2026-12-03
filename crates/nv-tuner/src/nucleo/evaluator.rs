@@ -195,7 +195,9 @@ pub fn avaliar(
                 motivo: format!("conflito: suplantada por {nome_vencedor}"),
             });
         }
+        let sistema = catalogo.eh_sistema(&setting);
         match alvo {
+            Alvo::Global if sistema => plan.sistema_global.push(vencedor.mudanca),
             Alvo::Global => plan.global.push(vencedor.mudanca),
             Alvo::Jogo(id) => {
                 aplicadas
@@ -204,7 +206,12 @@ pub fn avaliar(
                     .entry(id_vencedor)
                     .or_default()
                     .push(setting);
-                plan.por_jogo.entry(id).or_default().push(vencedor.mudanca);
+                let lista = if sistema {
+                    &mut plan.sistema_por_jogo
+                } else {
+                    &mut plan.por_jogo
+                };
+                lista.entry(id).or_default().push(vencedor.mudanca);
             }
         }
     }

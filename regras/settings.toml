@@ -164,3 +164,23 @@ nome = "dlss_preset"
 id = 0x10E41DF3
 descricao = "DLSS - Forced Preset Letter (NVAPI: NGX_DLSS_SR_OVERRIDE_RENDER_PRESET_SELECTION); A–F CNN, J/K Transformer Gen 1, L/M Gen 2"
 valores = { na = 0, a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, j = 0xA, k = 0xB, l = 0xC, m = 0xD, recomendado = 0x00FFFFFF }
+
+# ── Ajustes do Windows ───────────────────────────────────────────────────────
+# `[[sistema]]`: um valor no registro, que o app grava como uma setting do
+# driver (original guardado antes, Desfazer tudo volta). Campos:
+#   raiz      hklm (a tarefa do logon grava) | hkcu (só a janela, na sessão do usuário)
+#   chave     só as chaves da lista permitida (`CHAVES_PERMITIDAS` no catálogo);
+#             {exe} = executável do jogo, com por_jogo = true
+#   valor     nome do valor no registro
+#   item      opcional: item `nome=valor;` dentro de um REG_SZ (os outros itens ficam)
+#   por_jogo  vale por executável de jogo, em regras com escopo = "por_jogo"
+# Só ajustes que valem sem reiniciar e que o AtlasOS não aplica.
+
+[[sistema]]
+nome = "prioridade_cpu"
+descricao = "Prioridade de CPU do executável do jogo (Image File Execution Options, PerfOptions CpuPriorityClass)"
+raiz = "hklm"
+chave = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}\PerfOptions'
+valor = "CpuPriorityClass"
+por_jogo = true
+valores = { normal = 2, acima_do_normal = 6, alta = 3 }

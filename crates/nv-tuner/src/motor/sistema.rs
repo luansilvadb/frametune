@@ -1,0 +1,882 @@
+//! Ajustes do Windows (`[[sistema]]` do catálogo): um valor no registro,
+//! DWORD ou item `nome=valor;` dentro de um REG_SZ.
+//!
+//! Mesmo contrato do driver e da tela: o valor original vai para o
+//! [`Estado`] antes de qualquer gravação, a gravação é conferida relendo, um
+//! ajuste que saiu do plano volta ao original, e o **Desfazer tudo** volta
+//! todos. Chaves que o app criou são apagadas no Desfazer (se ficarem
+//! vazias).
+//!
+//! HKLM vale para a máquina e a tarefa do logon grava. HKCU só pode ser
+//! gravado na sessão do usuário (a janela): a tarefa do logon roda como
+//! SYSTEM e o HKCU dela é outro.
+
+use serde::{Deserialize, Serialize};
+
+use super::estado::Estado;
+use super::{Jogo, Resultado};
+use crate::nucleo::catalogo::{MARCADOR_EXE, Raiz};
+use crate::nucleo::{Catalogo, Plan};
+
+/// Onde fica um ajuste no registro.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Local {
+    pub raiz: Raiz,
+    pub chave: String,
+    pub valor: String,
+    /// Item dentro de um REG_SZ; `None` = DWORD.
+    pub item: Option<String>,
+}
+
+impl Local {
+    /// Mesmo lugar (o registro não diferencia maiúsculas).
+    pub fn mesmo(&self, o: &Local) -> bool {
+        self.raiz == o.raiz
+            && self.chave.eq_ignore_ascii_case(&o.chave)
+            && self.valor.eq_ignore_ascii_case(&o.valor)
+            && match (&self.item, &o.item) {
+                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
+    pub fn descricao(&self) -> String {
+        let raiz = match self.raiz {
+            Raiz::Hklm => "HKLM",
+            Raiz::Hkcu => "HKCU",
+        };
+        match &self.item {
+            Some(i) => format!(r"{raiz}\{}\{} ({i})", self.chave, self.valor),
+            None => format!(r"{raiz}\{}\{}", self.chave, self.valor),
+        }
+    }
+}
+
+/// Valor antes do app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Anterior {
+    /// DWORD; `None` = não existia.
+    Dword(Option<u32>),
+    /// O REG_SZ inteiro (com os outros itens); `None` = não existia.
+    Texto(Option<String>),
+}
+
+/// Original de um ajuste do Windows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OriginalSistema {
+    pub local: Local,
+    pub anterior: Anterior,
+    /// Chaves que não existiam e o app criou, da mais funda para a raiz.
+    pub criadas: Vec<String>,
+}
+
+/// Um ajuste pendente.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AjusteSistema {
+    /// Nome no catálogo.
+    pub setting: String,
+    pub local: Local,
+    /// Valor atual (`None` = não existe).
+    pub de: Option<u32>,
+    pub para: u32,
+}
+
+impl AjusteSistema {
+    pub fn descricao(&self) -> String {
+        format!("{} = {}", self.local.descricao(), self.para)
+    }
+}
+
+/// Acesso ao registro.
+pub trait Sistema {
+    fn ler_dword(&self, raiz: Raiz, chave: &str, valor: &str) -> Result<Option<u32>, String>;
+    fn ler_texto(&self, raiz: Raiz, chave: &str, valor: &str) -> Result<Option<String>, String>;
+    /// Grava, criando a chave se precisar.
+    fn gravar_dword(
+        &mut self,
+        raiz: Raiz,
+        chave: &str,
+        valor: &str,
+        dado: u32,
+    ) -> Result<(), String>;
+    fn gravar_texto(
+        &mut self,
+        raiz: Raiz,
+        chave: &str,
+        valor: &str,
+        dado: &str,
+    ) -> Result<(), String>;
+    /// Apaga o valor; não existir não é erro.
+    fn apagar_valor(&mut self, raiz: Raiz, chave: &str, valor: &str) -> Result<(), String>;
+    fn chave_existe(&self, raiz: Raiz, chave: &str) -> bool;
+    /// Apaga a chave se ela existir e estiver vazia.
+    fn apagar_chave_vazia(&mut self, raiz: Raiz, chave: &str) -> Result<(), String>;
+    /// O HKCU é o do usuário da sessão? (Falso na tarefa do logon.)
+    fn hkcu_do_usuario(&self) -> bool;
+}
+
+/// Itens `nome=valor;` de um REG_SZ, na ordem.
+pub fn itens(texto: &str) -> Vec<(String, String)> {
+    texto
+        .split(';')
+        .filter_map(|p| {
+            let p = p.trim();
+            if p.is_empty() {
+                return None;
+            }
+            let (n, v) = p.split_once('=').unwrap_or((p, ""));
+            Some((n.trim().to_owned(), v.trim().to_owned()))
+        })
+        .collect()
+}
+
+/// `texto` com o item `nome` igual a `valor`, preservando os outros e a
+/// ordem; um item novo vai para o fim.
+pub fn com_item(texto: &str, nome: &str, valor: &str) -> String {
+    let mut v = itens(texto);
+    match v.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(nome)) {
+        Some(x) => x.1 = valor.to_owned(),
+        None => v.push((nome.to_owned(), valor.to_owned())),
+    }
+    v.iter().map(|(n, x)| format!("{n}={x};")).collect()
+}
+
+fn ler<S: Sistema>(s: &S, l: &Local) -> Result<Option<u32>, String> {
+    match &l.item {
+        None => s.ler_dword(l.raiz, &l.chave, &l.valor),
+        Some(i) => Ok(s.ler_texto(l.raiz, &l.chave, &l.valor)?.and_then(|t| {
+            itens(&t)
+                .into_iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(i))
+                .and_then(|(_, v)| v.parse().ok())
+        })),
+    }
+}
+
+fn gravar<S: Sistema>(s: &mut S, l: &Local, v: u32) -> Result<(), String> {
+    match &l.item {
+        None => s.gravar_dword(l.raiz, &l.chave, &l.valor, v),
+        Some(i) => {
+            let atual = s.ler_texto(l.raiz, &l.chave, &l.valor)?.unwrap_or_default();
+            s.gravar_texto(
+                l.raiz,
+                &l.chave,
+                &l.valor,
+                &com_item(&atual, i, &v.to_string()),
+            )
+        }
+    }
+}
+
+fn anterior<S: Sistema>(s: &S, l: &Local) -> Result<Anterior, String> {
+    Ok(match &l.item {
+        None => Anterior::Dword(s.ler_dword(l.raiz, &l.chave, &l.valor)?),
+        Some(_) => Anterior::Texto(s.ler_texto(l.raiz, &l.chave, &l.valor)?),
+    })
+}
+
+/// Chaves de `chave` para cima que ainda não existem (da mais funda à raiz).
+fn ausentes<S: Sistema>(s: &S, raiz: Raiz, chave: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    let mut atual = chave.to_owned();
+    while !s.chave_existe(raiz, &atual) {
+        v.push(atual.clone());
+        match atual.rsplit_once('\\') {
+            Some((pai, _)) => atual = pai.to_owned(),
+            None => break,
+        }
+    }
+    v
+}
+
+fn restaurar<S: Sistema>(s: &mut S, o: &OriginalSistema) -> Result<(), String> {
+    let l = &o.local;
+    match &o.anterior {
+        Anterior::Dword(Some(v)) => s.gravar_dword(l.raiz, &l.chave, &l.valor, *v)?,
+        Anterior::Texto(Some(t)) => s.gravar_texto(l.raiz, &l.chave, &l.valor, t)?,
+        Anterior::Dword(None) | Anterior::Texto(None) => {
+            if s.chave_existe(l.raiz, &l.chave) {
+                s.apagar_valor(l.raiz, &l.chave, &l.valor)?;
+            }
+        }
+    }
+    for c in &o.criadas {
+        s.apagar_chave_vazia(l.raiz, c)?;
+    }
+    Ok(())
+}
+
+/// O original voltou? (Compara o valor lido com o anterior.)
+fn restaurado<S: Sistema>(s: &S, o: &OriginalSistema) -> Result<bool, String> {
+    let l = &o.local;
+    Ok(match &o.anterior {
+        Anterior::Dword(v) => s.ler_dword(l.raiz, &l.chave, &l.valor)? == *v,
+        Anterior::Texto(t) => s.ler_texto(l.raiz, &l.chave, &l.valor)? == *t,
+    })
+}
+
+/// Executável seguro para entrar numa chave do registro.
+fn exe_valido(exe: &str) -> bool {
+    !exe.is_empty()
+        && exe.len() <= 260
+        && !exe.contains(['\\', '/', ':'])
+        && !exe.chars().any(char::is_control)
+        && exe.to_ascii_lowercase().ends_with(".exe")
+}
+
+/// Ajustes que o plano quer: (setting, onde, valor). Um mesmo lugar fica com
+/// o primeiro (o global vem antes; jogos em ordem).
+pub fn desejados(plano: &Plan, cat: &Catalogo, jogos: &[Jogo]) -> Vec<(String, Local, u32)> {
+    let mut v: Vec<(String, Local, u32)> = Vec::new();
+    let mut por_ajuste = |setting: &str, exe: Option<&str>, valor: u32| {
+        let Some(reg) = cat.get(setting).and_then(|d| d.registro.as_ref()) else {
+            return;
+        };
+        let chave = match (reg.por_jogo, exe) {
+            (false, None) => reg.chave.clone(),
+            (true, Some(e)) if exe_valido(e) => reg.chave.replace(MARCADOR_EXE, e),
+            _ => return,
+        };
+        let l = Local {
+            raiz: reg.raiz,
+            chave,
+            valor: reg.valor.clone(),
+            item: reg.item.clone(),
+        };
+        if !v.iter().any(|(_, x, _)| x.mesmo(&l)) {
+            v.push((setting.to_owned(), l, valor));
+        }
+    };
+    for m in &plano.sistema_global {
+        por_ajuste(&m.setting, None, m.valor);
+    }
+    for (perfil, ms) in &plano.sistema_por_jogo {
+        let Some(j) = jogos.iter().find(|j| j.perfil == *perfil) else {
+            continue;
+        };
+        for m in ms {
+            por_ajuste(&m.setting, Some(&j.exe), m.valor);
+        }
+    }
+    v
+}
+
+/// O que falta gravar e o que saiu do plano. Fora da sessão do usuário, o
+/// HKCU fica de fora (nem grava nem volta).
+pub fn planejar<S: Sistema>(
+    s: &S,
+    plano: &Plan,
+    cat: &Catalogo,
+    jogos: &[Jogo],
+    estado: &Estado,
+) -> Result<(Vec<AjusteSistema>, Vec<OriginalSistema>), String> {
+    let usuario = s.hkcu_do_usuario();
+    let alcanca = |l: &Local| l.raiz == Raiz::Hklm || usuario;
+    let desejados = desejados(plano, cat, jogos);
+    let mut ajustes = Vec::new();
+    for (setting, local, para) in &desejados {
+        if !alcanca(local) {
+            continue;
+        }
+        let de = ler(s, local)?;
+        if de != Some(*para) {
+            ajustes.push(AjusteSistema {
+                setting: setting.clone(),
+                local: local.clone(),
+                de,
+                para: *para,
+            });
+        }
+    }
+    let reverter = estado
+        .sistema
+        .iter()
+        .filter(|o| alcanca(&o.local))
+        .filter(|o| !desejados.iter().any(|(_, l, _)| l.mesmo(&o.local)))
+        .cloned()
+        .collect();
+    Ok((ajustes, reverter))
+}
+
+/// Grava os ajustes e volta os que saíram do plano, conferindo relendo.
+/// Desligado, não faz nada.
+///
+/// `persistir` é chamado com os originais já registrados **antes** de
+/// qualquer gravação, e de novo no fim.
+pub fn aplicar<S: Sistema>(
+    s: &mut S,
+    estado: &mut Estado,
+    ajustes: &[AjusteSistema],
+    reverter: &[OriginalSistema],
+    mut persistir: impl FnMut(&Estado) -> Result<(), String>,
+) -> Result<Resultado, String> {
+    let mut r = Resultado::default();
+    if !estado.ligado || (ajustes.is_empty() && reverter.is_empty()) {
+        return Ok(r);
+    }
+    // 1. Originais, antes de mexer.
+    for a in ajustes {
+        if !estado.sistema.iter().any(|o| o.local.mesmo(&a.local)) {
+            estado.sistema.push(OriginalSistema {
+                local: a.local.clone(),
+                anterior: anterior(s, &a.local)?,
+                criadas: ausentes(s, a.local.raiz, &a.local.chave),
+            });
+        }
+    }
+    persistir(estado)?;
+    // 2. Gravações, conferidas relendo.
+    for a in ajustes {
+        match gravar(s, &a.local, a.para) {
+            Ok(()) if ler(s, &a.local)? == Some(a.para) => r.confirmadas += 1,
+            Ok(()) => r
+                .falhas
+                .push(format!("{}: não confirmado na releitura", a.descricao())),
+            Err(e) => r.falhas.push(format!("{}: {e}", a.descricao())),
+        }
+    }
+    // 3. O que saiu do plano volta ao original.
+    for o in reverter {
+        match restaurar(s, o).and_then(|()| restaurado(s, o)) {
+            Ok(true) => {
+                r.confirmadas += 1;
+                estado.sistema.retain(|x| !x.local.mesmo(&o.local));
+            }
+            Ok(false) => r
+                .falhas
+                .push(format!("{}: não voltou ao original", o.local.descricao())),
+            Err(e) => r
+                .falhas
+                .push(format!("voltar {}: {e}", o.local.descricao())),
+        }
+    }
+    persistir(estado)?;
+    Ok(r)
+}
+
+/// Desfazer: volta todos os ajustes do Windows ao original. O que não voltou
+/// (ou o HKCU fora da sessão do usuário) continua registrado.
+pub fn desfazer<S: Sistema>(
+    s: &mut S,
+    estado: &mut Estado,
+    mut persistir: impl FnMut(&Estado) -> Result<(), String>,
+) -> Result<Resultado, String> {
+    let mut r = Resultado::default();
+    if estado.sistema.is_empty() {
+        return Ok(r);
+    }
+    let usuario = s.hkcu_do_usuario();
+    for o in estado.sistema.clone() {
+        if o.local.raiz == Raiz::Hkcu && !usuario {
+            r.falhas.push(format!(
+                "{}: só volta na sessão do usuário",
+                o.local.descricao()
+            ));
+            continue;
+        }
+        match restaurar(s, &o).and_then(|()| restaurado(s, &o)) {
+            Ok(true) => {
+                r.confirmadas += 1;
+                estado.sistema.retain(|x| !x.local.mesmo(&o.local));
+            }
+            Ok(false) => r
+                .falhas
+                .push(format!("{}: não voltou ao original", o.local.descricao())),
+            Err(e) => r
+                .falhas
+                .push(format!("voltar {}: {e}", o.local.descricao())),
+        }
+    }
+    persistir(estado)?;
+    Ok(r)
+}
+
+/// [`Sistema`] real, sobre o registro do Windows.
+pub struct SistemaReal {
+    usuario: bool,
+}
+
+impl SistemaReal {
+    /// `usuario`: o processo roda na sessão do usuário (a janela), e o HKCU
+    /// é o dele.
+    pub fn new(usuario: bool) -> Self {
+        Self { usuario }
+    }
+}
+
+fn raiz_real(r: Raiz) -> winreg::RegKey {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    winreg::RegKey::predef(match r {
+        Raiz::Hklm => HKEY_LOCAL_MACHINE,
+        Raiz::Hkcu => HKEY_CURRENT_USER,
+    })
+}
+
+fn nao_existe(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound
+}
+
+impl Sistema for SistemaReal {
+    fn ler_dword(&self, raiz: Raiz, chave: &str, valor: &str) -> Result<Option<u32>, String> {
+        let k = match raiz_real(raiz).open_subkey_with_flags(chave, winreg::enums::KEY_READ) {
+            Ok(k) => k,
+            Err(e) if nao_existe(&e) => return Ok(None),
+            Err(e) => return Err(format!("{chave}: {e}")),
+        };
+        match k.get_value::<u32, _>(valor) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if nao_existe(&e) => Ok(None),
+            Err(e) => Err(format!(r"{chave}\{valor}: {e}")),
+        }
+    }
+
+    fn ler_texto(&self, raiz: Raiz, chave: &str, valor: &str) -> Result<Option<String>, String> {
+        let k = match raiz_real(raiz).open_subkey_with_flags(chave, winreg::enums::KEY_READ) {
+            Ok(k) => k,
+            Err(e) if nao_existe(&e) => return Ok(None),
+            Err(e) => return Err(format!("{chave}: {e}")),
+        };
+        match k.get_value::<String, _>(valor) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if nao_existe(&e) => Ok(None),
+            Err(e) => Err(format!(r"{chave}\{valor}: {e}")),
+        }
+    }
+
+    fn gravar_dword(
+        &mut self,
+        raiz: Raiz,
+        chave: &str,
+        valor: &str,
+        dado: u32,
+    ) -> Result<(), String> {
+        let (k, _) = raiz_real(raiz)
+            .create_subkey(chave)
+            .map_err(|e| format!("{chave}: {e}"))?;
+        k.set_value(valor, &dado)
+            .map_err(|e| format!(r"{chave}\{valor}: {e}"))
+    }
+
+    fn gravar_texto(
+        &mut self,
+        raiz: Raiz,
+        chave: &str,
+        valor: &str,
+        dado: &str,
+    ) -> Result<(), String> {
+        let (k, _) = raiz_real(raiz)
+            .create_subkey(chave)
+            .map_err(|e| format!("{chave}: {e}"))?;
+        k.set_value(valor, &dado)
+            .map_err(|e| format!(r"{chave}\{valor}: {e}"))
+    }
+
+    fn apagar_valor(&mut self, raiz: Raiz, chave: &str, valor: &str) -> Result<(), String> {
+        let k = match raiz_real(raiz).open_subkey_with_flags(chave, winreg::enums::KEY_SET_VALUE) {
+            Ok(k) => k,
+            Err(e) if nao_existe(&e) => return Ok(()),
+            Err(e) => return Err(format!("{chave}: {e}")),
+        };
+        match k.delete_value(valor) {
+            Err(e) if !nao_existe(&e) => Err(format!(r"{chave}\{valor}: {e}")),
+            _ => Ok(()),
+        }
+    }
+
+    fn chave_existe(&self, raiz: Raiz, chave: &str) -> bool {
+        raiz_real(raiz)
+            .open_subkey_with_flags(chave, winreg::enums::KEY_READ)
+            .is_ok()
+    }
+
+    fn apagar_chave_vazia(&mut self, raiz: Raiz, chave: &str) -> Result<(), String> {
+        let r = raiz_real(raiz);
+        let Ok(k) = r.open_subkey_with_flags(chave, winreg::enums::KEY_READ) else {
+            return Ok(());
+        };
+        let vazia = k.enum_keys().next().is_none() && k.enum_values().next().is_none();
+        drop(k);
+        if !vazia {
+            return Ok(());
+        }
+        match r.delete_subkey(chave) {
+            Err(e) if !nao_existe(&e) => Err(format!("apagar {chave}: {e}")),
+            _ => Ok(()),
+        }
+    }
+
+    fn hkcu_do_usuario(&self) -> bool {
+        self.usuario
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::nucleo::SettingChange;
+    use crate::nucleo::plan::Origem;
+
+    /// Registro em memória: (raiz, chave em minúsculas) → valores.
+    #[derive(Debug, Default, Clone)]
+    struct SistemaFalso {
+        chaves: BTreeMap<(Raiz, String), BTreeMap<String, Dado>>,
+        sistema: bool,
+        gravacoes: usize,
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum Dado {
+        Dword(u32),
+        Texto(String),
+    }
+
+    impl SistemaFalso {
+        fn chave(raiz: Raiz, c: &str) -> (Raiz, String) {
+            (raiz, c.to_lowercase())
+        }
+        fn criar(&mut self, raiz: Raiz, chave: &str) {
+            // Cria a chave e as de cima.
+            let mut atual = chave.to_owned();
+            loop {
+                self.chaves.entry(Self::chave(raiz, &atual)).or_default();
+                match atual.rsplit_once('\\') {
+                    Some((pai, _)) => atual = pai.to_owned(),
+                    None => break,
+                }
+            }
+        }
+        fn valor(&self, raiz: Raiz, chave: &str, v: &str) -> Option<&Dado> {
+            self.chaves
+                .get(&Self::chave(raiz, chave))
+                .and_then(|m| m.get(&v.to_lowercase()))
+        }
+    }
+
+    impl Sistema for SistemaFalso {
+        fn ler_dword(&self, raiz: Raiz, chave: &str, valor: &str) -> Result<Option<u32>, String> {
+            Ok(match self.valor(raiz, chave, valor) {
+                Some(Dado::Dword(v)) => Some(*v),
+                _ => None,
+            })
+        }
+        fn ler_texto(
+            &self,
+            raiz: Raiz,
+            chave: &str,
+            valor: &str,
+        ) -> Result<Option<String>, String> {
+            Ok(match self.valor(raiz, chave, valor) {
+                Some(Dado::Texto(v)) => Some(v.clone()),
+                _ => None,
+            })
+        }
+        fn gravar_dword(
+            &mut self,
+            raiz: Raiz,
+            chave: &str,
+            valor: &str,
+            dado: u32,
+        ) -> Result<(), String> {
+            self.criar(raiz, chave);
+            self.gravacoes += 1;
+            self.chaves
+                .get_mut(&Self::chave(raiz, chave))
+                .unwrap()
+                .insert(valor.to_lowercase(), Dado::Dword(dado));
+            Ok(())
+        }
+        fn gravar_texto(
+            &mut self,
+            raiz: Raiz,
+            chave: &str,
+            valor: &str,
+            dado: &str,
+        ) -> Result<(), String> {
+            self.criar(raiz, chave);
+            self.gravacoes += 1;
+            self.chaves
+                .get_mut(&Self::chave(raiz, chave))
+                .unwrap()
+                .insert(valor.to_lowercase(), Dado::Texto(dado.to_owned()));
+            Ok(())
+        }
+        fn apagar_valor(&mut self, raiz: Raiz, chave: &str, valor: &str) -> Result<(), String> {
+            if let Some(m) = self.chaves.get_mut(&Self::chave(raiz, chave)) {
+                m.remove(&valor.to_lowercase());
+            }
+            Ok(())
+        }
+        fn chave_existe(&self, raiz: Raiz, chave: &str) -> bool {
+            self.chaves.contains_key(&Self::chave(raiz, chave))
+        }
+        fn apagar_chave_vazia(&mut self, raiz: Raiz, chave: &str) -> Result<(), String> {
+            let k = Self::chave(raiz, chave);
+            let prefixo = format!("{}\\", k.1);
+            let tem_filha = self
+                .chaves
+                .keys()
+                .any(|(r, c)| *r == raiz && c.starts_with(&prefixo));
+            if self.chaves.get(&k).is_some_and(BTreeMap::is_empty) && !tem_filha {
+                self.chaves.remove(&k);
+            }
+            Ok(())
+        }
+        fn hkcu_do_usuario(&self) -> bool {
+            !self.sistema
+        }
+    }
+
+    const IFEO: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
+
+    fn catalogo() -> Catalogo {
+        Catalogo::from_toml(
+            "settings.toml",
+            r#"
+versao_schema = 1
+
+[[sistema]]
+nome = "prioridade_cpu"
+descricao = "teste"
+raiz = "hklm"
+chave = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}\PerfOptions'
+valor = "CpuPriorityClass"
+por_jogo = true
+valores = { normal = 2, alta = 3 }
+"#,
+        )
+        .unwrap()
+    }
+
+    fn mudanca(setting: &str, valor: u32) -> SettingChange {
+        SettingChange {
+            setting: setting.into(),
+            id: 0,
+            valor,
+            valor_nome: None,
+            valor_anterior: None,
+            origem: Origem::Regra { id: "r".into() },
+            explicacao: String::new(),
+        }
+    }
+
+    fn jogo(perfil: &str, exe: &str) -> Jogo {
+        Jogo {
+            nome: perfil.into(),
+            exe: exe.into(),
+            perfil: perfil.into(),
+            criar: false,
+            fatos: crate::nucleo::GameFacts::default(),
+        }
+    }
+
+    fn plano_cs2() -> (Plan, Vec<Jogo>) {
+        let mut p = Plan::default();
+        p.sistema_por_jogo.insert(
+            "Counter-Strike 2".into(),
+            vec![mudanca("prioridade_cpu", 3)],
+        );
+        (p, vec![jogo("Counter-Strike 2", "cs2.exe")])
+    }
+
+    fn ok(_: &Estado) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn chave_cs2() -> String {
+        format!(r"{IFEO}\cs2.exe\PerfOptions")
+    }
+
+    #[test]
+    fn grava_conferido_e_desfazer_apaga_as_chaves_criadas() {
+        let mut s = SistemaFalso::default();
+        s.criar(Raiz::Hklm, IFEO);
+        let mut e = Estado::default();
+        let (p, jogos) = plano_cs2();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        assert_eq!(aj.len(), 1);
+        assert!(rev.is_empty());
+        let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        assert_eq!(r.confirmadas, 1);
+        assert!(r.falhas.is_empty());
+        assert_eq!(
+            s.ler_dword(Raiz::Hklm, &chave_cs2(), "CpuPriorityClass")
+                .unwrap(),
+            Some(3)
+        );
+        // As duas chaves novas (cs2.exe e PerfOptions) ficam registradas.
+        assert_eq!(e.sistema[0].criadas.len(), 2);
+        // Aplicar de novo: nada pendente.
+        let (aj, _) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        assert!(aj.is_empty());
+        // Desfazer volta tudo e apaga as chaves criadas.
+        let r = desfazer(&mut s, &mut e, ok).unwrap();
+        assert_eq!(r.confirmadas, 1);
+        assert!(e.sistema.is_empty());
+        assert!(!s.chave_existe(Raiz::Hklm, &format!(r"{IFEO}\cs2.exe")));
+        assert!(s.chave_existe(Raiz::Hklm, IFEO));
+    }
+
+    #[test]
+    fn original_salvo_antes_da_primeira_gravacao() {
+        let mut s = SistemaFalso::default();
+        s.gravar_dword(Raiz::Hklm, &chave_cs2(), "CpuPriorityClass", 2)
+            .unwrap();
+        s.gravacoes = 0;
+        let mut e = Estado::default();
+        let (p, jogos) = plano_cs2();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        let mut primeira = None;
+        aplicar(&mut s, &mut e, &aj, &rev, |x| {
+            if primeira.is_none() {
+                primeira = Some(x.sistema.clone());
+            }
+            Ok(())
+        })
+        .unwrap();
+        let primeira = primeira.unwrap();
+        assert_eq!(primeira[0].anterior, Anterior::Dword(Some(2)));
+        assert!(primeira[0].criadas.is_empty());
+        // Desfazer volta ao 2, sem apagar a chave que já existia.
+        desfazer(&mut s, &mut e, ok).unwrap();
+        assert_eq!(
+            s.ler_dword(Raiz::Hklm, &chave_cs2(), "CpuPriorityClass")
+                .unwrap(),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn falha_ao_persistir_nao_grava() {
+        let mut s = SistemaFalso::default();
+        let mut e = Estado::default();
+        let (p, jogos) = plano_cs2();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        assert!(aplicar(&mut s, &mut e, &aj, &rev, |_| Err("disco".into())).is_err());
+        assert_eq!(s.gravacoes, 0);
+    }
+
+    #[test]
+    fn saiu_do_plano_volta_ao_original() {
+        let mut s = SistemaFalso::default();
+        let mut e = Estado::default();
+        let (p, jogos) = plano_cs2();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        // O jogo foi desinstalado: o plano não tem mais o ajuste.
+        let (aj, rev) = planejar(&s, &Plan::default(), &catalogo(), &[], &e).unwrap();
+        assert!(aj.is_empty());
+        assert_eq!(rev.len(), 1);
+        let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        assert_eq!(r.confirmadas, 1);
+        assert!(e.sistema.is_empty());
+        assert!(!s.chave_existe(Raiz::Hklm, &format!(r"{IFEO}\cs2.exe")));
+    }
+
+    #[test]
+    fn desligado_nao_grava() {
+        let mut s = SistemaFalso::default();
+        let mut e = Estado {
+            ligado: false,
+            ..Estado::default()
+        };
+        let (p, jogos) = plano_cs2();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        assert_eq!(r, Resultado::default());
+        assert_eq!(s.gravacoes, 0);
+    }
+
+    #[test]
+    fn hkcu_fica_de_fora_fora_da_sessao_do_usuario() {
+        let local = Local {
+            raiz: Raiz::Hkcu,
+            chave: r"Software\Teste".into(),
+            valor: "Lista".into(),
+            item: Some("B".into()),
+        };
+        let mut e = Estado::default();
+        e.sistema.push(OriginalSistema {
+            local,
+            anterior: Anterior::Texto(Some("A=1;".into())),
+            criadas: Vec::new(),
+        });
+        let mut s = SistemaFalso {
+            sistema: true,
+            ..SistemaFalso::default()
+        };
+        // Na tarefa do logon (SYSTEM), nem reverte nem desfaz o HKCU.
+        let (_, rev) = planejar(&s, &Plan::default(), &catalogo(), &[], &e).unwrap();
+        assert!(rev.is_empty());
+        let r = desfazer(&mut s, &mut e, ok).unwrap();
+        assert_eq!(r.falhas.len(), 1);
+        assert_eq!(e.sistema.len(), 1);
+        // Na janela, volta o REG_SZ inteiro.
+        s.sistema = false;
+        s.gravar_texto(Raiz::Hkcu, r"Software\Teste", "Lista", "A=1;B=1;")
+            .unwrap();
+        let r = desfazer(&mut s, &mut e, ok).unwrap();
+        assert_eq!(r.confirmadas, 1);
+        assert_eq!(
+            s.ler_texto(Raiz::Hkcu, r"Software\Teste", "Lista").unwrap(),
+            Some("A=1;".into())
+        );
+    }
+
+    #[test]
+    fn item_preserva_os_vizinhos() {
+        assert_eq!(com_item("A=0;", "B", "1"), "A=0;B=1;");
+        assert_eq!(com_item("B=0;A=1;", "b", "1"), "B=1;A=1;");
+        assert_eq!(com_item("", "A", "1"), "A=1;");
+        let mut s = SistemaFalso::default();
+        let l = Local {
+            raiz: Raiz::Hkcu,
+            chave: r"Software\Teste".into(),
+            valor: "Lista".into(),
+            item: Some("B".into()),
+        };
+        s.gravar_texto(Raiz::Hkcu, &l.chave, &l.valor, "A=7;")
+            .unwrap();
+        gravar(&mut s, &l, 1).unwrap();
+        assert_eq!(ler(&s, &l).unwrap(), Some(1));
+        assert_eq!(
+            s.ler_texto(Raiz::Hkcu, &l.chave, &l.valor).unwrap(),
+            Some("A=7;B=1;".into())
+        );
+    }
+
+    #[test]
+    fn exe_estranho_nao_entra_na_chave() {
+        for exe in [r"..\x.exe", "a/b.exe", "c:x.exe", "semextensao", ""] {
+            let mut p = Plan::default();
+            p.sistema_por_jogo
+                .insert("J".into(), vec![mudanca("prioridade_cpu", 3)]);
+            assert!(
+                desejados(&p, &catalogo(), &[jogo("J", exe)]).is_empty(),
+                "{exe}"
+            );
+        }
+    }
+
+    #[test]
+    fn registro_real_numa_chave_temporaria() {
+        let chave = format!(r"Software\nv-tuner-teste\{}", std::process::id());
+        let mut s = SistemaReal::new(true);
+        assert_eq!(s.ler_dword(Raiz::Hkcu, &chave, "X").unwrap(), None);
+        s.gravar_dword(Raiz::Hkcu, &chave, "X", 3).unwrap();
+        assert_eq!(s.ler_dword(Raiz::Hkcu, &chave, "X").unwrap(), Some(3));
+        s.gravar_texto(Raiz::Hkcu, &chave, "T", "A=1;").unwrap();
+        assert_eq!(
+            s.ler_texto(Raiz::Hkcu, &chave, "T").unwrap(),
+            Some("A=1;".into())
+        );
+        s.apagar_valor(Raiz::Hkcu, &chave, "X").unwrap();
+        s.apagar_valor(Raiz::Hkcu, &chave, "T").unwrap();
+        s.apagar_chave_vazia(Raiz::Hkcu, &chave).unwrap();
+        assert!(!s.chave_existe(Raiz::Hkcu, &chave));
+        s.apagar_chave_vazia(Raiz::Hkcu, r"Software\nv-tuner-teste")
+            .unwrap();
+    }
+}

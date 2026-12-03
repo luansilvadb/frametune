@@ -33,9 +33,9 @@ pub const BOTAO_DESFAZER: &str = "Desfazer tudo";
 pub const BOTAO_CONFIRMAR_DESFAZER: &str = "Sim, desfazer";
 pub const BOTAO_CANCELAR: &str = "Cancelar";
 pub const BOTAO_ATUALIZAR: &str = "Atualizar";
-pub const CONFIRMAR_DESFAZER: &str = "Tudo o que o FrameTune mudou no driver e na tela (taxa de \
-     atualização e faixa de cor) volta ao valor de antes. Os ajustes ficam desligados até você \
-     clicar em “Voltar a ajustar”.";
+pub const CONFIRMAR_DESFAZER: &str = "Tudo o que o FrameTune mudou no driver, na tela (taxa de \
+     atualização e faixa de cor) e no Windows volta ao valor de antes. Os ajustes ficam \
+     desligados até você clicar em “Voltar a ajustar”.";
 pub const NENHUM_JOGO: &str = "Nenhum jogo encontrado";
 pub const NENHUM_JOGO_DETALHE: &str = "Os ajustes do driver valem mesmo assim para qualquer jogo.";
 

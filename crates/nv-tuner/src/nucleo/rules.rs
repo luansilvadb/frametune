@@ -517,6 +517,12 @@ pub enum ErroRegra {
         regra: String,
         mensagem: String,
     },
+    /// Ajuste do Windows em regra de escopo errado.
+    EscopoInvalido {
+        regra: String,
+        setting: String,
+        esperado: &'static str,
+    },
 }
 
 impl fmt::Display for ErroRegra {
@@ -569,6 +575,14 @@ impl fmt::Display for ErroRegra {
                 f,
                 "regra \"{regra}\": \"{setting}\" é governada pela preferência {preferencias}; \
                  a regra precisa ser condicionada a ela em `quando`"
+            ),
+            Self::EscopoInvalido {
+                regra,
+                setting,
+                esperado,
+            } => write!(
+                f,
+                "regra \"{regra}\": o ajuste do Windows \"{setting}\" só vale em regras com escopo = \"{esperado}\""
             ),
             Self::MotivoInvalido { regra, mensagem } => {
                 write!(
@@ -756,6 +770,22 @@ fn validar(
             });
             continue;
         };
+        // Ajuste do Windows: por jogo só em regra por jogo, global só em
+        // regra global.
+        if let Some(reg) = &def.registro {
+            let esperado = if reg.por_jogo {
+                Escopo::PorJogo
+            } else {
+                Escopo::Global
+            };
+            if r.escopo != esperado {
+                erros.push(ErroRegra::EscopoInvalido {
+                    regra: id.clone(),
+                    setting: setting.clone(),
+                    esperado: if reg.por_jogo { "por_jogo" } else { "global" },
+                });
+            }
+        }
         if !def.governada_por.is_empty() && !def.governada_por.iter().any(|p| q.condiciona(*p)) {
             let preferencias = def
                 .governada_por

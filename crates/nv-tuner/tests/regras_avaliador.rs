@@ -73,11 +73,27 @@ fn competitivo(id: &str) -> GameFacts {
     }
 }
 
+/// Regras de `regras/base.toml`. Uma promoção do `nvt-medir auto` acrescenta
+/// o id aqui (e um teste dela); um rejulgamento que tira a regra, tira daqui.
+const ESPERADAS: &[&str] = &[
+    "baseline-baixa-latencia-ultra",
+    "baseline-filtragem-pela-aplicacao",
+    "baseline-indicadores-desligados",
+    "baseline-shader-cache",
+    "dlss-cnn-sem-fp8",
+    "dlss-recomendado-com-fp8",
+    "energia-desempenho-maximo-por-jogo",
+    "filtragem-alto-desempenho",
+    "sync-desligado",
+];
+
 #[test]
 fn carrega_regras_reais() {
     let r = regras();
+    let mut ids: Vec<&str> = r.regras.iter().map(|r| r.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ESPERADAS);
     // Só regras estáveis: o app não tem aceite de experimentais.
-    assert_eq!(r.regras.len(), 9);
     assert!(r.regras.iter().all(|r| r.status == Status::Estavel));
     assert!(r.catalogo.len() >= 21);
     let ids = r.catalogo.ids_permitidos();

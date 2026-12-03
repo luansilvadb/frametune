@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use nvt_drs::NvApi;
 
+use crate::motor::sistema::{self, AjusteSistema, SistemaReal};
 use crate::motor::tela::{self, Tela, TelaReal};
 use crate::motor::varredura::{self, Varredura};
 use crate::motor::{self, Diff, DrsReal, Estado, Resultado};
@@ -68,6 +69,8 @@ pub struct Painel {
     pub pendentes: usize,
     /// Ajustes de tela pendentes, já descritos.
     pub tela: Vec<String>,
+    /// Ajustes do Windows pendentes (e os que voltam ao original), descritos.
+    pub sistema: Vec<String>,
     pub jogos: Vec<JogoPainel>,
     /// Jogos abertos agora.
     pub abertos: Vec<String>,
@@ -125,6 +128,27 @@ impl App {
         {
             Ok(diff) => {
                 preencher(&mut p, &diff);
+                match sistema::planejar(
+                    &SistemaReal::new(true),
+                    &diff.plano,
+                    &self.regras.catalogo,
+                    &diff.jogos,
+                    &self.estado,
+                ) {
+                    Ok((ajustes, reverter)) => {
+                        p.sistema = ajustes
+                            .iter()
+                            .map(AjusteSistema::descricao)
+                            .chain(
+                                reverter
+                                    .iter()
+                                    .map(|o| format!("{}: volta ao original", o.local.descricao())),
+                            )
+                            .collect();
+                        p.pendentes += p.sistema.len();
+                    }
+                    Err(e) => p.avisos.push(format!("ajustes do Windows: {e}")),
+                }
                 for j in &mut p.jogos {
                     j.icone = v
                         .jogos
@@ -153,14 +177,15 @@ impl App {
         f(&mut d).map_err(Recusa::Outro)
     }
 
-    /// Aplica o plano do driver e o da tela. Desligado ou com jogo aberto,
-    /// não grava nada.
+    /// Aplica o plano do driver, o da tela e os ajustes do Windows. Desligado
+    /// ou com jogo aberto, não grava nada.
     pub fn aplicar(&mut self) -> Result<Resultado, Recusa> {
         self.aplicar_com(true)
     }
 
-    /// `com_tela = false`: só o driver (tarefa do logon, fora da sessão do usuário).
-    fn aplicar_com(&mut self, com_tela: bool) -> Result<Resultado, Recusa> {
+    /// `sessao_usuario = false` (tarefa do logon, como SYSTEM): driver e
+    /// ajustes do Windows em HKLM; a tela e o HKCU ficam para a janela.
+    fn aplicar_com(&mut self, sessao_usuario: bool) -> Result<Resultado, Recusa> {
         if !self.estado.ligado {
             return Err(Recusa::Desligado);
         }
@@ -173,11 +198,21 @@ impl App {
         let diff = motor::planejar(&d, &self.regras, &self.base, &self.estado, &v.jogos)
             .map_err(Recusa::Driver)?;
         let mut tela_real = TelaReal::new(&api);
-        let tela_pendente = com_tela
+        let tela_pendente = sessao_usuario
             && tela_real
                 .ler()
                 .is_some_and(|l| !tela::planejar(&l).is_empty());
-        if diff.vazio() && !tela_pendente {
+        let mut sis = SistemaReal::new(sessao_usuario);
+        let (ajustes, reverter) = sistema::planejar(
+            &sis,
+            &diff.plano,
+            &self.regras.catalogo,
+            &diff.jogos,
+            &self.estado,
+        )
+        .map_err(Recusa::Outro)?;
+        let sistema_pendente = !ajustes.is_empty() || !reverter.is_empty();
+        if diff.vazio() && !tela_pendente && !sistema_pendente {
             return Ok(Resultado::default());
         }
         self.conferir_jogos(&v)?;
@@ -198,6 +233,13 @@ impl App {
                 .map_err(Recusa::Outro)?;
             r.somar(t);
         }
+        if sistema_pendente {
+            let s = sistema::aplicar(&mut sis, &mut self.estado, &ajustes, &reverter, |e| {
+                e.salvar(&caminho)
+            })
+            .map_err(Recusa::Outro)?;
+            r.somar(s);
+        }
         Ok(r)
     }
 
@@ -216,6 +258,11 @@ impl App {
         })
         .map_err(Recusa::Outro)?;
         r.somar(t);
+        let s = sistema::desfazer(&mut SistemaReal::new(true), &mut self.estado, |e| {
+            e.salvar(&caminho)
+        })
+        .map_err(Recusa::Outro)?;
+        r.somar(s);
         Ok(r)
     }
 
@@ -337,6 +384,9 @@ pub fn mostrar_plano() -> i32 {
     }
     for t in &p.tela {
         println!("- tela: {t}");
+    }
+    for s in &p.sistema {
+        println!("- Windows: {s}");
     }
     for a in &p.avisos {
         println!("aviso: {a}");
