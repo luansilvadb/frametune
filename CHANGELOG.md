@@ -5,6 +5,9 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+- O nv-tuner abre sozinho ao terminar de instalar, atualizar ou reparar, sem pedir permissão ao Windows de novo.
+- Se uma atualização falhar ou for cancelada, a versão anterior abre de novo.
+
 ## [0.10.2] - 2026-12-03
 
 - Só a lista de jogos rola, com status, Limite de FPS e busca sempre visíveis.

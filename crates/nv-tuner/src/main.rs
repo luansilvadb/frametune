@@ -3,6 +3,12 @@
 //! - sem argumentos: abre a janela (pede administrador se precisar);
 //! - `--aplicar`: aplica sem janela e sai (tarefa agendada no logon);
 //! - `--plano`: só lê e mostra o que seria aplicado (não grava nada).
+//!
+//! Internos (não documentados no uso):
+//! - `--abrir-para <SID>`: chamado pelo MSI no fim da instalação; abre o app
+//!   na sessão desse usuário sem um segundo UAC;
+//! - `--instalar <msi> <exe>`: cópia de espera da atualização; roda o MSI e
+//!   reabre `exe` se a instalação não terminar bem.
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
@@ -25,6 +31,13 @@ fn main() {
         }
         ["--aplicar"] => std::process::exit(nv_tuner::app::aplicar_sem_janela()),
         ["--plano"] => std::process::exit(nv_tuner::app::mostrar_plano()),
+        ["--abrir-para", sid] => nv_tuner::atualizacao::abrir::abrir_para(sid),
+        ["--instalar", msi, exe] => {
+            if let Err(e) = nv_tuner::atualizacao::instalar_e_esperar(msi.as_ref(), exe.as_ref()) {
+                eprintln!("nv-tuner: {e}");
+                std::process::exit(1);
+            }
+        }
         _ => {
             eprintln!("uso: nv-tuner [--aplicar | --plano]");
             std::process::exit(2);

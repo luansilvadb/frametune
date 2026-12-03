@@ -1,7 +1,9 @@
 //! Atualização ao abrir o app: consulta o manifesto assinado da release
 //! Latest no GitHub, baixa o MSI, confere tamanho e SHA-256 e chama o
-//! `msiexec`. Nada roda em segundo plano.
+//! `msiexec` por uma cópia de espera do executável (ver [`abrir`]).
+//! Nada roda em segundo plano.
 
+pub mod abrir;
 pub(crate) mod http;
 
 use std::fs;
@@ -57,19 +59,29 @@ fn pasta() -> PathBuf {
 
 /// Baixa e confere o MSI e inicia a instalação. Quem chama deve fechar o
 /// app logo depois, para o instalador poder trocar o executável.
+///
+/// O `msiexec` é chamado por uma cópia deste executável na pasta dos
+/// downloads (fora da pasta do programa, para não segurar o arquivo), que
+/// espera o fim e reabre esta versão se a instalação falhar ou for cancelada.
 pub fn instalar(m: &Manifesto) -> Result<(), String> {
     let rede = cliente()?;
-    let msi = baixar(&rede, m, &pasta())?;
-    let msiexec =
-        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
-            .join(r"System32\msiexec.exe");
-    std::process::Command::new(msiexec)
-        .arg("/i")
+    let pasta = pasta();
+    let msi = baixar(&rede, m, &pasta)?;
+    let exe = std::env::current_exe().map_err(|e| format!("executável atual: {e}"))?;
+    let espera = abrir::caminho_espera(&pasta);
+    fs::copy(&exe, &espera).map_err(|e| format!("cópia de espera: {e}"))?;
+    std::process::Command::new(&espera)
+        .arg("--instalar")
         .arg(&msi)
-        .args(["/passive", "/norestart"])
+        .arg(&exe)
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("iniciar o instalador: {e}"))
+}
+
+/// Modo `--instalar` da cópia de espera.
+pub fn instalar_e_esperar(msi: &Path, exe: &Path) -> Result<(), String> {
+    abrir::instalar_e_esperar(msi, exe, &pasta())
 }
 
 fn baixar(rede: &impl Rede, m: &Manifesto, pasta: &Path) -> Result<PathBuf, String> {
