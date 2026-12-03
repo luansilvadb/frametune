@@ -281,6 +281,11 @@ pub fn tela_pendente(n: usize) -> String {
 }
 
 /// Texto da faixa de atualização.
+/// Versão deste executável, discreta na barra de título.
+pub fn versao_app() -> String {
+    format!("v{}", env!("CARGO_PKG_VERSION"))
+}
+
 pub fn versao_disponivel(versao: &str) -> String {
     format!("A versão {versao} do nv-tuner está pronta para instalar.")
 }

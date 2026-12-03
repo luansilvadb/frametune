@@ -5,6 +5,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+- A versão do app aparece na barra de título.
+
 ## [0.10.3] - 2026-12-03
 
 - O nv-tuner abre sozinho ao terminar de instalar, atualizar ou reparar.

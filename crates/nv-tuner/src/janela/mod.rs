@@ -316,7 +316,8 @@ impl Janela {
             h_flex()
                 .gap(px(10.))
                 .child(img(self.logo.clone()).size(px(16.)))
-                .child(legenda(t::TITULO_JANELA, tema::TEXTO_SECUNDARIO)),
+                .child(legenda(t::TITULO_JANELA, tema::TEXTO_SECUNDARIO))
+                .child(legenda(t::versao_app(), tema::TEXTO_TERCIARIO).ml(px(-4.))),
         )
     }
 
