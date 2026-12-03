@@ -5,7 +5,9 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
-- Só a lista de jogos rola. O status, o Limite de FPS e a busca ficam sempre à vista.
+## [0.10.2] - 2026-12-03
+
+- Só a lista de jogos rola, com status, Limite de FPS e busca sempre visíveis.
 
 ## [0.10.1] - 2026-12-03
 
@@ -157,6 +159,7 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.10.1...HEAD
+[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.2
 [0.10.1]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.1
 [0.10.0]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.0
