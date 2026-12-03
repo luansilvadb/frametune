@@ -28,6 +28,9 @@ use tema::cor;
 use textos::{self as t, Mensagem, Tom, Veredito};
 use trabalho::{Comando, Evento};
 
+/// Título da janela, que `instancia` usa para achá-la.
+pub use textos::TITULO_JANELA;
+
 /// Logo da barra de título: o "n" simplificado (16 px lógicos), em 32 px
 /// para ficar nítido até 200% de escala.
 const LOGO: &[u8] = include_bytes!("../../../../assets/png/nv-tuner-pequeno-32.png");

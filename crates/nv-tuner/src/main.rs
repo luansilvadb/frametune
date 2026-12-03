@@ -13,12 +13,19 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod elevacao;
+mod instancia;
 mod janela;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
+            // Já aberta: traz a janela para frente em vez de abrir outra
+            // (e antes do UAC, para não pedir confirmação à toa).
+            if instancia::ja_aberta() {
+                instancia::focar_existente();
+                return;
+            }
             if !elevacao::administrador() {
                 // Reabre como administrador (pede confirmação do Windows) e sai.
                 if let Err(e) = elevacao::reabrir_como_administrador() {
@@ -27,6 +34,12 @@ fn main() {
                 }
                 return;
             }
+            // Duas aberturas quase juntas passam pela checagem acima: a
+            // segunda perde aqui e só foca a primeira.
+            let Some(_trava) = instancia::travar() else {
+                instancia::focar_existente();
+                return;
+            };
             janela::abrir();
         }
         ["--aplicar"] => std::process::exit(nv_tuner::app::aplicar_sem_janela()),
