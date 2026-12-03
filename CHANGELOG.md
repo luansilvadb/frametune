@@ -5,6 +5,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.12.0] - 2026-12-03
+
 - O Desfazer tudo também volta ajustes do Windows que o app vier a aplicar.
 - Regras novas podem ajustar o Windows, além do driver e da tela.
 - Medição dos candidatos mais rápida e com critério mais rígido.
@@ -188,7 +190,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.11.2...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.12.0
 [0.11.2]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.2
 [0.11.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.1
 [0.11.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.0
