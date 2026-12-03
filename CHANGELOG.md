@@ -5,8 +5,10 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
-- Jogos da Steam que antes sumiam da lista, como Where Winds Meet, passam a aparecer: o executável vem das configurações de lançamento da Steam.
-- Versões de avaliação (como `NFS16_trial.exe`) não são mais escolhidas no lugar do jogo completo.
+## [0.10.1] - 2026-12-03
+
+- Jogos da Steam com executável fora do padrão, como Where Winds Meet, aparecem na lista.
+- A versão de avaliação de um jogo não é mais escolhida no lugar do jogo completo.
 
 ## [0.10.0] - 2026-12-02
 
@@ -153,5 +155,6 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.10.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.1
 [0.10.0]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.0
