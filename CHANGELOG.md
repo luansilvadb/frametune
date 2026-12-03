@@ -5,6 +5,10 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.11.2] - 2026-12-03
+
+- Abrir o app de novo traz a janela aberta em vez de abrir outra.
+
 ## [0.11.1] - 2026-12-03
 
 - O app busca atualizações no repositório novo, luansilvadb/frametune.
@@ -179,7 +183,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.11.1...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.2
 [0.11.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.1
 [0.11.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.0
 [0.10.4]: https://github.com/luansilvadb/frametune/releases/tag/v0.10.4
