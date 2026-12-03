@@ -49,6 +49,7 @@ pub fn abrir() {
                 title: Some(t::TITULO_JANELA.into()),
                 ..TitleBar::title_bar_options()
             }),
+            window_min_size: Some(size(px(tema::LARGURA_MINIMA), px(tema::ALTURA_MINIMA))),
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(opcoes, cx, |window, cx| {
@@ -73,6 +74,9 @@ struct Janela {
     icones: HashMap<String, Arc<Image>>,
     /// Última altura pedida à janela, para não repetir o pedido.
     altura_pedida: Rc<Cell<f32>>,
+    /// Altura da parte fixa (tudo acima da lista de jogos), medida a cada
+    /// quadro antes da lista, para o medidor somar as duas.
+    altura_fixa: Rc<Cell<f32>>,
     /// Campo de busca da lista de jogos.
     busca: Entity<InputState>,
     _assinaturas: Vec<Subscription>,
@@ -101,6 +105,7 @@ impl Janela {
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO.to_vec())),
             icones: HashMap::new(),
             altura_pedida: Rc::new(Cell::new(0.)),
+            altura_fixa: Rc::new(Cell::new(0.)),
         }
     }
 
@@ -755,7 +760,9 @@ impl Janela {
         cartao().overflow_hidden().child(linha).children(dicas)
     }
 
-    fn jogos(&self, cx: &mut Context<Self>) -> Option<Div> {
+    /// Seção de jogos em duas partes: o cabeçalho (rótulo, contagem e busca),
+    /// que fica parado, e a lista, a única parte da janela que rola.
+    fn jogos(&self, cx: &mut Context<Self>) -> Option<(Div, Div)> {
         let p = self.painel.as_ref()?;
         if p.erro_driver.is_some() {
             return None;
@@ -806,36 +813,29 @@ impl Janela {
                     .rounded(px(tema::RAIO)),
             )
         });
-        Some(
-            v_flex()
-                .gap(px(tema::VAO_GRUPO))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(tema::ESP_4))
-                        .pb(px(tema::ESP_2))
-                        .pl(px(2.))
-                        .child(
-                            h_flex()
-                                .items_baseline()
-                                .gap(px(tema::ESP_2))
-                                .flex_shrink_0()
-                                .child(div().font_semibold().child(t::ROTULO_JOGOS))
-                                .child(legenda(
-                                    t::contagem_jogos(
-                                        p.jogos.len(),
-                                        achados,
-                                        !busca.trim().is_empty(),
-                                    ),
-                                    tema::TEXTO_TERCIARIO,
-                                )),
-                        )
-                        .children(campo),
-                )
-                .children(vazio)
-                .children(sem_resultado)
-                .children(linhas),
-        )
+        let cabecalho = h_flex()
+            .items_center()
+            .gap(px(tema::ESP_4))
+            .pb(px(tema::ESP_2))
+            .pl(px(2.))
+            .child(
+                h_flex()
+                    .items_baseline()
+                    .gap(px(tema::ESP_2))
+                    .flex_shrink_0()
+                    .child(div().font_semibold().child(t::ROTULO_JOGOS))
+                    .child(legenda(
+                        t::contagem_jogos(p.jogos.len(), achados, !busca.trim().is_empty()),
+                        tema::TEXTO_TERCIARIO,
+                    )),
+            )
+            .children(campo);
+        let lista = v_flex()
+            .gap(px(tema::VAO_GRUPO))
+            .children(vazio)
+            .children(sem_resultado)
+            .children(linhas);
+        Some((cabecalho, lista))
     }
 
     /// Caixa de diálogo do Desfazer tudo, sobre um véu.
@@ -923,8 +923,23 @@ impl Janela {
 
     /// Mede o conteúdo e ajusta a altura da janela a ele (no próximo
     /// quadro), sem passar da borda de baixo da tela.
+    /// Mede a parte fixa e guarda a altura para o `medidor`.
+    fn medidor_fixo(&self) -> impl IntoElement {
+        let fixa = self.altura_fixa.clone();
+        canvas(
+            move |limites, _, _| fixa.set(f32::from(limites.size.height)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// Ajusta a altura da janela ao conteúdo: parte fixa + lista inteira.
+    /// Fica dentro do conteúdo da lista, que tem a altura natural dela, não
+    /// a da área visível.
     fn medidor(&self, buscando: bool) -> impl IntoElement {
         let pedida = self.altura_pedida.clone();
+        let fixa = self.altura_fixa.clone();
         // Durante a busca a altura fica parada: a janela não encolhe a cada letra.
         let pronto = self.painel.is_some() && !buscando;
         canvas(
@@ -932,7 +947,7 @@ impl Janela {
                 if !pronto || window.is_maximized() || window.is_fullscreen() {
                     return;
                 }
-                let mut alvo = f32::from(limites.size.height) + tema::ALTURA_BARRA;
+                let mut alvo = fixa.get() + f32::from(limites.size.height) + tema::ALTURA_BARRA;
                 if let Some(tela) = window.display(cx) {
                     let t = tela.bounds();
                     let topo = f32::from(window.bounds().origin.y - t.origin.y);
@@ -960,18 +975,29 @@ impl Render for Janela {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tema_global = cx.theme().clone();
         let buscando = !self.busca.read(cx).value().trim().is_empty();
-        let conteudo = v_flex()
+        let (cabecalho, lista) = self.jogos(cx).unzip();
+        // Parte fixa: nunca rola. Quando há lista, o vão até ela é o de um
+        // grupo, como entre o cabeçalho e os cartões.
+        let fixa = v_flex()
             .relative()
             .w_full()
+            .flex_shrink_0()
             .gap(px(tema::ESP_6))
             .px(px(tema::ESP_9))
             .pt(px(tema::ESP_4))
-            .pb(px(tema::ESP_6 + tema::ESP_2))
+            .when(lista.is_some(), |d| d.pb(px(tema::VAO_GRUPO)))
             .children(self.faixa_atualizacao(cx))
             .child(self.status(cx))
             .children(self.esqueleto())
             .children(self.ajustes(cx))
-            .children(self.jogos(cx))
+            .children(cabecalho)
+            .child(self.medidor_fixo());
+        let jogos = div()
+            .relative()
+            .w_full()
+            .px(px(tema::ESP_9))
+            .pb(px(tema::ESP_6 + tema::ESP_2))
+            .children(lista)
             .child(self.medidor(buscando));
         div()
             .relative()
@@ -992,13 +1018,14 @@ impl Render for Janela {
             .text_size(px(tema::TAM_CORPO))
             .line_height(px(20.))
             .child(self.barra())
+            .child(fixa)
             .child(
                 div()
-                    .id("conteudo")
+                    .id("jogos")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .child(conteudo),
+                    .child(jogos),
             )
             .children(self.dialogo(cx))
     }

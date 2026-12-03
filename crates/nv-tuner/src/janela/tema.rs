@@ -119,8 +119,11 @@ pub const ALTURA_LINHA: f32 = 64.;
 pub const LARGURA_JANELA: f32 = 860.;
 /// Altura inicial; depois a janela se ajusta ao conteúdo.
 pub const ALTURA_JANELA: f32 = 760.;
-/// Menor altura que a janela assume ao se ajustar.
-pub const ALTURA_MINIMA: f32 = 240.;
+/// Menor altura da janela, ao se ajustar ou ao ser encolhida à mão: cabe a
+/// parte fixa (status, ajustes, busca) e uns dois jogos da lista.
+pub const ALTURA_MINIMA: f32 = 540.;
+/// Menor largura da janela: cabem o seletor de FPS e o campo de busca.
+pub const LARGURA_MINIMA: f32 = 640.;
 
 /// Cor GPUI a partir de 0xRRGGBB.
 pub fn cor(c: u32) -> Hsla {

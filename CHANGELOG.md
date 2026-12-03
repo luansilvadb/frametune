@@ -5,6 +5,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+- Só a lista de jogos rola. O status, o Limite de FPS e a busca ficam sempre à vista.
+
 ## [0.10.1] - 2026-12-03
 
 - Jogos da Steam com executável fora do padrão, como Where Winds Meet, aparecem na lista.
