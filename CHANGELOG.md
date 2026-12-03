@@ -5,6 +5,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.10.4] - 2026-12-03
+
 - A versão do app aparece na barra de título.
 
 ## [0.10.3] - 2026-12-03
@@ -166,7 +168,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.10.3...HEAD
+[Não lançado]: https://github.com/luansilvadb/nv-tuner/compare/v0.10.4...HEAD
+[0.10.4]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.4
 [0.10.3]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.3
 [0.10.2]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.2
 [0.10.1]: https://github.com/luansilvadb/nv-tuner/releases/tag/v0.10.1
