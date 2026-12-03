@@ -5,6 +5,12 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.11.1] - 2026-12-03
+
+- O app busca atualizações no repositório novo, luansilvadb/frametune.
+- A release traz também o instalador com o nome FrameTune.
+- O aviso do instalador descreve a tarefa agendada no lugar de um serviço.
+
 ## [0.11.0] - 2026-12-03
 
 - O app agora se chama FrameTune.
@@ -173,7 +179,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.11.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.1
 [0.11.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.0
 [0.10.4]: https://github.com/luansilvadb/frametune/releases/tag/v0.10.4
 [0.10.3]: https://github.com/luansilvadb/frametune/releases/tag/v0.10.3
