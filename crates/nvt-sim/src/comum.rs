@@ -34,18 +34,25 @@ const CPU: Carga = Carga {
     lotes: Some(LOTES_CPU),
 };
 
-/// Carga no instante `t`. Fases, cada uma um quarto da duração:
+/// Carga no instante `t`, num ciclo de `ciclo` segundos que se repete. Fases,
+/// cada uma um quarto do ciclo:
 /// 1. pesada e estável (GPU);
 /// 2. leve e estável (FPS alto, fila de frames em evidência);
 /// 3. presa na CPU (muitas draw calls pequenas: custo do driver);
-/// 4. alternando pesada/leve a cada segundo (clocks e energia).
-pub fn carga(t: f32, duracao: f32) -> Carga {
-    match (t / duracao * 4.0) as u32 {
+/// 4. alternando pesada/leve (clocks e energia), a cada segundo ou a cada
+///    oitavo do ciclo, o que for menor.
+///
+/// Com o ciclo igual à duração da sessão, cada fase ocupa um quarto dela.
+pub fn carga(t: f32, ciclo: f32) -> Carga {
+    let ciclo = ciclo.max(0.1);
+    let dentro = t.rem_euclid(ciclo);
+    match ((dentro / ciclo * 4.0) as u32).min(3) {
         0 => PESADA,
         1 => LEVE,
         2 => CPU,
         _ => {
-            if (t as u32) % 2 == 0 {
+            let troca = (ciclo / 8.0).min(1.0);
+            if ((t / troca) as u32) % 2 == 0 {
                 PESADA
             } else {
                 LEVE
@@ -53,6 +60,10 @@ pub fn carga(t: f32, duracao: f32) -> Carga {
         }
     }
 }
+
+/// Carga do aquecimento antes do t0: a mais pesada, para levar clocks e
+/// temperatura ao regime da medição.
+pub const AQUECIMENTO: Carga = PESADA;
 
 /// Lotes de um quadro: `(primeira instância, quantidade, variante)`.
 pub fn lotes(c: Carga, variantes: u32) -> impl Iterator<Item = (u32, u32, usize)> {
@@ -254,6 +265,29 @@ mod testes {
         assert_eq!(carga(35.0, 60.0), CPU);
         assert_eq!(carga(46.5, 60.0), PESADA);
         assert_eq!(carga(47.5, 60.0), LEVE);
+    }
+
+    #[test]
+    fn fases_em_ciclo_curto() {
+        // Ciclo de 6 s: 1,5 s por fase, alternância a cada 0,75 s.
+        for volta in [0.0, 6.0, 12.0] {
+            assert_eq!(carga(volta + 0.5, 6.0), PESADA);
+            assert_eq!(carga(volta + 2.0, 6.0), LEVE);
+            assert_eq!(carga(volta + 3.5, 6.0), CPU);
+            assert_eq!(carga(volta + 4.6, 6.0), PESADA);
+            assert_eq!(carga(volta + 5.5, 6.0), LEVE);
+        }
+        // Cada fase ocupa a mesma fração de dois ciclos inteiros.
+        let passos = 12_000;
+        let conta = |c: Carga| {
+            (0..passos)
+                .filter(|i| carga(*i as f32 * 12.0 / passos as f32, 6.0) == c)
+                .count() as f64
+                / passos as f64
+        };
+        assert!((conta(CPU) - 0.25).abs() < 0.01);
+        assert!((conta(LEVE) - 0.375).abs() < 0.01);
+        assert!((conta(PESADA) - 0.375).abs() < 0.01);
     }
 
     #[test]

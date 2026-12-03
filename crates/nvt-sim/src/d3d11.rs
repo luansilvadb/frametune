@@ -10,8 +10,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::{
     DXGI_FEATURE_PRESENT_ALLOW_TEARING, DXGI_PRESENT_ALLOW_TEARING, DXGI_SCALING_STRETCH,
-    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, DXGI_SWAP_EFFECT_FLIP_DISCARD,
-    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGIFactory5, IDXGISwapChain1,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, DXGI_SWAP_EFFECT_DISCARD,
+    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
+    IDXGIFactory5, IDXGISwapChain1,
 };
 use windows::core::Interface;
 
@@ -61,7 +62,10 @@ fn buffer_constante(device: &ID3D11Device, tamanho: u32) -> Result<ID3D11Buffer,
 }
 
 impl D3d11 {
-    pub fn novo(hwnd: HWND, largura: u32, altura: u32) -> Result<Self, String> {
+    /// Com `legado`, a swap chain usa o modelo antigo (blt, `DISCARD`, um
+    /// buffer, sem tearing), como um jogo DX11 antigo em janela ou sem borda:
+    /// é o caso em que as otimizações do Windows para jogos em janela agem.
+    pub fn novo(hwnd: HWND, largura: u32, altura: u32, legado: bool) -> Result<Self, String> {
         // SAFETY: chamadas D3D11/DXGI com descrições preenchidas aqui e
         // interfaces vivas durante a chamada.
         unsafe {
@@ -86,16 +90,17 @@ impl D3d11 {
                 .and_then(|d| d.GetAdapter())
                 .and_then(|a| a.GetParent())
                 .map_err(erro("fábrica DXGI"))?;
-            let tearing = fabrica.cast::<IDXGIFactory5>().is_ok_and(|f5| {
-                let mut permitido = windows::Win32::Foundation::BOOL(0);
-                f5.CheckFeatureSupport(
-                    DXGI_FEATURE_PRESENT_ALLOW_TEARING,
-                    &mut permitido as *mut _ as *mut _,
-                    std::mem::size_of_val(&permitido) as u32,
-                )
-                .is_ok()
-                    && permitido.as_bool()
-            });
+            let tearing = !legado
+                && fabrica.cast::<IDXGIFactory5>().is_ok_and(|f5| {
+                    let mut permitido = windows::Win32::Foundation::BOOL(0);
+                    f5.CheckFeatureSupport(
+                        DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                        &mut permitido as *mut _ as *mut _,
+                        std::mem::size_of_val(&permitido) as u32,
+                    )
+                    .is_ok()
+                        && permitido.as_bool()
+                });
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: largura,
                 Height: altura,
@@ -105,9 +110,13 @@ impl D3d11 {
                     Quality: 0,
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
+                BufferCount: if legado { 1 } else { 2 },
                 Scaling: DXGI_SCALING_STRETCH,
-                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                SwapEffect: if legado {
+                    DXGI_SWAP_EFFECT_DISCARD
+                } else {
+                    DXGI_SWAP_EFFECT_FLIP_DISCARD
+                },
                 Flags: if tearing {
                     DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 as u32
                 } else {
