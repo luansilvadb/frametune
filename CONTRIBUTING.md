@@ -18,8 +18,10 @@ Resumo:
    variação entre sessões), informando GPU, driver e jogo ou cena, ou fonte
    oficial. A execução automática no simulador (`cargo run -p nvt-medir --
    auto`, veja [`regras/candidatos-atlas.md`](regras/candidatos-atlas.md))
-   conta como medição: 3 sessões ou mais de cada lado e faixas sem
-   sobreposição. Opinião ou “dica de fórum” não basta.
+   conta como medição: teste U exato com 4 sessões ou mais de cada lado e a
+   melhora confirmada em sessões novas (critério em
+   [`regras/candidatos-drs.md`](regras/candidatos-drs.md#critério)). Opinião
+   ou “dica de fórum” não basta.
 3. **Só regra confirmada entra.** O app aplica só regras `estavel`: uma regra
    nova só é aceita com medição em pelo menos uma GPU da arquitetura alvo e
    sem regressão de estabilidade (prioridade: estabilidade > latência > FPS).
@@ -39,7 +41,7 @@ O app é um executável só, `nv-tuner.exe`:
 |---|---|
 | `nucleo` | Settings, regras, preferências e avaliador |
 | `deteccao` | GPU e jogos instalados, só leitura |
-| `motor` | Plano, gravação conferida e Desfazer tudo |
+| `motor` | Plano, gravação conferida (driver, tela e ajustes do Windows) e Desfazer tudo |
 | `atualizacao` | Atualização assinada, conferida ao abrir |
 | `app` | Junta tudo para a janela e o `--aplicar` |
 | `janela` | Interface em GPUI |

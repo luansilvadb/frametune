@@ -34,36 +34,53 @@ Tudo roda sem ninguém, com o simulador `nvt-sim`: uma cena 3D sempre igual
 em DirectX 11, DirectX 12 e Vulkan, em tela cheia, sem limite de FPS e sem
 V-Sync, com fase pesada, leve, presa na CPU e alternada (clocks); veja
 [`candidatos-drs.md`](candidatos-drs.md#simulador). Num terminal de administrador, na
-raiz do repositório, com o PresentMon em `local/presentmon/` e o nv-tuner
-**ligado** (a base é o nv-tuner aplicado):
+raiz do repositório, com o PresentMon em `local/presentmon/` e o FrameTune
+**ligado e fechado** (a base é o FrameTune aplicado):
 
 ```powershell
-cargo run --release -p nvt-medir -- auto                      # todos, nas 3 APIs
-cargo run --release -p nvt-medir -- auto energia-global --rodadas 5 --apis dx11
+cargo run --release -p nvt-medir -- auto --plano       # agenda e tempo estimado, sem medir
+cargo run --release -p nvt-medir -- auto               # novos, rejulgamentos e regressão
+cargo run --release -p nvt-medir -- auto --tudo        # também os já descartados
+cargo run --release -p nvt-medir -- auto --regressao   # só a base (depois de um driver novo)
+cargo run --release -p nvt-medir -- checar             # uma sessão curta de cada: cada ajuste pegou?
 ```
 
 O que acontece:
 
-1. Confere o nv-tuner ligado e nenhum candidato ativo, e compila o simulador.
-2. Roda uma sessão de aquecimento por API, descartada.
-3. Em cada rodada e em cada API: uma sessão base e uma de cada candidato que
-   vale nela, numa ordem que gira a cada rodada (a base sai no início, no
-   meio e no fim). O candidato volta ao original logo depois, mesmo se a
-   sessão der erro.
-4. Grava tudo em `local/medicao/execucoes/<data-hora>/<api>/` (CSVs), com
-   `meta.json` (commit, driver, GPU) e `relatorio.txt` na pasta da execução.
-5. Compara cada candidato com a base em cada API, decide pela ordem
-   estabilidade > latência > FPS juntando as APIs, e compara a base de cada
-   API com a da execução anterior.
-   Uma métrica pior com faixas separadas é **regressão**: rode `auto` depois
-   de cada driver novo ou versão nova do nv-tuner.
+1. Confere o FrameTune ligado e fechado e nenhum candidato ativo, compila o
+   simulador e prepara o cenário `jogo` (cópia do exe e perfil de teste).
+2. Aquece: 45 s na primeira API e 10 s nas outras, descartados.
+3. Passadas 1 e 2: em cada estrato (cenário e API), a base e cada candidato
+   uma vez, numa ordem sorteada e invertida na passada seguinte. O candidato
+   volta ao original logo depois, mesmo se a sessão der erro.
+4. Corte: quem em 2 contra 2 já não pode chegar a p ≤ 1/70 em nenhuma
+   métrica sai da agenda.
+5. Passadas 3 e 4: os que sobraram (e sempre a base do cenário `livre`).
+   Passadas 5 a 8: confirmação, só para quem melhorou, com sessões novas.
+6. Grava tudo em `local/medicao/execucoes/<data-hora>/<cenário>/<api>/`, com
+   `meta.json` (commit, driver, GPU, semente), `relatorio.txt` e
+   `promocao.toml`; a decisão de cada candidato vai para
+   `local/medicao/decisoes.json`.
+7. Decide pela ordem estabilidade > latência > FPS juntando as APIs. Um
+   candidato promovido vira regra em `regras/base.toml` (com a evidência da
+   execução), e um rejulgamento confirmado contra a regra a tira; com
+   `regras/` sujo no git, nada é aplicado e fica só o `promocao.toml`.
+8. Compara a base do cenário `livre` com a das execuções anteriores com a
+   mesma cena e a mesma GPU. Uma piora com p ≤ 1/70 e maior que 5 % e que a
+   variação já vista entre execuções é **regressão**: rode `auto` depois de
+   cada driver novo ou versão nova do FrameTune.
 
 Métricas: oscilação quadro a quadro, frametime p99, 1% low, latência
-CPU→tela (média e p99), FPS médio e o tempo de criação dos shaders
-(informativo). Só há veredito com pelo menos 3 sessões de cada lado e faixas
-sem sobreposição; antes disso o relatório diz `Insuficiente`. Com 3 rodadas
-e 60 s por sessão, uma execução completa de todos os candidatos nas três
-APIs leva cerca de 2 horas com a tela ocupada.
+entrada→tela e CPU→tela (média e p99), FPS médio e o tempo de criação dos
+shaders (informativo). O critério (teste U exato, confirmação em sessões
+novas) está em [`candidatos-drs.md`](candidatos-drs.md#critério).
+
+Desde a cena 3, o `auto` roda em passadas de sessões curtas (12 s medidos),
+corta depois da segunda passada quem já não pode melhorar nada e só
+confirma quem melhorou. Sem nomes, mede os candidatos novos, os
+rejulgamentos das regras e a regressão; os candidatos já descartados só
+voltam com `--tudo`. `auto --plano` mostra a agenda e a estimativa de tempo
+sem tocar em nada.
 
 O P-State 0 (fora de `auto todos`; só pelo nome) só vale depois de o driver reler o registro: o kit reinicia o
 driver de vídeo (`pnputil /restart-device`) a cada troca, sem reiniciar o PC;

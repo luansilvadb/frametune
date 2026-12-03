@@ -5,6 +5,11 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+- O Desfazer tudo também volta ajustes do Windows que o app vier a aplicar.
+- Regras novas podem ajustar o Windows, além do driver e da tela.
+- Medição dos candidatos mais rápida e com critério mais rígido.
+- A medição avalia a latência da entrada até a tela.
+
 ## [0.11.2] - 2026-12-03
 
 - Abrir o app de novo traz a janela aberta em vez de abrir outra.
