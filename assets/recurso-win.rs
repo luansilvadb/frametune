@@ -50,13 +50,13 @@ BEGIN
   BEGIN
     BLOCK "041604B0"
     BEGIN
-      VALUE "CompanyName", "nv-tuner contributors"
+      VALUE "CompanyName", "FrameTune contributors"
       VALUE "FileDescription", "{descricao}"
       VALUE "FileVersion", "{versao}"
       VALUE "InternalName", "{nome_exe}"
       VALUE "LegalCopyright", "Licença MIT"
       VALUE "OriginalFilename", "{nome_exe}.exe"
-      VALUE "ProductName", "nv-tuner"
+      VALUE "ProductName", "FrameTune"
       VALUE "ProductVersion", "{versao}"
     END
   END

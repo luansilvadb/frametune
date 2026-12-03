@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Instalador MSI do nv-tuner (WiX Toolset 5.0.2, esquema v4).
+  Instalador MSI do FrameTune (WiX Toolset 5.0.2, esquema v4).
 
   Instala um executável só (nv-tuner.exe), a pasta de dados com ACL própria e
   uma tarefa agendada que roda o nv-tuner.exe no modo aplicar (sem janela)
@@ -27,8 +27,8 @@
     UpgradeCode FIXO: nunca alterar. Identifica a "família" do produto para que o
     MajorUpgrade encontre e substitua versões anteriores.
   -->
-  <Package Name="nv-tuner"
-           Manufacturer="nv-tuner contributors"
+  <Package Name="FrameTune"
+           Manufacturer="FrameTune contributors"
            Version="$(Versao)"
            UpgradeCode="A621CF92-2BA5-4F13-B1D8-EB6E6CAFAAB2"
            Language="1046"
@@ -37,8 +37,8 @@
            InstallerVersion="500"
            Compressed="yes">
 
-    <SummaryInformation Description="Instalador do nv-tuner"
-                        Manufacturer="nv-tuner contributors" />
+    <SummaryInformation Description="Instalador do FrameTune"
+                        Manufacturer="FrameTune contributors" />
 
     <!--
       afterInstallInitialize: a remoção da versão antiga entra na transação desta
@@ -129,7 +129,7 @@
       <File Id="NvTunerExe" Source="$(BinDir)\nv-tuner.exe" KeyPath="yes">
         <Shortcut Id="AtalhoMenuIniciar"
                   Directory="ProgramMenuFolder"
-                  Name="nv-tuner"
+                  Name="FrameTune"
                   Description="Otimize as configurações do driver NVIDIA por jogo"
                   WorkingDirectory="INSTALLFOLDER"
                   Icon="nvtuner.ico"
@@ -163,7 +163,7 @@
       </CreateFolder>
     </Component>
 
-    <Feature Id="Principal" Title="nv-tuner" Level="1" AllowAbsent="no">
+    <Feature Id="Principal" Title="FrameTune" Level="1" AllowAbsent="no">
       <ComponentRef Id="CompApp" />
       <ComponentGroupRef Id="Licencas" />
       <ComponentRef Id="CompPastaDados" />

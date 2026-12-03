@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <!-- Logo do nv-tuner (original, MIT): monograma "n" cuja perna direita é um
+  <!-- Logo do FrameTune (original, MIT): monograma "n" cuja perna direita é um
        controle deslizante (cheia até o botão, trilho apagado abaixo), em
        ciano, sobre um quadrado escuro arredondado. Usado de 32 px para cima;
        de 16 a 24 px entra logo-pequeno.svg. -->
-  <title>nv-tuner</title>
+  <title>FrameTune</title>
   <rect x="8" y="8" width="240" height="240" rx="56" fill="#191C22"/>
   <rect x="9.5" y="9.5" width="237" height="237" rx="54.5" fill="none" stroke="#2E3440" stroke-width="3"/>
   <line x1="176.6" y1="144.8" x2="176.6" y2="192.8" stroke="#38C8F0" stroke-opacity="0.35"

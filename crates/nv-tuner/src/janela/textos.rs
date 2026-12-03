@@ -5,7 +5,7 @@ use nv_tuner::app::{Painel, Recusa};
 use nv_tuner::motor::Resultado;
 use nv_tuner::nucleo::Orientacao;
 
-pub const TITULO_JANELA: &str = "nv-tuner";
+pub const TITULO_JANELA: &str = "FrameTune";
 
 pub const SECAO_AJUSTES: &str = "Ajustes do driver";
 pub const ROTULO_LIMITE: &str = "Limite de FPS";
@@ -33,7 +33,7 @@ pub const BOTAO_DESFAZER: &str = "Desfazer tudo";
 pub const BOTAO_CONFIRMAR_DESFAZER: &str = "Sim, desfazer";
 pub const BOTAO_CANCELAR: &str = "Cancelar";
 pub const BOTAO_ATUALIZAR: &str = "Atualizar";
-pub const CONFIRMAR_DESFAZER: &str = "Tudo o que o nv-tuner mudou no driver e na tela (taxa de \
+pub const CONFIRMAR_DESFAZER: &str = "Tudo o que o FrameTune mudou no driver e na tela (taxa de \
      atualização e faixa de cor) volta ao valor de antes. Os ajustes ficam desligados até você \
      clicar em “Voltar a ajustar”.";
 pub const NENHUM_JOGO: &str = "Nenhum jogo encontrado";
@@ -84,17 +84,17 @@ impl Veredito {
         match self {
             Self::Lendo => String::new(),
             Self::SemDriver(_) => {
-                "Instale ou atualize o driver da NVIDIA e abra o nv-tuner de novo.".into()
+                "Instale ou atualize o driver da NVIDIA e abra o FrameTune de novo.".into()
             }
             Self::Desligado => "Nada é mudado no driver até você religar.".into(),
             Self::JogoAberto(_) => {
-                "Com um jogo aberto, o nv-tuner não mexe no driver. Aberto agora:".into()
+                "Com um jogo aberto, o FrameTune não mexe no driver. Aberto agora:".into()
             }
             Self::Pendente(_) => {
                 "O driver ou a tela estão diferentes do recomendado para este PC.".into()
             }
             Self::Otimizado => {
-                "O driver está com os ajustes recomendados. A cada logon o nv-tuner confere de novo."
+                "O driver está com os ajustes recomendados. A cada logon o FrameTune confere de novo."
                     .into()
             }
         }
@@ -287,7 +287,7 @@ pub fn versao_app() -> String {
 }
 
 pub fn versao_disponivel(versao: &str) -> String {
-    format!("A versão {versao} do nv-tuner está pronta para instalar.")
+    format!("A versão {versao} do FrameTune está pronta para instalar.")
 }
 
 /// Detalhe do erro do driver, em legenda.

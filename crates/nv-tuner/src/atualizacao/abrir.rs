@@ -53,7 +53,7 @@ pub fn xml_tarefa(sid: &str, exe: &Path) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Abre o nv-tuner depois de instalar. Temporária.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Abre o FrameTune depois de instalar. Temporária.</Description></RegistrationInfo>
   <Principals>
     <Principal id="Usuario">
       <UserId>{sid}</UserId>

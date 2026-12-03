@@ -1,7 +1,7 @@
-nv-tuner — avisos de terceiros
+FrameTune — avisos de terceiros
 ==============================
 
-O nv-tuner é distribuído sob a licença MIT (arquivo LICENSE). Ele incorpora ou
+O FrameTune é distribuído sob a licença MIT (arquivo LICENSE). Ele incorpora ou
 deriva material dos projetos abaixo, cada um sob a sua própria licença.
 
 Lista a reconferir a cada release com `cargo deny`/`cargo about` (crates Rust
@@ -68,7 +68,7 @@ SOFTWARE.
    (Longbridge) — licença Apache License 2.0
    https://github.com/zed-industries/zed
    https://github.com/longbridge/gpui-component
-   Uso: framework de interface do nv-tuner, ligado estaticamente ao executável.
+   Uso: framework de interface do FrameTune, ligado estaticamente ao executável.
 ------------------------------------------------------------------------------
 
 Copyright 2022-2026 Zed Industries, Inc.

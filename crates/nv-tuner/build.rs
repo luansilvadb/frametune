@@ -4,5 +4,5 @@
 include!("../../assets/recurso-win.rs");
 
 fn main() {
-    embutir_recurso_win("nv-tuner", "nv-tuner");
+    embutir_recurso_win("FrameTune", "nv-tuner");
 }

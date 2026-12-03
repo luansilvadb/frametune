@@ -214,7 +214,7 @@ próxima vez que o app for aberto.
 
 1. **CHANGELOG.** Renomeie `## [Não lançado]` para `## [X.Y.Z] - AAAA-MM-DD`,
    crie um `## [Não lançado]` vazio acima e atualize os links do rodapé.
-   - O título da release é só `nv-tuner vX.Y.Z`, sem resumo.
+   - O título da release é só `FrameTune vX.Y.Z`, sem resumo.
    - Um item por linha (sem quebrar o texto): o GitHub mostra cada quebra de
      linha das notas como quebra de verdade.
    - Redação (vale também para commits):

@@ -33,4 +33,4 @@ $t = $t.Replace('{{NOVIDADES}}', $novidades)
 if ($t -match '\{\{[A-Z_]+\}\}') { throw "Marcador não preenchido no template: $($Matches[0])" }
 
 [IO.File]::WriteAllText($Saida, $t, (New-Object System.Text.UTF8Encoding $false))
-"nv-tuner $Tag"
+"FrameTune $Tag"
