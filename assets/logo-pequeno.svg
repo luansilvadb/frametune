@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-  <!-- Logo do FrameTune para 16 a 24 px: só o "n", sem o controle deslizante,
+  <!-- Logo do FrameTune para 16 a 24 px: só o "F", sem o controle deslizante,
        que nesses tamanhos vira borrão. Mesmas cores de logo.svg. -->
   <title>FrameTune</title>
   <rect x="0.5" y="0.5" width="23" height="23" rx="5.5" fill="#191C22" stroke="#2E3440" stroke-width="1"/>
-  <path d="M6.5 19 V10.5 A5.5 5.5 0 0 1 17.5 10.5 V19" fill="none" stroke="#38C8F0"
+  <path d="M16.5 6 H8 V18 M8 12 H14.5" fill="none" stroke="#38C8F0"
         stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

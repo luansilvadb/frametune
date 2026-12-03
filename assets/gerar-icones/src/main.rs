@@ -1,7 +1,7 @@
 //! Gera, a partir dos SVGs de `assets/`:
 //! - `png/nv-tuner-<N>.png` e `nv-tuner.ico`: `logo.svg` de 32 px para cima,
-//!   `logo-pequeno.svg` (só o "n") de 16 a 24 px;
-//! - `png/nv-tuner-pequeno-32.png`: o "n" em 32 px, para a barra de título
+//!   `logo-pequeno.svg` (só o "F") de 16 a 24 px;
+//! - `png/nv-tuner-pequeno-32.png`: o "F" em 32 px, para a barra de título
 //!   (16 px lógicos, nítido até 200% de escala);
 //! - `wordmark-escuro.svg` e `wordmark-claro.svg`: `wordmark.fonte.svg` com o
 //!   texto convertido em curvas (precisa da Segoe UI, ou seja, do Windows).

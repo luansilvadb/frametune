@@ -8,6 +8,7 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 ## [0.11.0] - 2026-12-03
 
 - O app agora se chama FrameTune.
+- Logo novo, com um F no lugar do n.
 
 ## [0.10.4] - 2026-12-03
 
