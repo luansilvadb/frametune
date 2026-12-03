@@ -1,6 +1,6 @@
 {\rtf1\ansi\ansicpg1252\deff0\nouicompat{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}
 \viewkind4\uc1\pard\sa120\f0\fs18
-{\b nv-tuner \endash  licen\'e7a MIT}\par
+{\b FrameTune \endash  licen\'e7a MIT}\par
 Copyright (c) 2026 FrameTune contributors\par
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\par
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\par
@@ -8,5 +8,5 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 {\b Componentes de terceiros}\par
 NVIDIA NVAPI SDK (MIT), NVIDIA Profile Inspector (MIT) e GPUI/gpui-component (Apache License 2.0). Os textos completos s\'e3o instalados junto do programa em AVISOS-DE-TERCEIROS.txt e Apache-2.0.txt.\par
 {\b Aviso}\par
-O FrameTune instala um servi\'e7o do Windows (conta LocalSystem) que altera o perfil de configura\'e7\'f5es do driver NVIDIA. Uma c\'f3pia do perfil original \'e9 guardada em %ProgramData%\\nv-tuner.\par
+O FrameTune cria uma tarefa agendada que roda a cada logon como SYSTEM (conta LocalSystem) e altera o perfil de configura\'e7\'f5es do driver NVIDIA e a configura\'e7\'e3o da tela (taxa de atualiza\'e7\'e3o e faixa de cor). Os valores originais ficam guardados em %ProgramData%\\nv-tuner, para o Desfazer.\par
 }
