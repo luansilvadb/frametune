@@ -424,3 +424,30 @@ Mesmas execuções da fase D dos ajustes do Windows
 
 Os cinco inalcançáveis do ciclo: estes três aqui e, do Windows,
 `game-mode-off` e `owg-on` (motivo em `candidatos-sistema.md`).
+
+## Varredura do Inspector (ciclo de 04/12)
+
+Toda setting do driver que a NVAPI ou o NVIDIA Profile Inspector conhecem tem
+uma linha com o desfecho no registro
+[`varredura-inspector.md`](varredura-inspector.md), inclusive as ocultas,
+tratadas como as documentadas.
+
+- **Universo:** 744 IDs, a união das listas do SDK da NVAPI e do Inspector
+  (181) com as ocultas que o driver conhece; 728 existem no driver 621.40.
+- **Filtros:** valor só de fonte citada (nada inventado nem varrido às
+  cegas), nada que exija reinício, sem DLSS e Reflex, só o que os simuladores
+  alcançam, nada que conflite com as regras ativas ou com a trava de V-Sync,
+  energia só por jogo, nada por arquitetura ou modelo de placa, e fora o que
+  não tem mecanismo sobre frametime, latência ou FPS ou só corrige um app.
+- **Lotes:** 8 lotes, 43 candidatos, cada um no `nvt-bevy` (DX12 e Vulkan)
+  e no `nvt-sim` (DX11) nas APIs em que age, com decisão conjunta do
+  `decidir`. A rodada limítrofe disparou 4 vezes e não confirmou nenhuma.
+- **Resultado: nenhum ganho promovível até o lote 8.** Pioras claras:
+  `0x002ECAF2` (otimização trilinear: estabilidade pior no DX12 e no DX11) e
+  `0x0005F512 = 0x53855200` (present do DX10/DX11 em chamada síncrona:
+  oscilação e latência cerca de 70 % piores no DX11). O External Quiet Mode
+  (`0x10115C8D`, no perfil do jogo) prende o jogo perto de 50 FPS; o `decidir`
+  deu Consultar e ele não foi promovido.
+- **Pendente:** o lote r2 (valores da retriagem do `Reference.xml`) e o DX11
+  do lote 6 (sessões insuficientes) não foram medidos neste ciclo; veja
+  [Estado da convergência](varredura-inspector.md#estado-da-convergência).

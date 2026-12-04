@@ -16,8 +16,7 @@ Resumo:
 2. **Evidência medida.** `motivo` e `evidencia` são obrigatórios. Evidência
    boa é medição (PresentMon, mediana de várias capturas, comparada com a
    variação entre sessões), informando GPU, driver e jogo ou cena, ou fonte
-   oficial. A execução automática no simulador (`cargo run -p nvt-medir --
-   auto`, veja [`regras/candidatos-atlas.md`](regras/candidatos-atlas.md))
+   oficial. A medição automática nos simuladores (veja [Medir](#medir))
    conta como medição: teste U exato com 4 sessões ou mais de cada lado e a
    melhora confirmada em sessões novas (critério em
    [`regras/candidatos-drs.md`](regras/candidatos-drs.md#critério)). Opinião
@@ -33,7 +32,11 @@ Resumo:
 ## Código
 
 Requer Rust stable (MSVC), Windows SDK para a interface e .NET SDK 8+ para o
-MSI (`instalador\build-msi.ps1`, saída em `target\dist\`).
+MSI (`instalador\build-msi.ps1`, saída em `target\dist\`). O DirectX 12 do
+simulador Bevy também usa o Windows SDK: os shaders são compilados com o DXC
+(`dxcompiler.dll` da versão mais nova em `Windows Kits\10\bin`, ou o caminho
+na variável `NVT_DXC`). Sem ele o `nvt-bevy` não roda em DX12; o Vulkan não
+precisa.
 
 O app é um executável só, `nv-tuner.exe`:
 
@@ -46,17 +49,47 @@ O app é um executável só, `nv-tuner.exe`:
 | `app` | Junta tudo para a janela e o `--aplicar` |
 | `janela` | Interface em GPUI |
 
-Outros crates: `nvt-drs` (NVAPI DRS), `nvt-atualizacao` (verificador do
-manifesto), `nvt-assinar` (assinatura das releases), `nvt-sim` e `nvt-medir`
-(medição). O estado fica em `%ProgramData%\nv-tuner\nv-tuner.json`.
+O estado fica em `%ProgramData%\nv-tuner\nv-tuner.json`. Outros crates:
+
+| Crate | Papel |
+|---|---|
+| `nvt-drs` | NVAPI DRS |
+| `nvt-atualizacao` | Verificador do manifesto de atualização |
+| `nvt-assinar` | Assinatura das releases |
+| `nvt-medir` | Kit de medição: aplica a base, roda os simuladores com o PresentMon e decide (veja [Medir](#medir)) |
+| `nvt-sim` | Simulador em Direct3D 11, Direct3D 12 e Vulkan; decide o DX11 |
+| `nvt-bevy` | Simulador Bevy, uma cidade procedural em DX12 e Vulkan; decide essas duas APIs. Fica fora do workspace, com `Cargo.lock` e MSRV (1.97.1) próprios |
+| `nvt-cena` | Lógica pura da cena dos simuladores, sem Bevy: fases de carga, câmera, texturas, opções e o contrato de saída que o `nvt-medir` lê. Testada no workspace |
+| `nvt-ambiente` | Aplica e desfaz as regras do repositório com o motor do app, sem a janela, e confere que o FrameTune instalado está desligado |
+
+Os crates de medição (`nvt-medir`, `nvt-sim`, `nvt-bevy`, `nvt-cena` e
+`nvt-ambiente`) não entram no MSI. A biblioteca `nv_tuner` compila sem a
+interface: o `nvt-ambiente` a usa sem a feature `janela`, que traz o GPUI.
 
 Antes de abrir o PR, rode (o CI roda o mesmo):
 
 ```powershell
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy -p nvt-ambiente --all-targets --locked -- -D warnings   # a biblioteca sem a janela
+cargo test --workspace --locked
 ```
+
+O `nvt-bevy` tem job próprio, [`bevy.yml`](.github/workflows/bevy.yml): roda
+só quando mudam `crates/nvt-bevy`, `crates/nvt-cena`, o `Cargo.toml` raiz ou o
+`rustfmt.toml`, e não é obrigatório na proteção da `main`. Se mexer nesses
+caminhos, rode o mesmo localmente, com Rust 1.97.1 ou mais novo:
+
+```powershell
+cargo fmt --manifest-path crates/nvt-bevy/Cargo.toml -- --check
+cargo clippy --manifest-path crates/nvt-bevy/Cargo.toml --all-targets --locked --target-dir target/nvt-bevy -- -D warnings
+cargo test --manifest-path crates/nvt-bevy/Cargo.toml --locked --target-dir target/nvt-bevy
+cargo build --manifest-path crates/nvt-bevy/Cargo.toml --locked --target-dir target/nvt-bevy
+```
+
+Mudou o `crates/nvt-bevy/Cargo.lock`? Refaça
+[`crates/nvt-bevy/LICENCAS.md`](crates/nvt-bevy/LICENCAS.md) com o comando
+que está nele: só entram licenças compatíveis com a MIT.
 
 Testes que precisam do driver NVIDIA ou de administrador devem ser
 `#[ignore = "motivo"]`: o CI não tem GPU NVIDIA. Nada de gravar no DRS em
@@ -64,6 +97,44 @@ testes não ignorados.
 
 Textos voltados ao usuário, documentação e mensagens de commit são em
 português do Brasil, com acentuação correta.
+
+## Medir
+
+O `nvt-medir` mede candidatos a regra nos simuladores e decide pelo critério
+de [`regras/candidatos-drs.md`](regras/candidatos-drs.md#critério); a política
+está em [`regras/README.md`](regras/README.md#medição). Antes de medir:
+
+- terminal de **administrador** na raiz do repositório (gravar no driver e no
+  registro exige);
+- o PresentMon (`PresentMon-*.exe`) em `local/presentmon/`;
+- o FrameTune instalado **desligado** (Desfazer tudo) e **fechado**: a base
+  são as regras de `regras/`, aplicadas pelo próprio medidor, que recusa
+  medir com o app ligado;
+- o PC sem uso durante a execução (perder o primeiro plano recusa a sessão)
+  e o monitor no Hz máximo.
+
+```powershell
+cargo run --release -p nvt-medir -- estado                               # tem de dizer "nada aplicado"
+cargo run --release -p nvt-medir -- checar <candidato> --sim bevy        # sessão curta: o ajuste pegou? a trava passa?
+cargo run --release -p nvt-medir -- auto <candidato> --sim bevy --plano  # agenda e tempo, sem medir
+cargo run --release -p nvt-medir -- auto <candidato> --sim bevy          # DX12 e Vulkan no nvt-bevy
+cargo run --release -p nvt-medir -- auto <candidato> --apis dx11         # DX11 no nvt-sim
+cargo run --release -p nvt-medir -- decidir <execução bevy>:dx12,vulkan <execução nvt-sim>:dx11
+```
+
+O `auto` nunca grava em `regras/`: deixa a proposta na pasta da execução, em
+`local/medicao/` (fora do git). O `decidir` junta as execuções e mostra a
+decisão; com `--aplicar` e `regras/` limpo no git, grava o que passou em
+`regras/base.toml` (e em `regras/settings.toml`, se a setting for nova), com
+a evidência.
+
+Se algo falhar ou a execução for interrompida, volte tudo ao original e
+confira:
+
+```powershell
+cargo run --release -p nvt-medir -- voltar   # candidato, regras e preparo, comparando com o retrato de antes
+cargo run --release -p nvt-medir -- estado
+```
 
 ## Chave de assinatura
 

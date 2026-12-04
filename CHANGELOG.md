@@ -5,6 +5,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+- As regras foram revistas com um simulador novo, sem mudar o que o app aplica.
+
 ## [0.12.0] - 2026-12-03
 
 - O Desfazer tudo também volta ajustes do Windows que o app vier a aplicar.
