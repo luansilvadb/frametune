@@ -298,3 +298,95 @@ duas APIs (FPS −3,6 a −5,3 %, entrada→tela média +4,0 a +6,5 %): a regra
 `meta.json` de cada execução): no **DX12 o grupo latência** (entrada→tela,
 CPU→tela, entrada→fóton) sai das decisões do Bevy; estabilidade e FPS
 continuam valendo. No Vulkan nada é mascarado.
+
+## Rejulgamento das regras ativas (ciclo de 04/12, simulador Bevy e nvt-sim)
+
+Execuções `20261204-133833` (`nvt-bevy`, cena 2, DX12 e Vulkan, 64 sessões,
+19 min 09 s) e `20261204-135804` (`nvt-sim`, cena 3, DX11, 24 sessões,
+6 min 52 s): RTX 2060 SUPER, driver 621.40, 1920×1080 a 240 Hz, 4 sessões de
+12 s por lado, sem corte, nenhuma sessão recusada. A base são as regras do
+repositório aplicadas pelo `nvt-medir`, com o FrameTune instalado desligado;
+no DX12 do Bevy vale a máscara de latência (seção anterior). As bases do Bevy
+não regrediram contra o controle `20261204-131454`. Decisão conjunta:
+`decidir 20261204-140507` (sem `--aplicar`) e `decidir 20261204-140634` (a
+mesma decisão, com `--aplicar`, que gravou as anotações em `base.toml`).
+**Nenhuma regra sai.**
+
+| Regra | Rejulgamento | DX11 (`nvt-sim`) | DX12 (Bevy) | Vulkan (Bevy) | Decisão |
+|---|---|---|---|---|---|
+| `filtragem-alto-desempenho` | `sem-filtragem-alto-desempenho` | piora (estabilidade) | piora (FPS) | piora (latência) | confirmada; `evidencia` anotada |
+| `energia-desempenho-maximo-por-jogo` | `sem-energia-por-jogo` | sem efeito | sem efeito | piora (estabilidade), na rodada limítrofe | confirmada; `evidencia` anotada |
+| `sync-desligado` | `sem-sync` | sem efeito | sem efeito | sem efeito | fica; `motivo` anotado: sem evidência de ganho no simulador |
+| `baseline-baixa-latencia-ultra` | `sem-baixa-latencia` | misto (estabilidade) | sem efeito (latência mascarada) | misto (estabilidade) | CONSULTAR → mantida por precedente, aguardando revisão do usuário |
+| `baseline-shader-cache` | não há | — | — | — | fica por política (higiene) |
+| `baseline-filtragem-pela-aplicacao` | não há | — | — | — | fica por política (higiene) |
+| `baseline-indicadores-desligados` | não há | — | — | — | fica por política (higiene) |
+| `dlss-cnn-sem-fp8` | não há | — | — | — | sem medição: DLSS é não-objetivo |
+| `dlss-recomendado-com-fp8` | não há | — | — | — | sem medição: DLSS é não-objetivo |
+
+Efeitos medidos: Δ da mediana sem a regra contra a base; p do teste U exato
+unilateral (1/70 é o menor possível com 4 contra 4, faixas separadas).
+
+- **`sem-filtragem-alto-desempenho`.** DX11: frametime p99 +18,0 %, 1% low
+  −16,0 %, entrada→tela média +16,2 % e p99 +20,8 %, CPU→tela média +6,2 % e
+  p99 +18,9 %, FPS −6,3 %, todos com p = 1/70 (a oscilação caiu 15,8 %, sem
+  diferença real: p ≈ 0,17). DX12: FPS −4,1 % (p = 1/70); entrada→tela média
+  +5,5 % e CPU→tela média +5,3 % (p = 1/70) ficam fora da decisão pela
+  máscara. Vulkan: entrada→tela média +4,1 %, CPU→tela média +4,3 % e FPS
+  −3,8 % (p = 1/70). Como em 02/12 e no B3, a regra se confirma nas três APIs.
+- **`sem-energia-por-jogo`** (cenário `jogo`). A descoberta 4×4 não teve
+  diferença real em nenhuma API. No Vulkan ela deu ganhos de 1–2 % sem a regra
+  (entrada→tela p99 −1,25 % e CPU→tela p99 −1,21 %, p = 1/70), o que agendou
+  a rodada limítrofe 8×8 com sessões novas (`jogo/vulkan/limitrofe`): nela o
+  ganho sumiu (latência +0,2 a +0,3 %, ruído) e a oscilação piorou +2,6 %
+  (p ≈ 0,04, abaixo do limiar de piora de 1/20). Frametime p99 (+0,6 %,
+  p ≈ 0,025) e CPU→tela p99 (+0,3 %, p ≈ 0,014) foram para o mesmo lado,
+  abaixo do 1 % que conta como piora. Resultado: piora (estabilidade), regra
+  confirmada.
+- **`sem-sync`.** Nenhuma métrica com diferença real em nenhuma API (as
+  maiores variações, oscilação −3,9 % no DX11 e −1,3 % no DX12, são ruído). O
+  simulador já apresenta sem sincronismo (`SyncInterval 0`, tearing
+  permitido) e a tela de medição não tem VRR, então tirar a regra não tinha o
+  que mudar aqui. A regra fica pela medição em jogo citada na `evidencia`.
+
+Tendências (ganho abaixo de 1 %; nunca viram regra, só ficam registradas):
+
+| Rejulgamento | Estrato | Métrica | Δ | p |
+|---|---|---|---|---|
+| `sem-energia-por-jogo` | `20261204-133833/jogo/dx12` | frametime p99 | −0,81 % | ≈ 1/70 |
+| `sem-energia-por-jogo` | `20261204-135804/jogo/dx11` | 1% low | +0,42 % | ≈ 1/10 |
+| `sem-sync` | `20261204-135804/livre/dx11` | CPU→tela média | −0,55 % | ≈ 1/18 |
+
+Sem medição, pelo §6.2 do plano:
+
+- **Higiene, ficam por política:** `baseline-shader-cache` e
+  `baseline-filtragem-pela-aplicacao` gravam o próprio padrão do driver (sem
+  elas nada muda; as otimizações anisotrópicas que a segunda desliga foram
+  medidas em `af-otimizacoes-on` e ficaram fora), e
+  `baseline-indicadores-desligados` só desliga overlays de depuração.
+- **DLSS, não-objetivo:** `dlss-cnn-sem-fp8` e `dlss-recomendado-com-fp8`
+  dependem de um jogo com DLSS, e DLSS/Reflex no simulador está fora do
+  escopo. As duas ficam com a evidência que já têm.
+
+**`sem-baixa-latencia`: CONSULTAR → mantida por precedente, aguardando
+revisão do usuário.** Sem o Ultra e a fila de 1 quadro, a oscilação cai e a
+latência sobe, na mesma API:
+
+| API | Oscilação | entrada→tela média | CPU→tela média | Resto |
+|---|---|---|---|---|
+| DX11 (`nvt-sim`) | −32,9 % | +77,8 % | +89,4 % | entrada→tela p99 +70,5 %, CPU→tela p99 +98,0 %; ft p99 +0,4 % e 1% low +0,2 % (ruído) |
+| Vulkan (Bevy) | −10,6 % | +14,3 % | +10,0 % | p99 de latência, ft p99 (−0,7 %) e 1% low (+2,1 %) sem diferença real |
+| DX12 (Bevy) | +1,5 % (ruído) | mascarada | mascarada | sem efeito |
+
+As diferenças reais acima têm p = 1/70. O `decidir` não aplica CONSULTAR, e a
+regra `baseline-baixa-latencia-ultra` **fica sem mudança**: pelo §6.2 uma
+regra só sai quando tirá-la melhora sem piorar nada, e aqui a melhora de
+estabilidade vem com a latência quase dobrando no DX11; além disso, esta
+mesma troca já tem decisão humana documentada no rejulgamento de 02/12
+(seção "Resultado"): a fila funda alisa o ritmo porque esconde as variações
+atrás de mais quadros enfileirados, que é o atraso que a regra corta, e os
+picos de frametime (ft p99, 1% low) não melhoram sem ela, o que se repete
+agora nas duas APIs. O caso fica marcado como **aguardando revisão do
+usuário**, porque o critério deste arquivo põe estabilidade acima de latência
+e a oscilação é métrica de estabilidade: trocar menos oscilação por mais
+latência cabe ao usuário.

@@ -37,7 +37,7 @@ escopo = "por_jogo"
 impacto_visual = "nenhum"
 prioridade = 50
 motivo = "Mantém o clock da GPU estável durante o jogo competitivo, sem quedas em cenas leves ou com carga variável (consistência de clock). Fica só no perfil de jogos competitivos: fora deles, a GPU segue o gerenciamento de energia original."
-evidencia = "competitivo-driver.md §2.6: Prefer maximum performance recomendado por perfil de jogo, pela consistência de clock (o padrão do driver é Normal/Otimizado, 0x5). Sem regressão observada nas medições; ganho não medido isoladamente."
+evidencia = "competitivo-driver.md §2.6: Prefer maximum performance recomendado por perfil de jogo, pela consistência de clock (o padrão do driver é Normal/Otimizado, 0x5). Sem regressão observada nas medições; ganho não medido isoladamente. Rejulgada pelo nvt-medir (decidir 20261204-140634; execuções 20261204-133833, 20261204-135804): sem ela piora."
 
 [regra.quando]
 jogo_competitivo = true
@@ -99,7 +99,7 @@ escopo = "global"
 impacto_visual = "leve"
 prioridade = 50
 motivo = "Reduz o custo da filtragem de textura no driver: mais FPS e frametime mais estável, com pouca perda de nitidez em superfícies muito inclinadas. Recomendado no guia de pós-instalação do AtlasOS."
-evidencia = "Simulador nvt-sim (DX11, 1080p, tela cheia com flip independente), 3 sessões de 60 s por lado, alternadas: FPS médio +8,7%, frametime p99 −15,7%, latência CPU→tela média −8,2% e p99 −15,5%, faixas sem sobreposição. Valor do SDK da NVAPI (QUALITY_ENHANCEMENTS_HIGHPERFORMANCE)."
+evidencia = "Simulador nvt-sim (DX11, 1080p, tela cheia com flip independente), 3 sessões de 60 s por lado, alternadas: FPS médio +8,7%, frametime p99 −15,7%, latência CPU→tela média −8,2% e p99 −15,5%, faixas sem sobreposição. Valor do SDK da NVAPI (QUALITY_ENHANCEMENTS_HIGHPERFORMANCE). Rejulgada pelo nvt-medir (decidir 20261204-140634; execuções 20261204-133833, 20261204-135804): sem ela piora."
 
 [regra.aplicar]
 filtragem_qualidade = "alto_desempenho"
@@ -112,7 +112,7 @@ status = "estavel"
 escopo = "global"
 impacto_visual = "nenhum"
 prioridade = 60
-motivo = "Menor latência e sem teto automático de FPS; aceita tearing. O app não oferece G-SYNC nem V-Sync. Desligar o recurso global e o estado herdado deixa o G-SYNC desligado de forma redundante."
+motivo = "Menor latência e sem teto automático de FPS; aceita tearing. O app não oferece G-SYNC nem V-Sync. Desligar o recurso global e o estado herdado deixa o G-SYNC desligado de forma redundante. Sem evidência de ganho no simulador (execuções 20261204-133833, 20261204-135804)."
 evidencia = "Medição em jogo DX11 a 240 Hz: G-SYNC + V-Sync + limite ficou em 224,3 FPS (contra 391,5 sem sincronismo) e entrada→fóton p99 5,27 ms (contra 3,58); sem sincronismo, Present→exibição média caiu de 0,86 para 0,64 ms."
 
 [regra.aplicar]
