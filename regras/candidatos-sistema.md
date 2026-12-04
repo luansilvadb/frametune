@@ -19,13 +19,14 @@ Ficam de fora:
 
 | Candidato | Ajuste | Cenário do simulador |
 |---|---|---|
-| `prioridade-alta-jogo` | IFEO `<exe>\PerfOptions\CpuPriorityClass = 3` (prioridade alta) | `jogo` (`nvt-sim-jogo.exe`) |
+| `prioridade-alta-jogo` | IFEO `<exe>\PerfOptions\CpuPriorityClass = 3` (prioridade alta) | `jogo` (`nvt-sim-jogo.exe`, `nvt-bevy-jogo.exe`) |
+| `prioridade-acima-normal-jogo` | IFEO `<exe>\PerfOptions\CpuPriorityClass = 6` (acima do normal; valor do Microsoft Q&A, no catálogo como `acima_do_normal`) | `jogo` (`nvt-sim-jogo.exe`, `nvt-bevy-jogo.exe`) |
 | `game-mode-off` | HKCU `GameBar\AutoGameModeEnabled = 0` | `livre` (só por pedido) |
 | `owg-on` | HKCU `DirectX\UserGpuPreferences`, `SwapEffectUpgradeEnable=1;` | `legado` (só por pedido) |
 
 `nvt-medir checar` confere, antes de medir, se cada ajuste pegou no
-simulador: a prioridade do processo, o modo de apresentação e se o Windows
-deu recursos de jogo a ele.
+simulador: a prioridade do processo (0x80 alta, 0x8000 acima do normal), o
+modo de apresentação e se o Windows deu recursos de jogo a ele.
 
 ## Resultado
 
@@ -40,3 +41,57 @@ Checagem e execução `20261203-211038` (cena 3), RTX 2060 SUPER, driver
 
 Nenhum ajuste do Windows virou regra. O catálogo mantém só
 `prioridade_cpu`, pronto para uma medição futura em jogo de verdade.
+
+## Resultado da fase D (ciclo de 04/12, simulador Bevy e nvt-sim)
+
+Execuções `20261204-141558` (`nvt-bevy`, cena 2, DX12 e Vulkan, 56 sessões,
+16 min 55 s) e `20261204-143312` (`nvt-sim`, cena 3, DX11, 20 sessões,
+5 min 51 s): RTX 2060 SUPER, driver 621.40, 1920×1080 a 240 Hz, 4 sessões de
+12 s por lado, nenhuma recusada. A base são as regras do repositório
+aplicadas pelo `nvt-medir`, com o FrameTune instalado desligado; no DX12 do
+Bevy vale a máscara de latência (`candidatos-drs.md`, "Simulador Bevy").
+Antes, a checagem `checagem-20261204-141400` (Bevy) mostrou a prioridade
+0x80 no `prioridade-alta-jogo` e 0x8000 no `prioridade-acima-normal-jogo`
+nas duas APIs; no DX11 as sessões dos dois tiveram a mesma prioridade
+(`nvt-sim-jogo.exe`). Decisão conjunta: `decidir 20261204-143913` (sem
+`--aplicar`: não houve o que aplicar). **Nenhum ajuste do Windows vira
+regra.**
+
+| Candidato | DX11 (`nvt-sim`) | DX12 (Bevy) | Vulkan (Bevy) | Decisão |
+|---|---|---|---|---|
+| `prioridade-alta-jogo` | sem efeito | sem efeito | sem efeito | fora: sem ganho medido |
+| `prioridade-acima-normal-jogo` | sem efeito | sem efeito | sem efeito | fora: sem ganho medido |
+| `game-mode-off` | — | — | — | não alcançado (sem medir) |
+| `owg-on` | — | — | — | não alcançado |
+
+- **`prioridade-alta-jogo`.** Nenhuma métrica com diferença real. As maiores
+  variações são ruído: no DX11 oscilação +11,0 % e frametime p99 −1,5 %; no
+  Vulkan FPS +1,2 % e CPU→tela média −1,0 %; no DX12 todas abaixo de 1 %.
+  Confirma a medição de 03/12 (`20261203-211038`).
+- **`prioridade-acima-normal-jogo`.** Nenhuma métrica com diferença real: no
+  DX11 oscilação +2,8 % e frametime p99 −1,0 % (ruído); no DX12 e no Vulkan
+  tudo abaixo de 1 %, salvo a latência do DX12 (CPU→tela média +1,0 %), que
+  fica fora pela máscara.
+- **`game-mode-off`.** Na checagem o Windows não deu recursos de jogo ao
+  simulador (`recursos_jogo` falso na base e com o candidato, DX12 e
+  Vulkan), como em 03/12 no `nvt-sim`: sem jogo reconhecido, o Modo de Jogo
+  não tem o que mudar. Fica "não alcançado", sem medição, e só por pedido.
+- **`owg-on`.** As otimizações para jogos em janela agem só em DirectX 10/11
+  com a swap chain antiga (blt): o Bevy é DX12/Vulkan com flip, e no
+  `nvt-sim --legado` elas já vêm ligadas e não promovem a swap chain (continua
+  "Composed: Copy with GPU GDI", execução `20261203-211038`). Fica "não
+  alcançado", só por pedido.
+
+Tendências (ganho abaixo de 1 %; nunca viram regra, só ficam registradas):
+
+| Candidato | Estrato | Métrica | Δ | p |
+|---|---|---|---|---|
+| `prioridade-alta-jogo` | `20261204-141558/jogo/vulkan` | entrada→tela p99 | −0,78 % | ≈ 1/10 |
+| `prioridade-alta-jogo` | `20261204-141558/jogo/vulkan` | CPU→tela p99 | −0,35 % | ≈ 1/70 |
+| `prioridade-acima-normal-jogo` | `20261204-143312/jogo/dx11` | entrada→tela p99 | −0,54 % | ≈ 1/70 |
+
+Uma promoção de `prioridade_cpu` sairia como CONSULTAR enquanto
+`regras/jogos.toml` tiver exes de nome genérico (`cod.exe`,
+`Discovery.exe`); sem ganho medido, esse gatilho não chegou a valer. O
+catálogo segue com `prioridade_cpu` (`normal`, `acima_do_normal`, `alta`),
+sem regra que o use.

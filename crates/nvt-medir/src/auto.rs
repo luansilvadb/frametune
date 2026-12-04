@@ -99,6 +99,8 @@ const BLOCOS: u32 = 4;
 const CORTE: u32 = 2;
 /// Classe de prioridade alta do Windows (`HIGH_PRIORITY_CLASS`).
 const PRIORIDADE_ALTA: u32 = 0x80;
+/// Classe de prioridade acima do normal (`ABOVE_NORMAL_PRIORITY_CLASS`).
+const PRIORIDADE_ACIMA_NORMAL: u32 = 0x8000;
 /// Uma sessão que passa deste múltiplo da duração prevista travou: o
 /// processo é encerrado e o candidato sai como instável.
 const FATOR_TRAVADO: f64 = 3.0;
@@ -1693,10 +1695,10 @@ fn linha_checagem(
         Err(e) => l.push_str(&format!(" {e}")),
     }
     if let Some(r) = &resumo {
-        let alta = if r.prioridade == Some(PRIORIDADE_ALTA) {
-            " (alta)"
-        } else {
-            ""
+        let alta = match r.prioridade {
+            Some(PRIORIDADE_ALTA) => " (alta)",
+            Some(PRIORIDADE_ACIMA_NORMAL) => " (acima do normal)",
+            _ => "",
         };
         l.push_str(&format!(
             " · primeiro plano {} · {} · prioridade 0x{:X}{alta} · recursos de jogo {} · exe {}",
@@ -1955,6 +1957,7 @@ mod testes {
             jogo.candidatos,
             [
                 "prioridade-alta-jogo",
+                "prioridade-acima-normal-jogo",
                 "platform-boost-jogo",
                 "sem-energia-por-jogo"
             ]

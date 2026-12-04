@@ -390,3 +390,37 @@ agora nas duas APIs. O caso fica marcado como **aguardando revisão do
 usuário**, porque o critério deste arquivo põe estabilidade acima de latência
 e a oscilação é métrica de estabilidade: trocar menos oscilação por mais
 latência cabe ao usuário.
+
+## Candidatos pendentes (fase D, ciclo de 04/12)
+
+Mesmas execuções da fase D dos ajustes do Windows
+([`candidatos-sistema.md`](candidatos-sistema.md), "Resultado da fase D"):
+`20261204-141558` (`nvt-bevy`, cena 2, DX12 e Vulkan) e `20261204-143312`
+(`nvt-sim`, cena 3, DX11), RTX 2060 SUPER, driver 621.40, 1920×1080 a
+240 Hz, nenhuma sessão recusada; decisão conjunta `decidir 20261204-143913`
+(sem `--aplicar`: nada a aplicar). **Nada é promovido.**
+
+| Candidato | DX11 (`nvt-sim`) | DX12 (Bevy) | Vulkan (Bevy) | Decisão |
+|---|---|---|---|---|
+| `platform-boost-jogo` | sem efeito | sem efeito | piora (estabilidade), na rodada limítrofe | fora: piora |
+| `vsync_tear_control` | — | — | — | inalcançável |
+| `gsync_app_mode` | — | — | — | inalcançável |
+| Resizable BAR | — | — | — | inalcançável |
+
+- **`platform-boost-jogo`** (catálogo `platform_boost = on`, 0x10834FFE, no
+  perfil do jogo de teste; energia só com o jogo aberto). No DX11 e no DX12
+  nenhuma métrica com diferença real (as maiores, oscilação −4,2 % e −1,6 %,
+  são ruído). No Vulkan a descoberta 4×4 deu CPU→tela média −1,11 % e FPS
+  +1,35 %, com todas as sessões do mesmo lado, o que agendou a rodada
+  limítrofe 8×8 com sessões novas (`jogo/vulkan/limitrofe`): nela o ganho
+  sumiu (CPU→tela média −0,27 %, FPS +0,69 %, ruído) e a oscilação piorou
+  +2,52 % (p ≤ 1/20). O frametime p99 foi para o mesmo lado (+0,64 %), abaixo
+  do 1 % que conta como piora. Resultado: piora (estabilidade), fora.
+- **`vsync_tear_control`** (Adaptive V-Sync): só age com o V-Sync ligado, e a
+  trava do medidor recusa a sessão sem `SyncInterval 0` e tearing permitido.
+- **`gsync_app_mode`**: a regra `sync-desligado` desliga o G-SYNC global e a
+  tela de medição não tem VRR ativo; não há o que o modo de aplicação mude.
+- **Resizable BAR por perfil**: a GPU de medição (Turing) não tem rBAR.
+
+Os cinco inalcançáveis do ciclo: estes três aqui e, do Windows,
+`game-mode-off` e `owg-on` (motivo em `candidatos-sistema.md`).

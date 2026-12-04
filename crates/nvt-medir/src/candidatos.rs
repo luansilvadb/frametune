@@ -296,6 +296,20 @@ const REGRA_PRIORIDADE: ModeloRegra = ModeloRegra {
     setting: None,
 };
 
+// `acima_do_normal = 6` do catálogo (`prioridade_cpu`, `regras/settings.toml`):
+// valor de `CpuPriorityClass` citado no Microsoft Q&A (alta = 3, acima do
+// normal = 6, normal = 2), varredura do Windows (busca aberta 1).
+const REGRA_PRIORIDADE_ACIMA_NORMAL: ModeloRegra = ModeloRegra {
+    id: "windows-prioridade-acima-normal-por-jogo",
+    descricao: "Prioridade de CPU acima do normal para o executável do jogo competitivo",
+    escopo: "por_jogo",
+    impacto_visual: "nenhum",
+    motivo: "Com prioridade acima do normal, a thread do jogo passa à frente dos processos de fundo de prioridade normal sem disputar com os de prioridade alta do sistema; vale para os executáveis da base competitiva.",
+    quando: &[("jogo_competitivo", "true")],
+    aplicar: &[("prioridade_cpu", "acima_do_normal")],
+    setting: None,
+};
+
 const REGRA_PLATFORM_BOOST: ModeloRegra = ModeloRegra {
     id: "platform-boost-por-jogo",
     descricao: "Platform Boost ligado no perfil do jogo competitivo",
@@ -445,6 +459,25 @@ const CANDIDATOS: &[Candidato] = &[
         ..drs(
             "prioridade-alta-jogo",
             "Prioridade de CPU alta para o exe do jogo (IFEO PerfOptions CpuPriorityClass = 3)",
+            &[],
+        )
+    },
+    Candidato {
+        cenario: Cenario::Jogo,
+        // CpuPriorityClass = 6 (acima do normal): Microsoft Q&A, "How to
+        // permanently set priority processes using registry" (alta = 3, acima
+        // do normal = 6, normal = 2); no catálogo como `acima_do_normal`.
+        registro: &[Registro {
+            raiz: Raiz::Hklm,
+            chave: r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}\PerfOptions",
+            valor: "CpuPriorityClass",
+            item: None,
+            dado: 6,
+        }],
+        regra: Some(&REGRA_PRIORIDADE_ACIMA_NORMAL),
+        ..drs(
+            "prioridade-acima-normal-jogo",
+            "Prioridade de CPU acima do normal para o exe do jogo (IFEO PerfOptions CpuPriorityClass = 6)",
             &[],
         )
     },
@@ -1227,6 +1260,36 @@ mod testes {
         assert_eq!(a[0].raiz, "HKLM");
         assert!(a[0].por_exe);
         assert!(!ajustes_windows("game-mode-off")[0].por_exe);
+    }
+
+    #[test]
+    fn prioridade_acima_normal_jogo() {
+        let c = candidato("prioridade-acima-normal-jogo").unwrap();
+        assert_eq!(c.cenario, Cenario::Jogo);
+        assert!(!c.energia && c.drs.is_empty());
+        let a = ajustes_windows("prioridade-acima-normal-jogo");
+        assert_eq!(
+            a,
+            ajustes_windows("prioridade-alta-jogo")
+                .into_iter()
+                .map(|x| AjusteWindows { dado: 6, ..x })
+                .collect::<Vec<_>>()
+        );
+        let m = c.regra.unwrap();
+        assert_eq!(m.escopo, "por_jogo");
+        assert_eq!(m.quando, [("jogo_competitivo", "true")]);
+        assert_eq!(m.aplicar, [("prioridade_cpu", "acima_do_normal")]);
+        // O valor existe no catálogo com o mesmo número.
+        let cat: toml::Value =
+            toml::from_str(include_str!("../../../regras/settings.toml")).unwrap();
+        let s = cat["sistema"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["nome"].as_str() == Some("prioridade_cpu"))
+            .unwrap();
+        assert_eq!(s["valores"]["acima_do_normal"].as_integer(), Some(6));
+        assert!(nomes_auto(false).contains(&"prioridade-acima-normal-jogo"));
     }
 
     #[test]
