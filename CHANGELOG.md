@@ -5,6 +5,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.12.1] - 2026-12-04
+
 - As regras foram revistas com um simulador novo, sem mudar o que o app aplica.
 
 ## [0.12.0] - 2026-12-03
@@ -192,7 +194,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.12.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.12.1
 [0.12.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.12.0
 [0.11.2]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.2
 [0.11.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.1

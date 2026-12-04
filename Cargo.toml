@@ -5,7 +5,7 @@ members = ["crates/nv-tuner", "crates/nvt-drs", "crates/nvt-atualizacao", "crate
 exclude = ["crates/nvt-bevy"]
 
 [workspace.package]
-version = "0.12.0"
+version = "0.12.1"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
