@@ -12,10 +12,10 @@ publish.workspace = true
 nvt-drs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-winreg.workspace = true
-
-[dev-dependencies]
+# Confere o texto das regras antes do `decidir --aplicar` gravar (já era
+# dependência de teste; o lock não muda).
 toml.workspace = true
+winreg.workspace = true
 
 [lints]
 workspace = true

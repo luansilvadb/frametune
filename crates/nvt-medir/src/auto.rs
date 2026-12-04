@@ -1,5 +1,6 @@
-//! `nvt-medir auto`: mede candidatos sem ninguém, com o simulador `nvt-sim`
-//! em Direct3D 11, Direct3D 12 e Vulkan.
+//! `nvt-medir auto`: mede candidatos sem ninguém, com um simulador (`--sim`):
+//! o `nvt-sim` em Direct3D 11, Direct3D 12 e Vulkan (padrão) ou o `nvt-bevy`
+//! em Direct3D 12 e Vulkan (`sim.rs`).
 //!
 //! **Estratos.** Cada (cenário, API) é um estrato, com uma base e os
 //! candidatos que valem nele.
@@ -7,39 +8,58 @@
 //! **Sessões curtas.** Cada sessão roda o simulador com aquecimento interno
 //! e [`UTEIS_PADRAO`] s medidos, com as quatro fases em ciclos de
 //! [`CICLO_PADRAO`] s. O PresentMon fica ligado a passada inteira e as
-//! sessões são recortadas pelo QPC do simulador, sem margens.
+//! sessões são recortadas pelo QPC do simulador, sem margens. No fim de cada
+//! passada, a sessão que não passa pela trava de validade (`quadros.rs`) vira
+//! `.recusada.*`, com o motivo em `recusadas.txt`; a execução continua.
 //!
 //! **Passadas.** A passada `p` roda um bloco de cada estrato; a ordem dentro
 //! do bloco é sorteada (semente no `meta.json`) e invertida na passada
 //! seguinte, o que cancela deriva lenta do PC (clocks, temperatura).
 //! - Passadas 1–2: base e todos os candidatos.
-//! - Corte: um candidato que em 2 contra 2 já não consegue chegar a p ≤ 1/70
-//!   em 4 contra 4 em nenhuma métrica sai (as sessões que faltam não mudariam
-//!   o veredito).
+//! - Corte (PRD §6.1): sai o candidato que em 2 contra 2, em nenhuma métrica
+//!   do veredito, ainda consegue chegar em 4 contra 4 nem a melhora
+//!   (p ≤ 1/70) nem a piora (p ≤ 1/20). Rejulgamentos, controles
+//!   (`--controle`), compostos e `--sem-corte` nunca saem.
 //! - Passadas 3–4: os que sobraram, e sempre a base do cenário `livre` (ela
 //!   serve para a regressão).
-//! - Passadas 5–8: confirmação, com sessões novas de base e candidato, só
-//!   para quem melhorou.
+//! - Passadas 5–8: confirmação, com sessões novas de base e candidato, para
+//!   quem melhorou (com `--controle`, para todos).
+//!
+//! **Instável** (M16). Candidato cuja sessão derruba o simulador (código ≠ 0)
+//! ou o trava (mais de [`FATOR_TRAVADO`]× a duração prevista; o processo é
+//! encerrado) sai da execução e fica em `instaveis.txt`; base que falha
+//! aborta.
 //!
 //! **Padrão.** Sem nomes, o `auto` mede os candidatos novos, os rejulgamentos
 //! das regras atuais e a regressão. Os já decididos nesta cena ficam de fora
-//! (`decisoes.json`); `--tudo` traz de volta os arquivados e os decididos.
+//! (`decisoes.json` do `nvt-sim`, `decisoes-bevy.json` do Bevy e
+//! `decisoes-conjuntas.json` do `decidir`); `--tudo` traz de volta os
+//! arquivados e os decididos.
 //!
 //! Cada execução fica em `local/medicao/execucoes/<AAAAMMDD-HHMMSS>/`, com
 //! `<cenário>/<api>/` (CSV, quadros e resumo de cada sessão), `meta.json`,
-//! `relatorio.txt` e `promocao.toml` (as regras que mudam).
+//! `relatorio.txt` e `promocao.toml` (proposta: o `auto` nunca grava em
+//! `regras/`; quem aplica é o `nvt-medir decidir … --aplicar`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use serde_json::{Value, json};
+
+use crate::ambiente::Base;
 use crate::candidatos::{self, Cenario};
-use crate::estatistica::{ALFA_DESCOBERTA, ainda_pode};
+use crate::estatistica::{ALFA_CONFIRMA, ALFA_DANO, ALFA_DESCOBERTA, ainda_pode};
+use crate::quadros::{self, Trava};
 use crate::relatorio::{self, CONFIRMACAO, CORTADOS, Decisao, Efeito, Grupo, METRICAS, Sessao};
-use crate::{APIS, PASTA, opcao, presentmon};
+use crate::sim::Simulador;
+use crate::{PASTA, opcao, presentmon};
 
-/// Versão da cena: execuções com cenas diferentes não se comparam.
+/// Versão da cena do `nvt-sim`: execuções com cenas diferentes não se
+/// comparam.
 pub const CENA: &str = "nvt-sim 3 (ciclo 6 s, 12 s úteis, QPC)";
 /// Segundos medidos por sessão.
 pub const UTEIS_PADRAO: u32 = 12;
@@ -49,22 +69,24 @@ pub const CICLO_PADRAO: u32 = 6;
 pub const AQUECER_SESSAO: u32 = 2;
 /// Aquecimento térmico no começo da execução, em segundos.
 const AQUECER_EXECUCAO: u32 = 45;
-/// Custo fixo estimado de uma sessão (abrir o processo e o dispositivo,
-/// criar shaders, fechar, ligar e voltar o candidato), em segundos.
-const CUSTO_SESSAO: f64 = 2.5;
 /// Sessões por lado na descoberta e na confirmação.
 const BLOCOS: u32 = 4;
 /// Passada do corte (depois dela, 2 contra 2).
 const CORTE: u32 = 2;
 /// Classe de prioridade alta do Windows (`HIGH_PRIORITY_CLASS`).
 const PRIORIDADE_ALTA: u32 = 0x80;
+/// Uma sessão que passa deste múltiplo da duração prevista travou: o
+/// processo é encerrado e o candidato sai como instável.
+const FATOR_TRAVADO: f64 = 3.0;
+/// Decisões conjuntas do `decidir`, em `local/medicao/`.
+pub const DECISOES_CONJUNTAS: &str = "decisoes-conjuntas.json";
 
-fn execucoes() -> PathBuf {
+pub(crate) fn execucoes() -> PathBuf {
     Path::new(PASTA).join("execucoes")
 }
 
 /// `AAAAMMDD-HHMMSS` em UTC, sem dependências.
-fn carimbo() -> String {
+pub(crate) fn carimbo() -> String {
     let s = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -110,52 +132,6 @@ impl Sorteio {
     }
 }
 
-pub fn simulador() -> Result<PathBuf, String> {
-    println!("compilando o simulador (release)…");
-    let st = Command::new("cargo")
-        .args(["build", "-q", "--release", "-p", "nvt-sim"])
-        .status()
-        .map_err(|e| format!("cargo: {e}"))?;
-    if !st.success() {
-        return Err("falha ao compilar o nvt-sim".into());
-    }
-    let p = PathBuf::from("target/release/nvt-sim.exe");
-    p.exists()
-        .then_some(p)
-        .ok_or_else(|| "target/release/nvt-sim.exe não encontrado".into())
-}
-
-/// O FrameTune precisa estar ligado (a base é o FrameTune aplicado) e
-/// fechado (ele regravaria o driver no meio da medição).
-pub fn conferir_frametune() -> Result<(), String> {
-    let base = std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
-    let caminho = Path::new(&base).join("nv-tuner").join("nv-tuner.json");
-    let texto = std::fs::read_to_string(&caminho)
-        .map_err(|e| format!("estado do FrameTune ({}): {e}", caminho.display()))?;
-    let ligado = serde_json::from_str::<serde_json::Value>(&texto)
-        .ok()
-        .and_then(|v| v.get("ligado")?.as_bool())
-        .unwrap_or(false);
-    if !ligado {
-        return Err("o FrameTune está desligado: abra-o e clique em “Voltar a ajustar” (a base é o FrameTune aplicado)".into());
-    }
-    let aberto = Command::new("tasklist")
-        .args(["/FI", "IMAGENAME eq nv-tuner.exe", "/NH"])
-        .output()
-        .is_ok_and(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .to_lowercase()
-                .contains("nv-tuner.exe")
-        });
-    if aberto {
-        return Err("feche o FrameTune antes de medir: ele regravaria o driver no meio".into());
-    }
-    if std::env::var("USERNAME").is_ok_and(|u| u.ends_with('$') || u == "SYSTEM") {
-        return Err("rode como o seu usuário (administrador), não como SYSTEM: os ajustes em HKCU iriam para outra conta".into());
-    }
-    Ok(())
-}
-
 /// PresentMon ligado durante uma passada: um CSV por processo, em QPC.
 struct Captura {
     filho: Child,
@@ -167,15 +143,14 @@ const SESSAO_ETW: &str = "nvt-medir";
 impl Captura {
     fn iniciar(pasta: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(pasta).map_err(|e| format!("{}: {e}", pasta.display()))?;
-        let filho = Command::new(presentmon()?)
+        let mut cmd = Command::new(presentmon()?);
+        cmd.args(["--session_name", SESSAO_ETW, "--stop_existing_session"]);
+        // Os executáveis dos dois simuladores, nos dois cenários.
+        for exe in crate::sim::EXES {
+            cmd.args(["--process_name", exe]);
+        }
+        let filho = cmd
             .args([
-                "--session_name",
-                SESSAO_ETW,
-                "--stop_existing_session",
-                "--process_name",
-                candidatos::EXE_SIM,
-                "--process_name",
-                candidatos::EXE_JOGO,
                 "--multi_csv",
                 "--qpc_time",
                 "--no_track_input",
@@ -190,7 +165,7 @@ impl Captura {
             .spawn()
             .map_err(|e| format!("PresentMon: {e}"))?;
         // Tempo para a sessão ETW começar.
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        std::thread::sleep(Duration::from_millis(1500));
         Ok(Self {
             filho,
             pasta: pasta.to_owned(),
@@ -222,13 +197,54 @@ impl Captura {
     }
 }
 
-/// Opções do `auto`.
-#[derive(Debug, Clone)]
+/// Opções de `auto`, `checar` e `calibrar`.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Opcoes {
+    pub sim: Simulador,
     pub uteis: u32,
     pub ciclo: u32,
     pub apis: Vec<String>,
     pub semente: u64,
+    /// `--latencia` (só Bevy); `None` = a da cena fixada.
+    pub latencia: Option<u32>,
+    /// `--pipeline` (só Bevy): pipelined rendering ligado.
+    pub pipeline: bool,
+    /// `--controle` (PRD §6.3): sem corte e confirmação sempre.
+    pub controle: bool,
+    /// `--sem-corte`.
+    pub sem_corte: bool,
+}
+
+impl Opcoes {
+    /// Latência máxima de quadros que o Bevy recebe.
+    pub fn latencia(&self) -> u32 {
+        self.latencia.unwrap_or(crate::sim::LATENCIA_BEVY)
+    }
+
+    /// Pipelined rendering que o Bevy recebe.
+    pub fn pipeline(&self) -> bool {
+        self.pipeline || crate::sim::PIPELINE_BEVY
+    }
+
+    /// Cena desta execução (a fixada do simulador, ou marcada com a latência
+    /// e o pipeline quando diferem).
+    pub fn cena(&self) -> String {
+        self.sim.cena_com(self.latencia(), self.pipeline())
+    }
+
+    fn args_sim(&self) -> Vec<String> {
+        self.sim.args_extra(self.latencia(), self.pipeline())
+    }
+
+    /// Grupos mascarados numa API.
+    fn fora(&self, api: &str) -> Vec<Grupo> {
+        self.sim
+            .mascara()
+            .iter()
+            .filter(|(a, _)| *a == api)
+            .map(|(_, g)| *g)
+            .collect()
+    }
 }
 
 /// Um estrato: cenário, API e os candidatos que valem nele.
@@ -310,8 +326,9 @@ fn ordem(
 /// (ninguém cortado, todos confirmados) e caso típico (um terço chega às
 /// passadas 3–4 e nenhum à confirmação).
 pub fn estimativa(e: &[Estrato], o: &Opcoes) -> (u32, f64, f64) {
-    let por_sessao = f64::from(o.uteis + AQUECER_SESSAO) + CUSTO_SESSAO;
-    let aquecer = f64::from(AQUECER_EXECUCAO) + 12.0 * e.len().min(APIS.len()) as f64;
+    let por_sessao = f64::from(o.uteis + AQUECER_SESSAO) + o.sim.custo_sessao();
+    let apis: BTreeSet<&str> = e.iter().map(|x| x.api.as_str()).collect();
+    let aquecer = f64::from(AQUECER_EXECUCAO) + 12.0 * apis.len() as f64;
     let n: u32 = e.iter().map(|x| 1 + x.candidatos.len() as u32).sum();
     let cands: u32 = e.iter().map(|x| x.candidatos.len() as u32).sum();
     let livres = e.iter().filter(|x| x.cenario == Cenario::Livre).count() as u32;
@@ -321,145 +338,442 @@ pub fn estimativa(e: &[Estrato], o: &Opcoes) -> (u32, f64, f64) {
     (pior, min(pior), min(tipico))
 }
 
-fn proximo(pasta: &Path, rotulo: &str) -> PathBuf {
-    (1..)
-        .map(|i| pasta.join(format!("{rotulo}-{i}.csv")))
-        .find(|p| !p.with_extension("json").exists())
-        .expect("sempre há um número livre")
+/// Falha de uma sessão.
+#[derive(Debug, Clone, PartialEq)]
+enum Falha {
+    /// O simulador saiu com erro ou travou: o candidato sai da execução.
+    Instavel(String),
+    /// Erro do kit, do ambiente ou da base: aborta.
+    Erro(String),
 }
 
-/// Uma sessão do simulador. Grava `<sessão>.json` e `<sessão>.quadros`; o
-/// CSV do PresentMon chega no fim da passada. Devolve o pid.
-fn sessao(
-    sim: &Path,
-    c: Cenario,
-    api: &str,
-    arquivo: &Path,
-    o: &Opcoes,
-    aquecer: u32,
-) -> Result<u32, String> {
-    let exe = sim.with_file_name(c.exe());
-    let saida = Command::new(&exe)
-        .args(["--api", api, "--segundos", &o.uteis.to_string()])
-        .args(["--ciclo", &o.ciclo.to_string()])
-        .args(["--aquecer", &aquecer.to_string()])
-        .arg("--quadros")
-        .arg(arquivo.with_extension("quadros"))
-        .args(c.args_sim())
+impl Falha {
+    fn texto(self) -> String {
+        match self {
+            Falha::Instavel(m) | Falha::Erro(m) => m,
+        }
+    }
+}
+
+impl From<String> for Falha {
+    fn from(e: String) -> Self {
+        Falha::Erro(e)
+    }
+}
+
+/// Lê um pipe inteiro numa thread (o simulador pode escrever muito no
+/// stderr; ler só no fim travaria o processo com o pipe cheio).
+fn coletar<R: Read + Send + 'static>(p: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut v = Vec::new();
+        if let Some(mut p) = p {
+            let _ = p.read_to_end(&mut v);
+        }
+        v
+    })
+}
+
+/// Roda o simulador e devolve o stdout (o resumo). Código ≠ 0 ou mais que
+/// `limite` (processo encerrado) = [`Falha::Instavel`].
+fn rodar_simulador(exe: &Path, args: &[OsString], limite: Duration) -> Result<String, Falha> {
+    let nome = exe
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut filho = Command::new(exe)
+        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("{}: {e}", exe.display()))?;
-    if !saida.status.success() {
-        return Err(format!(
-            "nvt-sim: {}",
-            String::from_utf8_lossy(&saida.stderr).trim()
-        ));
+        .spawn()
+        .map_err(|e| Falha::Erro(format!("{}: {e}", exe.display())))?;
+    let saida = coletar(filho.stdout.take());
+    let erros = coletar(filho.stderr.take());
+    let inicio = Instant::now();
+    let status = loop {
+        match filho.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) if inicio.elapsed() >= limite => {
+                let _ = filho.kill();
+                let _ = filho.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => {
+                let _ = filho.kill();
+                return Err(Falha::Erro(format!("{nome}: {e}")));
+            }
+        }
+    };
+    let saida = saida.join().unwrap_or_default();
+    let erros = erros.join().unwrap_or_default();
+    match status {
+        None => Err(Falha::Instavel(format!(
+            "{nome} passou de {} s ({FATOR_TRAVADO}× o previsto) e foi encerrado",
+            limite.as_secs()
+        ))),
+        Some(st) if !st.success() => {
+            let erros = String::from_utf8_lossy(&erros);
+            let ultima = erros.lines().rev().find(|l| !l.trim().is_empty());
+            Err(Falha::Instavel(format!(
+                "{nome} saiu com {st}{}",
+                ultima
+                    .map(|l| format!(": {}", l.trim()))
+                    .unwrap_or_default()
+            )))
+        }
+        Some(_) => Ok(String::from_utf8_lossy(&saida).trim().to_owned()),
     }
-    let resumo = String::from_utf8_lossy(&saida.stdout).trim().to_owned();
-    std::fs::write(arquivo.with_extension("json"), &resumo)
-        .map_err(|e| format!("{}: {e}", arquivo.display()))?;
-    let v: serde_json::Value =
-        serde_json::from_str(&resumo).map_err(|e| format!("resumo do simulador: {e}"))?;
-    if v.get("primeiro_plano")
-        .and_then(serde_json::Value::as_f64)
-        .is_some_and(|p| p < 0.9)
-    {
-        eprintln!("  aviso: o simulador perdeu o primeiro plano nesta sessão");
-    }
-    v.get("pid")
-        .and_then(serde_json::Value::as_u64)
-        .map(|p| p as u32)
-        .ok_or_else(|| "resumo do simulador sem pid".into())
 }
 
-/// Liga o candidato (se não for a base), roda a sessão e volta, mesmo com
-/// erro na sessão.
-fn sessao_rotulo(
-    sim: &Path,
-    e: &Estrato,
-    rotulo: &str,
-    pasta: &Path,
-    o: &Opcoes,
-) -> Result<(u32, PathBuf), String> {
-    let arquivo = proximo(pasta, rotulo);
-    if rotulo == "base" {
-        return sessao(sim, e.cenario, &e.api, &arquivo, o, AQUECER_SESSAO).map(|p| (p, arquivo));
-    }
-    candidatos::ligar(Path::new(PASTA), rotulo, false)?;
-    let r = sessao(sim, e.cenario, &e.api, &arquivo, o, AQUECER_SESSAO);
-    let v = candidatos::voltar_candidato(Path::new(PASTA)).map(|_| ());
-    let pid = r?;
-    v?;
-    Ok((pid, arquivo))
+/// Uma sessão que rodou e espera o CSV do fim da passada.
+struct Feita {
+    pid: u32,
+    arquivo: PathBuf,
+    /// Hz do monitor no fim da sessão (trava 5).
+    hz_fim: Option<u32>,
 }
 
-/// Uma passada: um bloco de cada estrato, com o PresentMon ligado. `vivos`
-/// diz quem roda; `subpasta` = `confirmacao` nas passadas de confirmação.
-#[allow(clippy::too_many_arguments)]
-fn passada(
-    n: u32,
-    total: u32,
-    sim: &Path,
-    execucao: &Path,
-    estratos: &[Estrato],
-    vivos: &BTreeMap<String, Vec<&'static str>>,
-    subpasta: Option<&str>,
-    o: &Opcoes,
-    sorteio: &mut Sorteio,
-    memoria: &mut BTreeMap<String, Vec<&'static str>>,
-) -> Result<(), String> {
-    let captura = Captura::iniciar(&execucao.join("pm").join(format!("passada-{n}")))?;
-    let mut feitas: Vec<(u32, PathBuf)> = Vec::new();
-    let mut erro = None;
-    'estratos: for e in estratos {
-        let Some(cands) = vivos.get(&e.rotulo()) else {
-            continue;
-        };
-        let mut pasta = e.pasta(execucao);
-        if let Some(s) = subpasta {
-            pasta = pasta.join(s);
+/// Uma execução em andamento: simulador compilado, pasta, opções, base e o
+/// estado das passadas.
+struct Rodada<'a> {
+    sim: &'a Path,
+    pasta: &'a Path,
+    o: &'a Opcoes,
+    base: &'a mut Base,
+    sorteio: Sorteio,
+    memoria: BTreeMap<String, Vec<&'static str>>,
+    /// Candidatos que derrubaram ou travaram o simulador.
+    instaveis: BTreeSet<&'static str>,
+    /// Hz do monitor no começo (`meta.json`).
+    hz_meta: Option<u32>,
+}
+
+impl<'a> Rodada<'a> {
+    fn nova(sim: &'a Path, pasta: &'a Path, o: &'a Opcoes, base: &'a mut Base) -> Self {
+        let hz_meta = base.hz_inicio();
+        Self {
+            sim,
+            pasta,
+            o,
+            base,
+            sorteio: Sorteio::novo(o.semente),
+            memoria: BTreeMap::new(),
+            instaveis: BTreeSet::new(),
+            hz_meta,
         }
-        if let Err(x) = std::fs::create_dir_all(&pasta) {
-            erro = Some(format!("{}: {x}", pasta.display()));
-            break;
+    }
+
+    /// Uma sessão do simulador. Grava `<sessão>.json` e o simulador grava
+    /// `<sessão>.quadros`; o CSV do PresentMon chega no fim da passada.
+    /// Devolve o pid.
+    fn sessao(
+        &mut self,
+        c: Cenario,
+        api: &str,
+        arquivo: &Path,
+        uteis: u32,
+        aquecer: u32,
+    ) -> Result<u32, Falha> {
+        self.base.antes_da_sessao(api)?;
+        let exe = self.sim.with_file_name(self.o.sim.exe(c));
+        let mut args: Vec<OsString> = [
+            "--api",
+            api,
+            "--segundos",
+            &uteis.to_string(),
+            "--ciclo",
+            &self.o.ciclo.to_string(),
+            "--aquecer",
+            &aquecer.to_string(),
+            "--quadros",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        args.push(arquivo.with_extension("quadros").into_os_string());
+        args.extend(c.args_sim().iter().map(OsString::from));
+        args.extend(self.o.args_sim().into_iter().map(OsString::from));
+        let previsto = f64::from(aquecer + uteis) + self.o.sim.custo_sessao();
+        let limite = Duration::from_secs_f64((previsto * FATOR_TRAVADO).max(30.0));
+        let resumo = rodar_simulador(&exe, &args, limite)?;
+        std::fs::write(arquivo.with_extension("json"), &resumo)
+            .map_err(|e| format!("{}: {e}", arquivo.display()))?;
+        let v: Value =
+            serde_json::from_str(&resumo).map_err(|e| format!("resumo do simulador: {e}"))?;
+        if v.get("primeiro_plano")
+            .and_then(Value::as_f64)
+            .is_some_and(|p| p < quadros::PRIMEIRO_PLANO_MINIMO)
+        {
+            eprintln!("  aviso: o simulador perdeu o primeiro plano nesta sessão");
         }
-        let rotulos: Vec<&'static str> = std::iter::once("base")
-            .chain(cands.iter().copied())
+        v.get("pid")
+            .and_then(Value::as_u64)
+            .map(|p| p as u32)
+            .ok_or_else(|| Falha::Erro("resumo do simulador sem pid".into()))
+    }
+
+    /// Liga o candidato (se não for a base), roda a sessão e volta, mesmo com
+    /// erro na sessão. Base que falha aborta.
+    fn sessao_rotulo(
+        &mut self,
+        e: &Estrato,
+        rotulo: &'static str,
+        pasta: &Path,
+    ) -> Result<Feita, Falha> {
+        let arquivo = relatorio::proxima_sessao(pasta, rotulo);
+        let (uteis, sim) = (self.o.uteis, self.o.sim);
+        if rotulo == "base" {
+            let pid = self
+                .sessao(e.cenario, &e.api, &arquivo, uteis, AQUECER_SESSAO)
+                .map_err(|f| Falha::Erro(format!("base: {}", f.texto())))?;
+            let hz_fim = self.base.hz_agora();
+            return Ok(Feita {
+                pid,
+                arquivo,
+                hz_fim,
+            });
+        }
+        candidatos::ligar(Path::new(PASTA), rotulo, false, sim)?;
+        let r = self.sessao(e.cenario, &e.api, &arquivo, uteis, AQUECER_SESSAO);
+        let hz_fim = self.base.hz_agora();
+        candidatos::voltar_candidato(Path::new(PASTA))?;
+        match r {
+            Ok(pid) => Ok(Feita {
+                pid,
+                arquivo,
+                hz_fim,
+            }),
+            Err(f) => {
+                // Sobras da sessão que não terminou.
+                let _ = std::fs::remove_file(arquivo.with_extension("quadros"));
+                let _ = std::fs::remove_file(arquivo.with_extension("json"));
+                Err(f)
+            }
+        }
+    }
+
+    fn marcar_instavel(
+        &mut self,
+        e: &Estrato,
+        c: &'static str,
+        motivo: &str,
+    ) -> Result<(), String> {
+        use std::io::Write;
+        println!("  {c}: instável ({motivo}): sai da execução");
+        self.instaveis.insert(c);
+        let linha = motivo.replace(['\n', '\r', '\t'], " ");
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.pasta.join(relatorio::INSTAVEIS))
+            .and_then(|mut f| writeln!(f, "{}/{c}\t{linha}", e.rotulo()))
+            .map_err(|x| format!("{}: {x}", relatorio::INSTAVEIS))
+    }
+
+    /// Uma passada: um bloco de cada estrato, com o PresentMon ligado.
+    /// `vivos` diz quem roda; `subpasta` = `confirmacao` nas passadas de
+    /// confirmação. No fim, cada sessão recebe o CSV e passa pela trava.
+    fn passada(
+        &mut self,
+        n: u32,
+        total: u32,
+        estratos: &[Estrato],
+        vivos: &BTreeMap<String, Vec<&'static str>>,
+        subpasta: Option<&str>,
+    ) -> Result<(), String> {
+        let captura = Captura::iniciar(&self.pasta.join("pm").join(format!("passada-{n}")))?;
+        let mut feitas: Vec<Feita> = Vec::new();
+        let mut erro = None;
+        'estratos: for e in estratos {
+            let Some(cands) = vivos.get(&e.rotulo()) else {
+                continue;
+            };
+            let mut pasta = e.pasta(self.pasta);
+            if let Some(s) = subpasta {
+                pasta = pasta.join(s);
+            }
+            if let Err(x) = std::fs::create_dir_all(&pasta) {
+                erro = Some(format!("{}: {x}", pasta.display()));
+                break;
+            }
+            let rotulos: Vec<&'static str> = std::iter::once("base")
+                .chain(
+                    cands
+                        .iter()
+                        .copied()
+                        .filter(|c| !self.instaveis.contains(c)),
+                )
+                .collect();
+            let chave = format!("{}/{}", e.rotulo(), subpasta.unwrap_or(""));
+            let ordem = ordem(&chave, &rotulos, &mut self.memoria, &mut self.sorteio, n);
+            for r in ordem {
+                if self.instaveis.contains(r) {
+                    continue;
+                }
+                println!("passada {n}/{total} · {}: {r}", e.rotulo());
+                match self.sessao_rotulo(e, r, &pasta) {
+                    Ok(f) => feitas.push(f),
+                    Err(Falha::Instavel(m)) => {
+                        if let Err(x) = self.marcar_instavel(e, r, &m) {
+                            erro = Some(x);
+                            break 'estratos;
+                        }
+                    }
+                    Err(Falha::Erro(m)) => {
+                        erro = Some(m);
+                        break 'estratos;
+                    }
+                }
+            }
+        }
+        let por_pid = captura.encerrar()?;
+        for f in &feitas {
+            let nome = f
+                .arquivo
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let motivo = match por_pid.get(&f.pid) {
+                Some(csv) => {
+                    std::fs::rename(csv, &f.arquivo)
+                        .or_else(|_| std::fs::copy(csv, &f.arquivo).map(|_| ()))
+                        .map_err(|e| format!("{}: {e}", f.arquivo.display()))?;
+                    let trava = Trava {
+                        hz_meta: self.hz_meta,
+                        hz_fim: f.hz_fim,
+                    };
+                    match Sessao::de_arquivo_com(&f.arquivo, &trava) {
+                        Ok(s) => {
+                            println!("  {}", s.linha());
+                            continue;
+                        }
+                        Err(m) => m,
+                    }
+                }
+                None => format!("o PresentMon não gravou a sessão (pid {})", f.pid),
+            };
+            println!("  RECUSADA {nome}: {motivo}");
+            relatorio::recusar(&f.arquivo, &motivo)?;
+        }
+        match erro {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    /// Aquecimento: térmico uma vez e uma sessão curta por API (shaders e
+    /// pipelines), descartados.
+    fn aquecer(&mut self, estratos: &[Estrato]) -> Result<(), String> {
+        let mut apis_vistas = BTreeSet::new();
+        for e in estratos {
+            if !apis_vistas.insert(e.api.clone()) {
+                continue;
+            }
+            let aquecer = if apis_vistas.len() == 1 {
+                AQUECER_EXECUCAO
+            } else {
+                10
+            };
+            println!("aquecimento {} ({aquecer} s)", e.api);
+            let tmp = self.pasta.join(format!("aquecimento-{}.csv", e.api));
+            self.sessao(Cenario::Livre, &e.api, &tmp, 1, aquecer)
+                .map_err(|f| format!("aquecimento: {}", f.texto()))?;
+            let _ = std::fs::remove_file(tmp.with_extension("json"));
+            let _ = std::fs::remove_file(tmp.with_extension("quadros"));
+        }
+        Ok(())
+    }
+
+    fn tirar_instaveis(&self, vivos: &mut BTreeMap<String, Vec<&'static str>>) {
+        for l in vivos.values_mut() {
+            l.retain(|c| !self.instaveis.contains(c));
+        }
+    }
+
+    /// Corte depois da passada [`CORTE`] (PRD §6.1).
+    fn cortar(
+        &self,
+        estratos: &[Estrato],
+        vivos: &mut BTreeMap<String, Vec<&'static str>>,
+    ) -> Result<(), String> {
+        let mut cortados = String::new();
+        for e in estratos {
+            let grupos = relatorio::sessoes(&e.pasta(self.pasta))?;
+            let base = grupos.get("base").cloned().unwrap_or_default();
+            let fora = self.o.fora(&e.api);
+            let Some(lista) = vivos.get_mut(&e.rotulo()) else {
+                continue;
+            };
+            lista.retain(|c| {
+                if isento_do_corte(c, self.o.controle, self.o.sem_corte) {
+                    return true;
+                }
+                let cand = grupos.get(*c).cloned().unwrap_or_default();
+                let fica = ainda_pode_mudar(&base, &cand, &fora);
+                if !fica {
+                    cortados.push_str(&format!("{}/{c}\n", e.rotulo()));
+                    println!(
+                        "corte · {}: {c} (sem chance de melhora nem de piora)",
+                        e.rotulo()
+                    );
+                }
+                fica
+            });
+        }
+        let _ = std::fs::write(self.pasta.join(CORTADOS), cortados);
+        // Estrato sem candidato vivo: só o `livre` continua (regressão).
+        vivos.retain(|r, c| !c.is_empty() || r.starts_with("livre/"));
+        Ok(())
+    }
+
+    /// Aquecimento, passadas, corte e confirmação.
+    fn medir(&mut self, estratos: &[Estrato]) -> Result<(), String> {
+        self.aquecer(estratos)?;
+        let total = BLOCOS * 2;
+        let mut vivos: BTreeMap<String, Vec<&'static str>> = estratos
+            .iter()
+            .map(|e| (e.rotulo(), e.candidatos.clone()))
             .collect();
-        let chave = format!("{}/{}", e.rotulo(), subpasta.unwrap_or(""));
-        for r in ordem(&chave, &rotulos, memoria, sorteio, n) {
-            println!("passada {n}/{total} · {}: {r}", e.rotulo());
-            match sessao_rotulo(sim, e, r, &pasta, o) {
-                Ok(x) => feitas.push(x),
-                Err(x) => {
-                    erro = Some(x);
-                    break 'estratos;
+        for n in 1..=BLOCOS {
+            self.passada(n, total, estratos, &vivos, None)?;
+            self.tirar_instaveis(&mut vivos);
+            if n == CORTE {
+                self.cortar(estratos, &mut vivos)?;
+            }
+        }
+
+        // Confirmação: quem melhorou na descoberta (com `--controle`, todos),
+        // com sessões novas.
+        let mut conf: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
+        for e in estratos {
+            let grupos = relatorio::sessoes(&e.pasta(self.pasta))?;
+            let Some(base) = grupos.get("base") else {
+                continue;
+            };
+            let fora = self.o.fora(&e.api);
+            for c in vivos.get(&e.rotulo()).into_iter().flatten() {
+                let Some(cand) = grupos.get(*c) else {
+                    continue;
+                };
+                let melhorou = matches!(
+                    relatorio::efeito_mascarado(base, cand, ALFA_DESCOBERTA, &fora),
+                    Efeito::Melhora(_)
+                );
+                if self.o.controle || melhorou {
+                    conf.entry(e.rotulo()).or_default().push(c);
                 }
             }
         }
-    }
-    let por_pid = captura.encerrar()?;
-    for (pid, arquivo) in &feitas {
-        match por_pid.get(pid) {
-            Some(csv) => {
-                std::fs::rename(csv, arquivo)
-                    .or_else(|_| std::fs::copy(csv, arquivo).map(|_| ()))
-                    .map_err(|e| format!("{}: {e}", arquivo.display()))?;
-                match Sessao::de_arquivo(arquivo) {
-                    Ok(s) => println!("  {}", s.linha()),
-                    Err(e) => eprintln!("  {}: {e}", arquivo.display()),
-                }
-            }
-            None => eprintln!(
-                "  o PresentMon não gravou a sessão {} (pid {pid})",
-                arquivo.display()
-            ),
+        if conf.is_empty() {
+            println!("nenhuma melhora na descoberta: sem confirmação.");
+            return Ok(());
         }
-    }
-    match erro {
-        Some(e) => Err(e),
-        None => Ok(()),
+        for n in 1..=BLOCOS {
+            self.passada(BLOCOS + n, total, estratos, &conf, Some(CONFIRMACAO))?;
+            self.tirar_instaveis(&mut conf);
+            conf.retain(|_, c| !c.is_empty());
+        }
+        Ok(())
     }
 }
 
@@ -468,64 +782,155 @@ fn valores(s: &[Sessao], f: fn(&Sessao) -> Option<f64>) -> Vec<f64> {
     s.iter().filter_map(f).collect()
 }
 
-/// O candidato ainda pode melhorar alguma métrica com p ≤ 1/70 em 4 contra 4?
-pub fn ainda_pode_melhorar(base: &[Sessao], cand: &[Sessao]) -> bool {
+/// O candidato nunca sai no corte? Rejulgamentos, controles, compostos e
+/// `--sem-corte` (PRD §6.1).
+pub fn isento_do_corte(nome: &str, controle: bool, sem_corte: bool) -> bool {
+    sem_corte || controle || candidatos::rejulga(nome).is_some() || candidatos::eh_composto(nome)
+}
+
+/// O candidato ainda pode, em 4 contra 4, chegar a melhora (p ≤ 1/70) ou a
+/// piora (p ≤ 1/20) em alguma métrica do veredito fora dos grupos `fora`? A
+/// magnitude (≥ 2 % / ≥ 1 %) não entra: corta menos, nunca mais. Com menos de
+/// 2 sessões válidas de um lado não há como julgar: fica.
+pub fn ainda_pode_mudar(base: &[Sessao], cand: &[Sessao], fora: &[Grupo]) -> bool {
+    let n = BLOCOS as usize;
+    if base.len() < CORTE as usize || cand.len() < CORTE as usize {
+        return true;
+    }
     METRICAS
         .iter()
-        .filter(|(_, _, _, g)| *g != Grupo::Informativa)
+        .filter(|(_, _, _, g)| *g != Grupo::Informativa && !fora.contains(g))
         .any(|(_, f, maior, _)| {
             let (b, c) = (valores(base, *f), valores(cand, *f));
             !b.is_empty()
                 && !c.is_empty()
-                && ainda_pode(
-                    &b,
-                    &c,
-                    BLOCOS as usize,
-                    BLOCOS as usize,
-                    *maior,
-                    ALFA_DESCOBERTA,
-                )
+                && (ainda_pode(&b, &c, n, n, *maior, ALFA_DESCOBERTA)
+                    || ainda_pode(&b, &c, n, n, !*maior, ALFA_DANO))
         })
 }
 
-/// Decisões anteriores (`local/medicao/decisoes.json`).
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+/// Decisões anteriores (`decisoes.json`, `decisoes-bevy.json` e
+/// `decisoes-conjuntas.json`).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Decidido {
     pub decisao: Decisao,
     pub execucao: String,
     pub cena: String,
+    /// Decisão conjunta (`decidir`): as cenas de todas as execuções juntadas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cenas: Vec<String>,
 }
 
-fn arquivo_decisoes() -> PathBuf {
-    Path::new(PASTA).join("decisoes.json")
+impl Decidido {
+    /// Decisão final tomada com medições desta cena?
+    pub fn fechado_na_cena(&self, cena: &str) -> bool {
+        (self.cena == cena || self.cenas.iter().any(|c| c == cena))
+            && matches!(
+                self.decisao,
+                Decisao::Promover | Decisao::Descartar | Decisao::SemEfeito
+            )
+    }
 }
 
-fn ler_decisoes() -> BTreeMap<String, Decidido> {
-    std::fs::read(arquivo_decisoes())
+pub fn ler_decisoes(arquivo: &str) -> BTreeMap<String, Decidido> {
+    std::fs::read(Path::new(PASTA).join(arquivo))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
 }
 
-/// Candidatos padrão: sem os arquivados (a não ser com `tudo`) e sem os já
-/// decididos nesta cena; rejulgamentos sempre entram.
-pub fn padrao(tudo: bool, decididos: &BTreeMap<String, Decidido>) -> Vec<&'static str> {
+pub fn gravar_decisoes(arquivo: &str, d: &BTreeMap<String, Decidido>) -> Result<(), String> {
+    let p = Path::new(PASTA).join(arquivo);
+    std::fs::write(&p, serde_json::to_vec_pretty(d).unwrap_or_default())
+        .map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// Candidatos padrão do simulador: sem os arquivados (a não ser com `tudo`),
+/// sem os de cenário que ele não tem e sem os já decididos na cena dele
+/// (`decididos`, do próprio simulador, ou `conjuntas`, do `decidir`);
+/// rejulgamentos sempre entram.
+pub fn padrao(
+    sim: Simulador,
+    tudo: bool,
+    decididos: &BTreeMap<String, Decidido>,
+    conjuntas: &BTreeMap<String, Decidido>,
+) -> Vec<&'static str> {
+    let cena = sim.cena();
     candidatos::nomes_auto(tudo)
         .into_iter()
+        .filter(|n| candidatos::candidato(n).is_some_and(|c| sim.cenarios().contains(&c.cenario)))
         .filter(|n| {
             tudo || candidatos::rejulga(n).is_some()
-                || !decididos.get(*n).is_some_and(|d| {
-                    d.cena == CENA
-                        && matches!(
-                            d.decisao,
-                            Decisao::Promover | Decisao::Descartar | Decisao::SemEfeito
-                        )
-                })
+                || ![decididos, conjuntas]
+                    .iter()
+                    .any(|d| d.get(*n).is_some_and(|d| d.fechado_na_cena(cena)))
         })
         .collect()
 }
 
-fn meta(pasta: &Path, lista: &[&str], o: &Opcoes) -> serde_json::Value {
+/// Constantes do critério, para o `meta.json`.
+pub fn criterio() -> Value {
+    json!({
+        "GANHO_MINIMO": relatorio::GANHO_MINIMO,
+        "DANO_MINIMO": relatorio::DANO_MINIMO,
+        "MIN_SESSOES": relatorio::MIN_SESSOES,
+        "ALFA_DESCOBERTA": ALFA_DESCOBERTA,
+        "ALFA_DANO": ALFA_DANO,
+        "ALFA_CONFIRMA": ALFA_CONFIRMA,
+        "BLOCOS": BLOCOS,
+        "CORTE": CORTE,
+        "CASAMENTO_MINIMO": quadros::CASAMENTO_MINIMO,
+        "COBERTURA_MINIMA": quadros::COBERTURA_MINIMA,
+        "SEM_VSYNC_MINIMO": quadros::SEM_VSYNC_MINIMO,
+        "TEARING_MINIMO": quadros::TEARING_MINIMO,
+        "PRIMEIRO_PLANO_MINIMO": quadros::PRIMEIRO_PLANO_MINIMO,
+    })
+}
+
+/// O que entra no `meta.json` de uma execução.
+pub struct EntradaMeta<'a> {
+    pub commit: String,
+    pub driver: String,
+    pub gpu: String,
+    pub lista: &'a [&'static str],
+    pub o: &'a Opcoes,
+    /// Campos que vêm do ambiente ([`Base::meta`]): `regras`, `capacidades`,
+    /// `tela`, `frametune`.
+    pub ambiente: Value,
+}
+
+/// Campos do `meta.json` que vêm do ambiente.
+pub const CAMPOS_AMBIENTE: [&str; 4] = ["regras", "capacidades", "tela", "frametune"];
+
+/// `meta.json` de uma execução (função pura).
+pub fn montar_meta(e: &EntradaMeta<'_>) -> Value {
+    let o = e.o;
+    let bevy = o.sim == Simulador::Bevy;
+    let mut m = json!({
+        "commit": e.commit,
+        "driver": e.driver,
+        "gpu": e.gpu,
+        "simulador": o.sim.nome(),
+        "cena": o.cena(),
+        "candidatos": e.lista,
+        "apis": o.apis,
+        "uteis": o.uteis,
+        "ciclo": o.ciclo,
+        "semente": o.semente,
+        "latencia": if bevy { json!(o.latencia()) } else { Value::Null },
+        "pipeline": if bevy { json!(o.pipeline()) } else { Value::Null },
+        "controle": o.controle,
+        "sem_corte": o.sem_corte,
+        "mascara": relatorio::mascara_json(o.sim.mascara()),
+        "criterio": criterio(),
+    });
+    for k in CAMPOS_AMBIENTE {
+        m[k] = e.ambiente.get(k).cloned().unwrap_or(Value::Null);
+    }
+    m
+}
+
+fn gravar_meta(pasta: &Path, lista: &[&'static str], o: &Opcoes, base: &Base) -> Value {
     let commit = Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
         .output()
@@ -555,16 +960,13 @@ fn meta(pasta: &Path, lista: &[&str], o: &Opcoes) -> serde_json::Value {
         ),
         Err(_) => (String::new(), String::new()),
     };
-    let m = serde_json::json!({
-        "commit": commit,
-        "driver": driver,
-        "gpu": gpu,
-        "candidatos": lista,
-        "apis": o.apis,
-        "uteis": o.uteis,
-        "ciclo": o.ciclo,
-        "semente": o.semente,
-        "cena": CENA,
+    let m = montar_meta(&EntradaMeta {
+        commit,
+        driver,
+        gpu,
+        lista,
+        o,
+        ambiente: base.meta(),
     });
     let _ = std::fs::write(
         pasta.join("meta.json"),
@@ -573,24 +975,71 @@ fn meta(pasta: &Path, lista: &[&str], o: &Opcoes) -> serde_json::Value {
     m
 }
 
-fn ler_meta(pasta: &Path) -> Option<serde_json::Value> {
-    std::fs::read(pasta.join("meta.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
+/// Hz do monitor registrado no `meta.json` (`tela.hz`, ou `hz` direto).
+pub fn hz_do_meta(m: &Value) -> Option<u64> {
+    m.pointer("/tela/hz")
+        .or_else(|| m.get("hz"))
+        .and_then(Value::as_u64)
 }
 
-fn opcoes(args: &[String]) -> Result<Opcoes, String> {
+/// `(sha_settings, sha_base)` das regras aplicadas numa execução.
+pub fn sha_regras(m: &Value) -> Option<(&str, &str)> {
+    Some((
+        m.pointer("/regras/sha_settings")?.as_str()?,
+        m.pointer("/regras/sha_base")?.as_str()?,
+    ))
+}
+
+/// Uma execução anterior entra no histórico da regressão? Mesma cena e GPU,
+/// mesmo Hz (ausente = compatível) e mesmo sha das regras (ausente =
+/// incompatível).
+pub fn comparavel(atual: &Value, anterior: &Value) -> bool {
+    let igual = |k: &str| atual.get(k) == anterior.get(k);
+    let hz = match (hz_do_meta(atual), hz_do_meta(anterior)) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    };
+    let regras = matches!((sha_regras(atual), sha_regras(anterior)), (Some(a), Some(b)) if a == b);
+    igual("cena") && igual("gpu") && hz && regras
+}
+
+/// Opções comuns de `auto`, `checar` e `calibrar`.
+pub fn opcoes(args: &[String]) -> Result<Opcoes, String> {
+    let tem = |n: &str| args.iter().any(|a| a == n);
     let num = |n: &str, p: u32| -> Result<u32, String> {
         opcao(args, n).map_or(Ok(p), |v| {
             v.parse().map_err(|_| format!("{n} precisa ser um número"))
         })
     };
+    let sim = match opcao(args, "--sim") {
+        Some(v) => Simulador::de_nome(&v)?,
+        None if tem("--sim") => return Err("--sim precisa de um valor (nvt-sim ou bevy)".into()),
+        None => Simulador::NvtSim,
+    };
     let apis: Vec<String> = match opcao(args, "--apis") {
         Some(v) => v.split(',').map(|a| a.trim().to_owned()).collect(),
-        None => APIS.iter().map(|a| a.to_string()).collect(),
+        None => sim.apis().iter().map(|a| a.to_string()).collect(),
     };
-    if let Some(a) = apis.iter().find(|a| !APIS.contains(&a.as_str())) {
-        return Err(format!("API desconhecida “{a}” (use {})", APIS.join(",")));
+    if let Some(a) = apis.iter().find(|a| !sim.apis().contains(&a.as_str())) {
+        return Err(format!(
+            "API “{a}” não roda no {} (use {})",
+            sim.nome(),
+            sim.apis().join(",")
+        ));
+    }
+    let latencia = match opcao(args, "--latencia") {
+        Some(v) => Some(
+            v.parse::<u32>()
+                .ok()
+                .filter(|l| (1..=2).contains(l))
+                .ok_or("--latencia precisa ser 1 ou 2")?,
+        ),
+        None if tem("--latencia") => return Err("--latencia precisa ser 1 ou 2".into()),
+        None => None,
+    };
+    let pipeline = tem("--pipeline");
+    if sim != Simulador::Bevy && (latencia.is_some() || pipeline) {
+        return Err("--latencia e --pipeline só valem com --sim bevy".into());
     }
     let uteis = num("--uteis", UTEIS_PADRAO)?;
     if uteis < 4 {
@@ -603,11 +1052,40 @@ fn opcoes(args: &[String]) -> Result<Opcoes, String> {
             .map_or(1, |d| d.as_nanos() as u64),
     };
     Ok(Opcoes {
+        sim,
         uteis,
         ciclo: num("--ciclo", CICLO_PADRAO)?.max(1),
         apis,
         semente,
+        latencia,
+        pipeline,
+        controle: tem("--controle"),
+        sem_corte: tem("--sem-corte"),
     })
+}
+
+/// Nomes pedidos (argumentos antes da primeira opção).
+fn pedidos(args: &[String]) -> Vec<String> {
+    args.iter()
+        .take_while(|a| !a.starts_with("--"))
+        .cloned()
+        .collect()
+}
+
+/// Candidatos pelo nome, só de cenários que o simulador tem.
+fn por_nome(pedidos: &[String], sim: Simulador) -> Result<Vec<&'static str>, String> {
+    let mut v = Vec::new();
+    for p in pedidos {
+        let c = candidatos::candidato(p).ok_or_else(|| format!("candidato desconhecido “{p}”"))?;
+        if !sim.cenarios().contains(&c.cenario) {
+            return Err(format!(
+                "“{p}” é do cenário {}, que só o nvt-sim tem",
+                c.cenario.nome()
+            ));
+        }
+        v.push(c.nome);
+    }
+    Ok(v)
 }
 
 fn tempo(inicio: Instant) -> String {
@@ -615,32 +1093,45 @@ fn tempo(inicio: Instant) -> String {
     format!("{} min {:02} s", s / 60, s % 60)
 }
 
+fn conferir_nada_ligado() -> Result<(), String> {
+    match candidatos::estado(Path::new(PASTA))? {
+        Some(c) => Err(format!(
+            "“{c}” ainda está ligado: rode `nvt-medir voltar` antes"
+        )),
+        None => Ok(()),
+    }
+}
+
 pub fn rodar(args: &[String]) -> Result<(), String> {
     let o = opcoes(args)?;
     let tudo = args.iter().any(|a| a == "--tudo");
-    let so_regressao = args.iter().any(|a| a == "--regressao");
-    let pedidos: Vec<String> = args
-        .iter()
-        .take_while(|a| !a.starts_with("--"))
-        .cloned()
-        .collect();
-    let lista: Vec<&'static str> = if so_regressao {
+    let pedidos = pedidos(args);
+    let lista: Vec<&'static str> = if args.iter().any(|a| a == "--regressao") {
         Vec::new()
     } else if pedidos.is_empty() || pedidos.iter().any(|p| p == "todos") {
-        padrao(tudo, &ler_decisoes())
+        padrao(
+            o.sim,
+            tudo,
+            &ler_decisoes(o.sim.arquivo_decisoes()),
+            &ler_decisoes(DECISOES_CONJUNTAS),
+        )
     } else {
-        let mut v = Vec::new();
-        for p in &pedidos {
-            let c =
-                candidatos::candidato(p).ok_or_else(|| format!("candidato desconhecido “{p}”"))?;
-            v.push(c.nome);
-        }
-        v
+        por_nome(&pedidos, o.sim)?
     };
     let estratos = estratos(&lista, &o.apis);
     let (sessoes_max, min_max, min_tipico) = estimativa(&estratos, &o);
 
     if args.iter().any(|a| a == "--plano") {
+        // Só a agenda: não compila o simulador nem confere o ambiente.
+        println!(
+            "simulador {} · cena “{}” · APIs {}",
+            o.sim.nome(),
+            o.cena(),
+            o.apis.join(", ")
+        );
+        if o.controle {
+            println!("controle: sem corte, confirmação sempre");
+        }
         for e in &estratos {
             println!("{:<14} base + {}", e.rotulo(), e.candidatos.join(", "));
         }
@@ -652,36 +1143,14 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
     }
 
     // Conferências antes de mexer em qualquer coisa.
-    if let Some(c) = candidatos::estado(Path::new(PASTA))? {
-        return Err(format!(
-            "“{c}” ainda está ligado: rode `nvt-medir voltar` antes"
-        ));
-    }
-    conferir_frametune()?;
-    let sim = simulador()?;
+    conferir_nada_ligado()?;
     let inicio = Instant::now();
-
-    let execucao = execucoes().join(carimbo());
-    std::fs::create_dir_all(&execucao).map_err(|e| format!("{}: {e}", execucao.display()))?;
-    meta(&execucao, &lista, &o);
-    println!(
-        "execução {} · {} estratos · típico ~{min_tipico:.0} min (pior caso ~{min_max:.0} min) · não use o PC até o fim",
-        execucao.display(),
-        estratos.len()
-    );
-
-    let usa_jogo = estratos.iter().any(|e| e.cenario == Cenario::Jogo);
-    if usa_jogo {
-        candidatos::preparar_jogo(Path::new(PASTA), &sim)?;
-    }
-    let r = medir(&sim, &execucao, &estratos, &o);
-    let desfeito = if usa_jogo {
-        candidatos::desfazer_preparo(Path::new(PASTA)).map(|_| ())
-    } else {
-        Ok(())
-    };
-    r?;
-    desfeito?;
+    let mut base = Base::abrir(o.sim)?;
+    let r = executar(&o, &lista, &estratos, &mut base, (min_tipico, min_max));
+    // A base volta sempre, também depois de erro.
+    let fechado = base.fechar();
+    let execucao = r?;
+    fechado?;
 
     // Relatório, regressão e decisões.
     let mut texto = relatorio::texto(&execucao)?;
@@ -691,21 +1160,20 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut decididos = ler_decisoes();
+    let arquivo = o.sim.arquivo_decisoes();
+    let mut decididos = ler_decisoes(arquivo);
     for (c, d) in &decisoes {
         decididos.insert(
             c.clone(),
             Decidido {
                 decisao: *d,
                 execucao: nome_exec.clone(),
-                cena: CENA.into(),
+                cena: o.cena(),
+                cenas: Vec::new(),
             },
         );
     }
-    let _ = std::fs::write(
-        arquivo_decisoes(),
-        serde_json::to_vec_pretty(&decididos).unwrap_or_default(),
-    );
+    let _ = gravar_decisoes(arquivo, &decididos);
     texto.push_str(&crate::promocao::gerar(&execucao, &decisoes)?);
     texto.push_str(&format!("\ntempo total: {}\n", tempo(inicio)));
     std::fs::write(execucao.join("relatorio.txt"), &texto)
@@ -714,156 +1182,93 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Aquecimento, passadas, corte e confirmação.
-fn medir(sim: &Path, execucao: &Path, estratos: &[Estrato], o: &Opcoes) -> Result<(), String> {
-    let mut sorteio = Sorteio::novo(o.semente);
-    let mut memoria = BTreeMap::new();
-    // Aquecimento: térmico uma vez e uma sessão curta por API (shaders e
-    // pipelines), descartados.
-    let mut apis_vistas = BTreeSet::new();
-    for e in estratos {
-        if !apis_vistas.insert(e.api.clone()) {
-            continue;
-        }
-        let aquecer = if apis_vistas.len() == 1 {
-            AQUECER_EXECUCAO
-        } else {
-            10
-        };
-        println!("aquecimento {} ({aquecer} s)", e.api);
-        let tmp = execucao.join(format!("aquecimento-{}.csv", e.api));
-        let curto = Opcoes {
-            uteis: 1,
-            ..o.clone()
-        };
-        sessao(sim, Cenario::Livre, &e.api, &tmp, &curto, aquecer)?;
-        let _ = std::fs::remove_file(tmp.with_extension("json"));
-        let _ = std::fs::remove_file(tmp.with_extension("quadros"));
+/// Compila, cria a execução, prepara o cenário `jogo` e mede. Devolve a
+/// pasta da execução; um erro no meio fica em `erro.txt` dela.
+fn executar(
+    o: &Opcoes,
+    lista: &[&'static str],
+    estratos: &[Estrato],
+    base: &mut Base,
+    (min_tipico, min_max): (f64, f64),
+) -> Result<PathBuf, String> {
+    let sim = o.sim.compilar()?;
+    let execucao = execucoes().join(carimbo());
+    std::fs::create_dir_all(&execucao).map_err(|e| format!("{}: {e}", execucao.display()))?;
+    gravar_meta(&execucao, lista, o, base);
+    println!(
+        "execução {} · {} · {} estratos · típico ~{min_tipico:.0} min (pior caso ~{min_max:.0} min) · não use o PC até o fim",
+        execucao.display(),
+        o.sim.nome(),
+        estratos.len()
+    );
+    let mut medido = Ok(());
+    if estratos.iter().any(|e| e.cenario == Cenario::Jogo) {
+        medido = base.preparar_jogo(&sim);
     }
-
-    let total = BLOCOS * 2;
-    let mut vivos: BTreeMap<String, Vec<&'static str>> = estratos
-        .iter()
-        .map(|e| (e.rotulo(), e.candidatos.clone()))
-        .collect();
-    for n in 1..=BLOCOS {
-        passada(
-            n,
-            total,
-            sim,
-            execucao,
-            estratos,
-            &vivos,
-            None,
-            o,
-            &mut sorteio,
-            &mut memoria,
-        )?;
-        if n == CORTE {
-            let mut cortados = String::new();
-            for e in estratos {
-                let grupos = relatorio::sessoes(&e.pasta(execucao))?;
-                let base = grupos.get("base").cloned().unwrap_or_default();
-                let lista = vivos.get_mut(&e.rotulo()).expect("todo estrato tem lista");
-                lista.retain(|c| {
-                    let cand = grupos.get(*c).cloned().unwrap_or_default();
-                    let fica = ainda_pode_melhorar(&base, &cand);
-                    if !fica {
-                        cortados.push_str(&format!("{}/{c}\n", e.rotulo()));
-                        println!("corte · {}: {c} (sem chance de melhora)", e.rotulo());
-                    }
-                    fica
-                });
-            }
-            let _ = std::fs::write(execucao.join(CORTADOS), cortados);
-            // Estrato sem candidato vivo: só o `livre` continua (regressão).
-            vivos.retain(|r, c| !c.is_empty() || r.starts_with("livre/"));
-        }
+    if medido.is_ok() {
+        medido = Rodada::nova(&sim, &execucao, o, base).medir(estratos);
     }
-
-    // Confirmação: só quem melhorou na descoberta, com sessões novas.
-    let mut conf: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
-    for e in estratos {
-        let grupos = relatorio::sessoes(&e.pasta(execucao))?;
-        let Some(base) = grupos.get("base") else {
-            continue;
-        };
-        for c in vivos.get(&e.rotulo()).into_iter().flatten() {
-            if let Some(cand) = grupos.get(*c) {
-                if matches!(relatorio::efeito(base, cand), Efeito::Melhora(_)) {
-                    conf.entry(e.rotulo()).or_default().push(c);
-                }
-            }
-        }
+    if let Err(e) = &medido {
+        let _ = std::fs::write(execucao.join("erro.txt"), e);
     }
-    if conf.is_empty() {
-        println!("nenhuma melhora na descoberta: sem confirmação.");
-        return Ok(());
-    }
-    for n in 1..=BLOCOS {
-        passada(
-            BLOCOS + n,
-            total,
-            sim,
-            execucao,
-            estratos,
-            &conf,
-            Some(CONFIRMACAO),
-            o,
-            &mut sorteio,
-            &mut memoria,
-        )?;
-    }
-    Ok(())
+    medido.map(|_| execucao)
 }
 
-/// Checagem rápida: uma sessão curta de cada candidato do padrão e da base
-/// de cada estrato, para ver se cada modo do simulador e cada ajuste pegou
-/// (junção com o PresentMon, modo de apresentação, prioridade do processo,
-/// recursos de jogo do Windows).
+/// Checagem rápida: uma sessão curta de cada candidato pedido (padrão: os do
+/// `auto`, sem pular os decididos) e da base de cada estrato, para ver se
+/// cada modo do simulador e cada ajuste pegou. Por linha: junção, primeiro
+/// plano, V-Sync, tearing, modo, Hz, prioridade, recursos de jogo e exe; a
+/// sessão que a trava recusa sai marcada RECUSADA com o motivo.
 pub fn checar(args: &[String]) -> Result<(), String> {
     let mut o = opcoes(args)?;
     if opcao(args, "--uteis").is_none() {
         o.uteis = 4;
     }
-    let lista = padrao(false, &BTreeMap::new());
+    let pedidos = pedidos(args);
+    let lista = if pedidos.is_empty() {
+        padrao(o.sim, false, &BTreeMap::new(), &BTreeMap::new())
+    } else {
+        por_nome(&pedidos, o.sim)?
+    };
     let estratos = estratos(&lista, &o.apis);
-    if let Some(c) = candidatos::estado(Path::new(PASTA))? {
-        return Err(format!(
-            "“{c}” ainda está ligado: rode `nvt-medir voltar` antes"
-        ));
-    }
-    conferir_frametune()?;
-    let sim = simulador()?;
+    conferir_nada_ligado()?;
+    let mut base = Base::abrir(o.sim)?;
+    let r = checar_com(&o, &lista, &estratos, &mut base);
+    let fechado = base.fechar();
+    let t = r?;
+    fechado?;
+    println!("\n{t}");
+    Ok(())
+}
+
+fn checar_com(
+    o: &Opcoes,
+    lista: &[&'static str],
+    estratos: &[Estrato],
+    base: &mut Base,
+) -> Result<String, String> {
+    let sim = o.sim.compilar()?;
     let execucao = execucoes().join(format!("checagem-{}", carimbo()));
     std::fs::create_dir_all(&execucao).map_err(|e| e.to_string())?;
-    let usa_jogo = estratos.iter().any(|e| e.cenario == Cenario::Jogo);
-    if usa_jogo {
-        candidatos::preparar_jogo(Path::new(PASTA), &sim)?;
+    gravar_meta(&execucao, lista, o, base);
+    if estratos.iter().any(|e| e.cenario == Cenario::Jogo) {
+        base.preparar_jogo(&sim)?;
     }
     let vivos: BTreeMap<String, Vec<&'static str>> = estratos
         .iter()
         .map(|e| (e.rotulo(), e.candidatos.clone()))
         .collect();
-    let r = passada(
-        1,
-        1,
-        &sim,
-        &execucao,
-        &estratos,
-        &vivos,
-        None,
-        &o,
-        &mut Sorteio::novo(o.semente),
-        &mut BTreeMap::new(),
-    );
-    if usa_jogo {
-        candidatos::desfazer_preparo(Path::new(PASTA))?;
-    }
-    r?;
+    let mut rodada = Rodada::nova(&sim, &execucao, o, base);
+    let hz_meta = rodada.hz_meta;
+    rodada.passada(1, 1, estratos, &vivos, None)?;
     let mut t = String::new();
-    for e in &estratos {
+    for e in estratos {
         let pasta = e.pasta(&execucao);
+        let motivos: BTreeMap<String, String> = relatorio::ler(&pasta)?
+            .recusadas
+            .into_iter()
+            .map(|r| (r.sessao, r.motivo))
+            .collect();
         let mut arquivos: Vec<PathBuf> = std::fs::read_dir(&pasta)
             .map_err(|x| x.to_string())?
             .filter_map(|x| x.ok().map(|x| x.path()))
@@ -871,48 +1276,74 @@ pub fn checar(args: &[String]) -> Result<(), String> {
             .collect();
         arquivos.sort();
         for j in arquivos {
-            let resumo: serde_json::Value = std::fs::read(&j)
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or_default();
-            let csv = j.with_extension("csv");
-            let sessao = Sessao::de_arquivo(&csv);
-            t.push_str(&format!(
-                "{:<14} {:<32} exe {} · prioridade 0x{:X}{} · recursos de jogo {} · {}\n",
-                e.rotulo(),
-                j.file_stem()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                resumo.get("exe").and_then(|v| v.as_str()).unwrap_or("?"),
-                resumo
-                    .get("prioridade")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0),
-                if resumo.get("prioridade").and_then(|v| v.as_u64())
-                    == Some(u64::from(PRIORIDADE_ALTA))
-                {
-                    " (alta)"
-                } else {
-                    ""
-                },
-                resumo
-                    .get("recursos_jogo")
-                    .map_or("?".into(), |v| v.to_string()),
-                match sessao {
-                    Ok(s) => format!(
-                        "modo {} · {} frames · entrada→tela {:.2} ms",
-                        s.modo,
-                        s.frames,
-                        s.entrada_tela_media.unwrap_or(f64::NAN)
-                    ),
-                    Err(x) => format!("ERRO: {x}"),
-                }
-            ));
+            t.push_str(&linha_checagem(&e.rotulo(), &j, &motivos, hz_meta));
+            t.push('\n');
         }
     }
+    for (chave, motivo) in relatorio::instaveis(&execucao) {
+        t.push_str(&format!("{chave}: INSTÁVEL ({motivo})\n"));
+    }
     std::fs::write(execucao.join("relatorio.txt"), &t).map_err(|e| e.to_string())?;
-    println!("\n{t}");
-    Ok(())
+    Ok(t)
+}
+
+fn pct(x: Option<f64>) -> String {
+    x.map_or("—".into(), |v| format!("{:.1}%", v * 100.0))
+}
+
+/// Uma linha do `checar` (M11).
+fn linha_checagem(
+    estrato: &str,
+    json: &Path,
+    motivos: &BTreeMap<String, String>,
+    hz_meta: Option<u32>,
+) -> String {
+    let nome = json
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let sessao = nome.trim_end_matches(".recusada");
+    let resumo = std::fs::read_to_string(json)
+        .ok()
+        .and_then(|t| quadros::Resumo::de_json(&t).ok());
+    let mut l = format!("{estrato:<14} {sessao:<30}");
+    match relatorio::diagnostico(&json.with_extension("csv")) {
+        Ok((_, m)) => l.push_str(&format!(
+            " casamento {} · cobertura {} · sem V-Sync {} · AllowsTearing {} · modo {} · {} quadros · entrada→tela {}",
+            pct(Some(m.casamento)),
+            pct(Some(m.cobertura)),
+            pct(m.sem_vsync),
+            pct(m.tearing),
+            m.modo,
+            m.ft.len(),
+            m.entrada_media
+                .map_or("—".into(), |v| format!("{v:.2} ms"))
+        )),
+        Err(e) => l.push_str(&format!(" {e}")),
+    }
+    if let Some(r) = &resumo {
+        let alta = if r.prioridade == Some(PRIORIDADE_ALTA) {
+            " (alta)"
+        } else {
+            ""
+        };
+        l.push_str(&format!(
+            " · primeiro plano {} · {} · prioridade 0x{:X}{alta} · recursos de jogo {} · exe {}",
+            r.primeiro_plano.map_or("—".into(), |p| format!("{p:.2}")),
+            r.hz.or(hz_meta)
+                .map_or("Hz —".into(), |h| format!("{h} Hz")),
+            r.prioridade.unwrap_or(0),
+            r.recursos_jogo.map_or("?".into(), |b| b.to_string()),
+            r.exe
+        ));
+    }
+    if nome.ends_with(".recusada") {
+        l.push_str(&format!(
+            " · RECUSADA: {}",
+            motivos.get(sessao).map_or("?", String::as_str)
+        ));
+    }
+    l
 }
 
 /// Calibração: `n` bases curtas por API, e a variação entre elas.
@@ -921,10 +1352,21 @@ pub fn calibrar(args: &[String]) -> Result<(), String> {
     let n: u32 = opcao(args, "--sessoes").map_or(Ok(8), |v| {
         v.parse().map_err(|_| "--sessoes precisa ser um número")
     })?;
-    conferir_frametune()?;
-    let sim = simulador()?;
+    conferir_nada_ligado()?;
+    let mut base = Base::abrir(o.sim)?;
+    let r = calibrar_com(&o, n, &mut base);
+    let fechado = base.fechar();
+    let t = r?;
+    fechado?;
+    println!("{t}");
+    Ok(())
+}
+
+fn calibrar_com(o: &Opcoes, n: u32, base: &mut Base) -> Result<String, String> {
+    let sim = o.sim.compilar()?;
     let execucao = execucoes().join(format!("calibracao-{}", carimbo()));
-    let mut sorteio = Sorteio::novo(o.semente);
+    std::fs::create_dir_all(&execucao).map_err(|e| e.to_string())?;
+    gravar_meta(&execucao, &[], o, base);
     let estratos: Vec<Estrato> = o
         .apis
         .iter()
@@ -936,42 +1378,28 @@ pub fn calibrar(args: &[String]) -> Result<(), String> {
         .collect();
     let vivos: BTreeMap<String, Vec<&'static str>> =
         estratos.iter().map(|e| (e.rotulo(), Vec::new())).collect();
-    let mut memoria = BTreeMap::new();
+    let mut rodada = Rodada::nova(&sim, &execucao, o, base);
     for e in &estratos {
         let tmp = execucao.join(format!("aquecimento-{}.csv", e.api));
-        std::fs::create_dir_all(&execucao).map_err(|e| e.to_string())?;
-        sessao(
-            &sim,
-            Cenario::Livre,
-            &e.api,
-            &tmp,
-            &Opcoes {
-                uteis: 1,
-                ..o.clone()
-            },
-            20,
-        )?;
+        rodada
+            .sessao(Cenario::Livre, &e.api, &tmp, 1, 20)
+            .map_err(|f| format!("aquecimento: {}", f.texto()))?;
     }
     for p in 1..=n {
-        passada(
-            p,
-            n,
-            &sim,
-            &execucao,
-            &estratos,
-            &vivos,
-            None,
-            &o,
-            &mut sorteio,
-            &mut memoria,
-        )?;
+        rodada.passada(p, n, &estratos, &vivos, None)?;
     }
-    let mut t = format!("calibração: {n} bases de {} s por API\n", o.uteis);
+    let mut t = format!(
+        "calibração ({}): {n} bases de {} s por API\n",
+        o.sim.nome(),
+        o.uteis
+    );
     for e in &estratos {
-        let base = relatorio::sessoes(&e.pasta(&execucao))?
-            .remove("base")
-            .unwrap_or_default();
+        let l = relatorio::ler(&e.pasta(&execucao))?;
+        let base = l.grupos.get("base").cloned().unwrap_or_default();
         t.push_str(&format!("{}:\n", e.api));
+        if !l.recusadas.is_empty() {
+            t.push_str(&format!("  {} sessões recusadas\n", l.recusadas.len()));
+        }
         for (nome, f, _, g) in METRICAS {
             if g == Grupo::Informativa {
                 continue;
@@ -986,17 +1414,13 @@ pub fn calibrar(args: &[String]) -> Result<(), String> {
         }
     }
     std::fs::write(execucao.join("relatorio.txt"), &t).map_err(|e| e.to_string())?;
-    println!("{t}");
-    Ok(())
+    Ok(t)
 }
 
-/// Base do cenário `livre` em cada API contra as execuções anteriores com a
-/// mesma cena e a mesma GPU.
+/// Base do cenário `livre` em cada API contra as execuções anteriores
+/// comparáveis ([`comparavel`]).
 fn regressao_execucao(execucao: &Path, apis: &[String]) -> Result<String, String> {
-    let meta_atual = ler_meta(execucao).unwrap_or_default();
-    let mesma = |m: &serde_json::Value| {
-        m.get("cena") == meta_atual.get("cena") && m.get("gpu") == meta_atual.get("gpu")
-    };
+    let meta_atual = relatorio::ler_meta(execucao).unwrap_or_default();
     let mut anteriores: Vec<PathBuf> = std::fs::read_dir(execucoes())
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -1006,7 +1430,7 @@ fn regressao_execucao(execucao: &Path, apis: &[String]) -> Result<String, String
                 && p.file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.chars().next().is_some_and(|c| c.is_ascii_digit()))
-                && ler_meta(p).is_some_and(|m| mesma(&m))
+                && relatorio::ler_meta(p).is_some_and(|m| comparavel(&meta_atual, &m))
         })
         .collect();
     anteriores.sort();
@@ -1032,7 +1456,7 @@ fn regressao_execucao(execucao: &Path, apis: &[String]) -> Result<String, String
         }
         let Some((nome, ultima)) = historico.first() else {
             t.push_str(&format!(
-                "\n{api}: primeira execução desta cena nesta GPU, sem histórico para comparar.\n"
+                "\n{api}: sem execução anterior comparável (mesma cena, GPU, Hz e regras), sem histórico.\n"
             ));
             continue;
         };
@@ -1078,11 +1502,32 @@ mod testes {
 
     fn o() -> Opcoes {
         Opcoes {
+            sim: Simulador::NvtSim,
             uteis: UTEIS_PADRAO,
             ciclo: CICLO_PADRAO,
-            apis: APIS.iter().map(|a| a.to_string()).collect(),
+            apis: crate::APIS.iter().map(|a| a.to_string()).collect(),
             semente: 7,
+            latencia: None,
+            pipeline: false,
+            controle: false,
+            sem_corte: false,
         }
+    }
+
+    fn o_bevy() -> Opcoes {
+        Opcoes {
+            sim: Simulador::Bevy,
+            apis: vec!["dx12".into(), "vulkan".into()],
+            ..o()
+        }
+    }
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(str::to_owned).collect()
+    }
+
+    fn vazio() -> BTreeMap<String, Decidido> {
+        BTreeMap::new()
     }
 
     #[test]
@@ -1117,7 +1562,7 @@ mod testes {
 
     #[test]
     fn estratos_do_padrao() {
-        let lista = padrao(false, &BTreeMap::new());
+        let lista = padrao(Simulador::NvtSim, false, &vazio(), &vazio());
         let e = estratos(&lista, &o().apis);
         let nomes: Vec<String> = e.iter().map(Estrato::rotulo).collect();
         assert_eq!(
@@ -1134,11 +1579,37 @@ mod testes {
         let jogo = e.iter().find(|x| x.cenario == Cenario::Jogo).unwrap();
         assert_eq!(
             jogo.candidatos,
-            ["prioridade-alta-jogo", "sem-energia-por-jogo"]
+            [
+                "prioridade-alta-jogo",
+                "platform-boost-jogo",
+                "sem-energia-por-jogo"
+            ]
         );
         // Pedido pelo nome, o cenário legado aparece.
         let e = estratos(&["owg-on"], &o().apis);
         assert!(e.iter().any(|x| x.rotulo() == "legado/dx11"));
+    }
+
+    #[test]
+    fn estratos_do_bevy() {
+        let lista = padrao(Simulador::Bevy, false, &vazio(), &vazio());
+        let e = estratos(&lista, &o_bevy().apis);
+        let nomes: Vec<String> = e.iter().map(Estrato::rotulo).collect();
+        assert_eq!(
+            nomes,
+            ["livre/dx12", "livre/vulkan", "jogo/dx12", "jogo/vulkan"]
+        );
+        assert!(e.iter().all(|x| x.cenario != Cenario::Legado));
+        // Mesmo com tudo, nenhum legado nem candidato só de DX11.
+        let lista = padrao(Simulador::Bevy, true, &vazio(), &vazio());
+        assert!(
+            estratos(&lista, &o_bevy().apis)
+                .iter()
+                .all(|x| x.cenario != Cenario::Legado && x.api != "dx11")
+        );
+        // Legado pedido pelo nome: erro.
+        assert!(por_nome(&["owg-on".into()], Simulador::Bevy).is_err());
+        assert!(por_nome(&["owg-on".into()], Simulador::NvtSim).is_ok());
     }
 
     #[test]
@@ -1150,10 +1621,18 @@ mod testes {
 
     #[test]
     fn estimativa_bem_abaixo_das_duas_horas() {
-        let lista = padrao(false, &BTreeMap::new());
+        let lista = padrao(Simulador::NvtSim, false, &vazio(), &vazio());
         let (_, pior, tipico) = estimativa(&estratos(&lista, &o().apis), &o());
         assert!(tipico < 30.0, "típico {tipico:.1} min");
         assert!(pior < 75.0, "pior caso {pior:.1} min");
+    }
+
+    #[test]
+    fn estimativa_bevy_dentro_do_limite() {
+        let lista = padrao(Simulador::Bevy, false, &vazio(), &vazio());
+        let (_, pior, tipico) = estimativa(&estratos(&lista, &o_bevy().apis), &o_bevy());
+        assert!(tipico < 30.0, "típico {tipico:.1} min");
+        assert!(pior < 90.0, "pior caso {pior:.1} min");
     }
 
     #[test]
@@ -1166,15 +1645,70 @@ mod testes {
                     decisao: Decisao::SemEfeito,
                     execucao: "x".into(),
                     cena: CENA.into(),
+                    cenas: Vec::new(),
                 },
             );
         }
-        let p = padrao(false, &d);
+        let p = padrao(Simulador::NvtSim, false, &d, &vazio());
         assert!(!p.contains(&"prioridade-alta-jogo"));
         assert!(p.contains(&"sem-sync"));
         // Cena antiga não conta.
         d.get_mut("prioridade-alta-jogo").unwrap().cena = "nvt-sim 2".into();
-        assert!(padrao(false, &d).contains(&"prioridade-alta-jogo"));
+        assert!(padrao(Simulador::NvtSim, false, &d, &vazio()).contains(&"prioridade-alta-jogo"));
+    }
+
+    #[test]
+    fn decisoes_por_simulador() {
+        let decidido = |cena: &str, cenas: Vec<String>| Decidido {
+            decisao: Decisao::Descartar,
+            execucao: "x".into(),
+            cena: cena.into(),
+            cenas,
+        };
+        let c = "platform-boost-jogo";
+        let mut bevy = vazio();
+        bevy.insert(c.into(), decidido(crate::sim::CENA_BEVY, Vec::new()));
+        // O decidido no Bevy sai do padrão do Bevy, não do nvt-sim.
+        assert!(!padrao(Simulador::Bevy, false, &bevy, &vazio()).contains(&c));
+        assert!(padrao(Simulador::NvtSim, false, &bevy, &vazio()).contains(&c));
+        let mut sim = vazio();
+        sim.insert(c.into(), decidido(CENA, Vec::new()));
+        assert!(!padrao(Simulador::NvtSim, false, &sim, &vazio()).contains(&c));
+        assert!(padrao(Simulador::Bevy, false, &sim, &vazio()).contains(&c));
+        // A decisão conjunta sai dos dois.
+        let mut conj = vazio();
+        conj.insert(
+            c.into(),
+            decidido("", vec![CENA.to_owned(), crate::sim::CENA_BEVY.to_owned()]),
+        );
+        assert!(!padrao(Simulador::Bevy, false, &vazio(), &conj).contains(&c));
+        assert!(!padrao(Simulador::NvtSim, false, &vazio(), &conj).contains(&c));
+        assert_ne!(Simulador::Bevy.arquivo_decisoes(), DECISOES_CONJUNTAS);
+        assert_ne!(Simulador::NvtSim.arquivo_decisoes(), DECISOES_CONJUNTAS);
+    }
+
+    #[test]
+    fn opcoes_com_sim() {
+        let b = opcoes(&args("--sim bevy --semente 1")).unwrap();
+        assert_eq!(b.sim, Simulador::Bevy);
+        assert_eq!(b.apis, ["dx12", "vulkan"]);
+        assert_eq!(b.latencia(), crate::sim::LATENCIA_BEVY);
+        assert_eq!(b.cena(), crate::sim::CENA_BEVY);
+        assert!(opcoes(&args("--sim bevy --apis dx11")).is_err());
+        assert!(opcoes(&args("--latencia 1")).is_err());
+        assert!(opcoes(&args("--pipeline")).is_err());
+        assert!(opcoes(&args("--sim xyz")).is_err());
+        assert!(opcoes(&args("--sim")).is_err());
+        assert!(opcoes(&args("--sim bevy --latencia 3")).is_err());
+        let b1 = opcoes(&args("--sim bevy --latencia 1 --pipeline --semente 1")).unwrap();
+        assert_eq!((b1.latencia(), b1.pipeline()), (1, true));
+        assert_ne!(b1.cena(), crate::sim::CENA_BEVY);
+        // Sem --sim: como antes.
+        let n = opcoes(&args("--semente 7")).unwrap();
+        assert_eq!(n, o());
+        assert_eq!(n.cena(), CENA);
+        let c = opcoes(&args("--sim bevy --controle --sem-corte --semente 1")).unwrap();
+        assert!(c.controle && c.sem_corte);
     }
 
     fn sessao_com(osc: f64) -> Sessao {
@@ -1199,14 +1733,150 @@ mod testes {
     #[test]
     fn corte_mantem_quem_ainda_pode() {
         let base = vec![sessao_com(10.0), sessao_com(10.1)];
-        assert!(ainda_pode_melhorar(
+        assert!(ainda_pode_mudar(
             &base,
-            &[sessao_com(8.0), sessao_com(8.1)]
+            &[sessao_com(8.0), sessao_com(8.1)],
+            &[]
         ));
         // Sobreposto em tudo: sai.
-        assert!(!ainda_pode_melhorar(
+        assert!(!ainda_pode_mudar(
             &base,
-            &[sessao_com(10.05), sessao_com(9.0)]
+            &[sessao_com(10.05), sessao_com(9.0)],
+            &[]
         ));
+    }
+
+    #[test]
+    fn corte_reconhece_piora() {
+        let base = vec![sessao_com(10.0), sessao_com(10.1)];
+        // Pior em todos os pares: ainda pode chegar a piora em 4 contra 4.
+        assert!(ainda_pode_mudar(
+            &base,
+            &[sessao_com(12.0), sessao_com(12.1)],
+            &[]
+        ));
+        // Equilibrado: cortado.
+        assert!(!ainda_pode_mudar(
+            &base,
+            &[sessao_com(10.05), sessao_com(9.95)],
+            &[]
+        ));
+        // Melhor em todos: continua.
+        assert!(ainda_pode_mudar(
+            &base,
+            &[sessao_com(8.0), sessao_com(8.1)],
+            &[]
+        ));
+        // Diferença só num grupo mascarado: cortado.
+        let lat = |t: f64| Sessao {
+            tela_media: Some(t),
+            tela_p99: Some(t * 2.0),
+            ..sessao_com(10.0)
+        };
+        let b = vec![lat(8.0), lat(8.1)];
+        let pior = [lat(12.0), lat(12.1)];
+        assert!(ainda_pode_mudar(&b, &pior, &[]));
+        assert!(!ainda_pode_mudar(&b, &pior, &[Grupo::Latencia]));
+        // Sem sessões válidas suficientes para julgar: fica.
+        assert!(ainda_pode_mudar(&base, &[sessao_com(10.05)], &[]));
+    }
+
+    #[test]
+    fn sem_corte_para_rejulgamento_controle_e_compostos() {
+        for c in ["sem-sync", "sem-baixa-latencia", "sem-energia-por-jogo"] {
+            assert!(isento_do_corte(c, false, false), "{c}");
+        }
+        for c in candidatos::COMPOSTOS {
+            assert!(isento_do_corte(c, false, false), "{c}");
+        }
+        assert!(!isento_do_corte("platform-boost-jogo", false, false));
+        assert!(isento_do_corte("platform-boost-jogo", true, false));
+        assert!(isento_do_corte("platform-boost-jogo", false, true));
+    }
+
+    fn meta(cena: &str, gpu: &str, hz: Option<u64>, sha: Option<&str>) -> Value {
+        let mut m = json!({"cena": cena, "gpu": gpu});
+        if let Some(h) = hz {
+            m["tela"] = json!({"hz": h});
+        }
+        if let Some(s) = sha {
+            m["regras"] = json!({"sha_settings": "s", "sha_base": s});
+        }
+        m
+    }
+
+    #[test]
+    fn regressao_hz_ausente_compativel() {
+        let atual = meta(CENA, "g", Some(240), Some("a"));
+        assert!(comparavel(&atual, &meta(CENA, "g", None, Some("a"))));
+        assert!(comparavel(&atual, &meta(CENA, "g", Some(240), Some("a"))));
+        assert!(!comparavel(&atual, &meta(CENA, "g", Some(144), Some("a"))));
+        assert!(!comparavel(&atual, &meta(CENA, "g", Some(240), Some("b"))));
+        assert!(!comparavel(&atual, &meta(CENA, "g", Some(240), None)));
+        assert!(!comparavel(
+            &atual,
+            &meta("outra", "g", Some(240), Some("a"))
+        ));
+        assert!(!comparavel(&atual, &meta(CENA, "h", Some(240), Some("a"))));
+    }
+
+    #[test]
+    fn meta_completo() {
+        let o = o_bevy();
+        let ambiente = json!({
+            "regras": {"origem": "arvore", "sha_settings": "s", "sha_base": "b", "commit": "c", "limpo": true},
+            "capacidades": {"gpu": "x"},
+            "tela": {"hz": 240, "hz_max": 240, "largura": 1920, "altura": 1080},
+            "frametune": {"ligado": false},
+        });
+        let m = montar_meta(&EntradaMeta {
+            commit: "abc".into(),
+            driver: "621.40".into(),
+            gpu: "GPU".into(),
+            lista: &["sem-sync"],
+            o: &o,
+            ambiente,
+        });
+        assert_eq!(m["simulador"], "nvt-bevy");
+        assert_eq!(m["cena"], crate::sim::CENA_BEVY);
+        for k in ["origem", "sha_settings", "sha_base", "commit", "limpo"] {
+            assert!(m["regras"].get(k).is_some(), "regras.{k}");
+        }
+        for k in ["capacidades", "tela", "frametune", "mascara", "criterio"] {
+            assert!(!m[k].is_null(), "{k}");
+        }
+        assert_eq!(m["latencia"], crate::sim::LATENCIA_BEVY);
+        assert_eq!(m["pipeline"], crate::sim::PIPELINE_BEVY);
+        assert_eq!(hz_do_meta(&m), Some(240));
+        assert_eq!(sha_regras(&m), Some(("s", "b")));
+        assert_eq!(m["criterio"]["GANHO_MINIMO"], 2.0);
+        assert_eq!(m["criterio"]["DANO_MINIMO"], 1.0);
+        assert_eq!(m["criterio"]["MIN_SESSOES"], 4);
+        // Sem o ambiente (hoje), os campos existem e ficam nulos.
+        let m = montar_meta(&EntradaMeta {
+            commit: String::new(),
+            driver: String::new(),
+            gpu: String::new(),
+            lista: &[],
+            o: &self::o(),
+            ambiente: json!({}),
+        });
+        for k in CAMPOS_AMBIENTE {
+            assert!(m.get(k).is_some_and(Value::is_null), "{k}");
+        }
+        assert_eq!(m["simulador"], "nvt-sim");
+        assert!(m["latencia"].is_null());
+    }
+
+    #[test]
+    fn limiares_inalterados() {
+        assert_eq!(BLOCOS, 4);
+        assert_eq!(CORTE, 2);
+        assert_eq!(relatorio::GANHO_MINIMO, 2.0);
+        assert_eq!(relatorio::DANO_MINIMO, 1.0);
+        assert_eq!(relatorio::MIN_SESSOES, 4);
+        assert_eq!(ALFA_DESCOBERTA, 1.0 / 70.0 + 1e-12);
+        assert_eq!(ALFA_DANO, 1.0 / 20.0 + 1e-12);
+        assert_eq!(ALFA_CONFIRMA, 1.0 / 20.0 + 1e-12);
     }
 }

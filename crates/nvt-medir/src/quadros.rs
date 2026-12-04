@@ -15,6 +15,13 @@
 //! num quadro longo, o que pune engasgos):
 //! `Σ Δ_k (D_k − a_k + Δ_k/2) / Σ Δ_k`, com `Δ_k = a_k − a_{k−1}`. O p99 sai
 //! de uma grade de entradas a cada 0,25 ms.
+//!
+//! **Trava de validade** ([`validar`], PRD §3.4): na janela medida, a sessão
+//! só vale com a junção completa, sem V-Sync (`SyncInterval = 0`) e com
+//! tearing permitido (`AllowsTearing = 1`, menos no cenário `legado`, blt) em
+//! pelo menos 98 % das linhas, o simulador em primeiro plano em pelo menos
+//! 90 % do tempo e o Hz do monitor igual do começo ao fim. CSV antigo sem as
+//! colunas não passa pelas checagens de V-Sync e tearing.
 
 use std::collections::BTreeMap;
 
@@ -27,6 +34,13 @@ pub const CASAMENTO_MINIMO: f64 = 0.98;
 pub const COBERTURA_MINIMA: f64 = 0.98;
 /// Passo da grade de entradas do p99, em ms.
 const PASSO_GRADE_MS: f64 = 0.25;
+/// Fração mínima das linhas na janela com `SyncInterval = 0`.
+pub const SEM_VSYNC_MINIMO: f64 = 0.98;
+/// Fração mínima das linhas na janela com `AllowsTearing = 1` (no flip model,
+/// `SyncInterval 0` sem tearing não é Immediate).
+pub const TEARING_MINIMO: f64 = 0.98;
+/// Fração mínima do tempo com o simulador em primeiro plano.
+pub const PRIMEIRO_PLANO_MINIMO: f64 = 0.9;
 
 /// Resumo do simulador (`<sessão>.json`).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -39,6 +53,13 @@ pub struct Resumo {
     pub exe: String,
     pub prioridade: Option<u32>,
     pub recursos_jogo: Option<bool>,
+    /// Fração do tempo com a janela do simulador em primeiro plano.
+    pub primeiro_plano: Option<f64>,
+    /// Hz do monitor que o simulador viu (o `nvt-bevy` informa).
+    pub hz: Option<u32>,
+    /// Cenário `legado` (swap chain blt do `nvt-sim`): sem tearing por
+    /// construção.
+    pub legado: bool,
 }
 
 impl Resumo {
@@ -60,6 +81,12 @@ impl Resumo {
                 .to_owned(),
             prioridade: i("prioridade").map(|p| p as u32),
             recursos_jogo: v.get("recursos_jogo").and_then(serde_json::Value::as_bool),
+            primeiro_plano: v.get("primeiro_plano").and_then(serde_json::Value::as_f64),
+            hz: i("hz").and_then(|h| u32::try_from(h).ok()),
+            legado: v
+                .get("legado")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
         })
     }
 }
@@ -74,6 +101,10 @@ pub struct Linha {
     /// `MsBetweenPresents`.
     pub ft: Option<f64>,
     pub modo: String,
+    /// `SyncInterval`; `None` = coluna ausente (CSV antigo) ou ilegível.
+    pub sync: Option<u32>,
+    /// `AllowsTearing`; `None` = coluna ausente (CSV antigo) ou ilegível.
+    pub tearing: Option<bool>,
 }
 
 /// Lê o CSV do PresentMon gravado com `--qpc_time`.
@@ -97,6 +128,8 @@ pub fn ler_csv(texto: &str, freq: i64) -> Result<Vec<Linha>, String> {
         col("MsBetweenPresents")?,
     );
     let i_modo = cab.iter().position(|c| *c == "PresentMode");
+    let i_sync = cab.iter().position(|c| *c == "SyncInterval");
+    let i_tearing = cab.iter().position(|c| *c == "AllowsTearing");
     let ms = freq as f64 / 1000.0;
     let mut v = Vec::new();
     for l in linhas {
@@ -117,6 +150,12 @@ pub fn ler_csv(texto: &str, freq: i64) -> Result<Vec<Linha>, String> {
                 .and_then(|i| c.get(i))
                 .map(|m| (*m).to_owned())
                 .unwrap_or_default(),
+            sync: i_sync.and_then(|i| c.get(i)?.trim().parse().ok()),
+            tearing: i_tearing.and_then(|i| match c.get(i)?.trim() {
+                "1" => Some(true),
+                "0" => Some(false),
+                _ => None,
+            }),
         });
     }
     v.sort_by_key(|l| l.cpu_inicio);
@@ -158,6 +197,12 @@ pub struct Medida {
     /// Fração dos quadros do simulador que o PresentMon viu.
     pub cobertura: f64,
     pub juncao: Juncao,
+    /// Fração das linhas na janela com `SyncInterval = 0`; `None` sem a
+    /// coluna.
+    pub sem_vsync: Option<f64>,
+    /// Fração das linhas na janela com `AllowsTearing = 1`; `None` sem a
+    /// coluna.
+    pub tearing: Option<f64>,
 }
 
 /// Recorta a janela medida, casa as linhas com os quadros do simulador e
@@ -239,6 +284,10 @@ pub fn medir(linhas: &[Linha], quadros: &[(i64, i64)], r: &Resumo) -> Result<Med
     for l in &janela {
         *modos.entry(l.modo.as_str()).or_default() += 1;
     }
+    let fracao = |f: fn(&Linha) -> Option<bool>| {
+        let v: Vec<bool> = janela.iter().filter_map(|l| f(l)).collect();
+        (!v.is_empty()).then(|| v.iter().filter(|x| **x).count() as f64 / v.len() as f64)
+    };
     Ok(Medida {
         ft: janela.iter().filter_map(|l| l.ft).collect(),
         tela: janela
@@ -259,7 +308,56 @@ pub fn medir(linhas: &[Linha], quadros: &[(i64, i64)], r: &Resumo) -> Result<Med
         casamento,
         cobertura,
         juncao,
+        sem_vsync: fracao(|l| l.sync.map(|s| s == 0)),
+        tearing: fracao(|l| l.tearing),
     })
+}
+
+/// O que a trava compara de fora da sessão: o Hz do monitor no começo do
+/// comando (`meta.json`) e no fim da sessão.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Trava {
+    pub hz_meta: Option<u32>,
+    pub hz_fim: Option<u32>,
+}
+
+fn pct(x: f64) -> String {
+    format!("{:.1}%", x * 100.0)
+}
+
+/// Trava de validade da sessão (PRD §3.4); a junção já foi conferida por
+/// [`medir`]. `Err` diz o motivo da recusa.
+pub fn validar(m: &Medida, r: &Resumo, t: &Trava) -> Result<(), String> {
+    if let Some(s) = m.sem_vsync.filter(|s| *s < SEM_VSYNC_MINIMO) {
+        return Err(format!(
+            "V-Sync: só {} das linhas com SyncInterval 0 (mínimo {})",
+            pct(s),
+            pct(SEM_VSYNC_MINIMO)
+        ));
+    }
+    if !r.legado {
+        if let Some(x) = m.tearing.filter(|x| *x < TEARING_MINIMO) {
+            return Err(format!(
+                "sem tearing: só {} das linhas com AllowsTearing 1 (mínimo {}; não é Immediate)",
+                pct(x),
+                pct(TEARING_MINIMO)
+            ));
+        }
+    }
+    if let Some(p) = r.primeiro_plano.filter(|p| *p < PRIMEIRO_PLANO_MINIMO) {
+        return Err(format!(
+            "o simulador ficou em primeiro plano em só {:.2} do tempo (mínimo {PRIMEIRO_PLANO_MINIMO:.2})",
+            p
+        ));
+    }
+    if let (Some(a), Some(b)) = (t.hz_meta, t.hz_fim) {
+        if a != b {
+            return Err(format!(
+                "o monitor mudou de {a} Hz para {b} Hz durante a execução"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Como as linhas do PresentMon foram casadas com os quadros.
@@ -381,6 +479,8 @@ mod testes {
                 tela: ate_tela_ms(k).map(|x| present + (x * MS as f64) as i64),
                 ft: Some(4.0),
                 modo: "Hardware: Independent Flip".into(),
+                sync: Some(0),
+                tearing: Some(true),
             });
         }
         (linhas, quadros)
@@ -495,5 +595,143 @@ mod testes {
         assert_eq!(r.prioridade, Some(128));
         assert_eq!(r.exe, "nvt-sim-jogo.exe");
         assert!(Resumo::de_json(r#"{"api":"dx11"}"#).is_err());
+    }
+
+    const RESUMO_BEVY: &str = include_str!("../../nvt-cena/contrato/resumo-bevy.json");
+    const QUADROS_BEVY: &str = include_str!("../../nvt-cena/contrato/exemplo.quadros");
+
+    #[test]
+    fn resumo_do_bevy() {
+        let r = Resumo::de_json(RESUMO_BEVY).unwrap();
+        assert_eq!(r.pid, 4242);
+        assert_eq!(r.qpc_freq, 10_000_000);
+        assert_eq!(r.qpc_t0, 123_456_789);
+        assert_eq!(r.qpc_fim, 243_456_789);
+        assert_eq!(r.exe, "nvt-bevy.exe");
+        assert_eq!(r.prioridade, Some(32));
+        assert_eq!(r.recursos_jogo, Some(false));
+        assert_eq!(r.primeiro_plano, Some(1.0));
+        assert_eq!(r.inicio_ms, Some(812.4));
+        assert_eq!(r.hz, Some(240));
+        assert!(!r.legado);
+    }
+
+    #[test]
+    fn quadros_do_bevy() {
+        let q = ler_quadros(QUADROS_BEVY).unwrap();
+        assert_eq!(q.len(), 5);
+        assert!(q.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1));
+        assert!(q.iter().all(|(i, a)| i < a));
+    }
+
+    const CAB: &str = "Application,SyncInterval,AllowsTearing,PresentMode,TimeInQPC,MsBetweenPresents,MsUntilDisplayed,CPUStartQPC\n";
+
+    #[test]
+    fn csv_com_sync_e_tearing() {
+        let csv = format!(
+            "{CAB}a.exe,0,1,Hardware: Legacy Flip,1030000,4.0,2.0,1000000\n\
+             a.exe,1,0,Composed: Flip,1070000,4.0,2.0,1040000\n\
+             a.exe,NA,NA,Composed: Flip,1110000,4.0,2.0,1080000\n"
+        );
+        let l = ler_csv(&csv, 1000 * MS).unwrap();
+        assert_eq!((l[0].sync, l[0].tearing), (Some(0), Some(true)));
+        assert_eq!((l[1].sync, l[1].tearing), (Some(1), Some(false)));
+        assert_eq!((l[2].sync, l[2].tearing), (None, None));
+        let antigo = "Application,PresentMode,TimeInQPC,MsBetweenPresents,MsUntilDisplayed,CPUStartQPC\n\
+                      a.exe,Hardware: Independent Flip,1030000,4.0,2.0,1000000\n";
+        let l = ler_csv(antigo, 1000 * MS).unwrap();
+        assert_eq!((l[0].sync, l[0].tearing), (None, None));
+    }
+
+    /// Mede 1000 quadros com cada linha do PresentMon passada por `alterar`.
+    fn medida_com(alterar: impl Fn(usize, &mut Linha)) -> (Medida, Resumo) {
+        let (mut linhas, quadros) = cena(1000, |_| Some(2.0));
+        for (k, l) in linhas.iter_mut().enumerate() {
+            alterar(k, l);
+        }
+        let r = resumo(quadros[0].0, quadros[999].0 + 4 * MS);
+        (medir(&linhas, &quadros, &r).unwrap(), r)
+    }
+
+    #[test]
+    fn vsync_e_erro() {
+        let (m, r) = medida_com(|k, l| {
+            if k % 100 < 3 {
+                l.sync = Some(1);
+            }
+        });
+        assert!((m.sem_vsync.unwrap() - 0.97).abs() < 1e-9);
+        assert!(validar(&m, &r, &Trava::default()).is_err());
+        let (m, r) = medida_com(|k, l| {
+            if k % 100 == 0 {
+                l.sync = Some(1);
+            }
+        });
+        assert!((m.sem_vsync.unwrap() - 0.99).abs() < 1e-9);
+        assert_eq!(validar(&m, &r, &Trava::default()), Ok(()));
+    }
+
+    #[test]
+    fn sem_tearing_e_erro() {
+        let (m, mut r) = medida_com(|k, l| {
+            if k % 100 < 3 {
+                l.tearing = Some(false);
+            }
+        });
+        assert_eq!(m.sem_vsync, Some(1.0));
+        assert!((m.tearing.unwrap() - 0.97).abs() < 1e-9);
+        assert!(validar(&m, &r, &Trava::default()).is_err());
+        // Cenário legado (blt): sem tearing por construção.
+        r.legado = true;
+        assert_eq!(validar(&m, &r, &Trava::default()), Ok(()));
+    }
+
+    #[test]
+    fn primeiro_plano_baixo_e_erro() {
+        let (m, mut r) = medida_com(|_, _| {});
+        r.primeiro_plano = Some(0.85);
+        assert!(validar(&m, &r, &Trava::default()).is_err());
+        r.primeiro_plano = Some(0.9);
+        assert_eq!(validar(&m, &r, &Trava::default()), Ok(()));
+        // Resumo antigo, sem o campo: sem checagem.
+        r.primeiro_plano = None;
+        assert_eq!(validar(&m, &r, &Trava::default()), Ok(()));
+    }
+
+    #[test]
+    fn hz_mudou_e_erro() {
+        let (m, r) = medida_com(|_, _| {});
+        let t = |a, b| Trava {
+            hz_meta: a,
+            hz_fim: b,
+        };
+        assert!(validar(&m, &r, &t(Some(240), Some(144))).is_err());
+        assert_eq!(validar(&m, &r, &t(Some(240), Some(240))), Ok(()));
+        assert_eq!(validar(&m, &r, &t(None, Some(144))), Ok(()));
+    }
+
+    #[test]
+    fn csv_antigo_sem_sync_passa() {
+        let (m, r) = medida_com(|_, l| {
+            l.sync = None;
+            l.tearing = None;
+        });
+        assert_eq!((m.sem_vsync, m.tearing), (None, None));
+        assert_eq!(validar(&m, &r, &Trava::default()), Ok(()));
+    }
+
+    #[test]
+    fn juncao_bevy_vulkan() {
+        // O Bevy registra o início logo depois do Present: 0,06–0,14 ms
+        // depois do CPUStartQPC do PresentMon.
+        let (mut linhas, quadros) = cena(1000, |_| Some(2.0));
+        for (k, l) in linhas.iter_mut().enumerate() {
+            l.cpu_inicio = quadros[k].0 - (6 + (k as i64 % 9)) * MS / 100;
+        }
+        let r = resumo(quadros[0].0, quadros[999].0 + 4 * MS);
+        let m = medir(&linhas, &quadros, &r).unwrap();
+        assert_eq!(m.juncao, Juncao::Tempo);
+        assert_eq!(m.casamento, 1.0);
+        assert_eq!(m.cobertura, 1.0);
     }
 }

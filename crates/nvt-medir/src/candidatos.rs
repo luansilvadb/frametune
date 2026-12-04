@@ -4,8 +4,9 @@
 //! Cada candidato pertence a um **cenário** do simulador:
 //! - `livre`: o simulador como é, com o FrameTune aplicado (a base);
 //! - `jogo`: o simulador como um jogo competitivo, com outro nome de exe
-//!   (`nvt-sim-jogo.exe`) e um perfil DRS de teste com o que o FrameTune dá
-//!   a esses jogos (energia em desempenho máximo);
+//!   (`nvt-sim-jogo.exe` ou `nvt-bevy-jogo.exe`, veja `sim.rs`) e um perfil
+//!   DRS de teste com o que o FrameTune dá a esses jogos (energia em
+//!   desempenho máximo);
 //! - `legado`: DirectX 11 com a swap chain no modelo antigo (blt), como um
 //!   jogo antigo em janela.
 //!
@@ -16,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::sim::Simulador;
 use nvt_drs::{NvApi, Profile, Session, SettingValue};
 use serde::{Deserialize, Serialize};
 use winreg::RegKey;
@@ -26,10 +28,6 @@ const CLASSE_VIDEO: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
 const PSTATE: &str = "DisableDynamicPstate";
 
-/// Exe do simulador no cenário `jogo`.
-pub const EXE_JOGO: &str = "nvt-sim-jogo.exe";
-/// Exe do simulador nos outros cenários.
-pub const EXE_SIM: &str = "nvt-sim.exe";
 /// Perfil DRS de teste do cenário `jogo`.
 const PERFIL_TESTE: &str = "nvt-medir: jogo de teste";
 /// Energia (Power management mode) e o valor que o FrameTune grava nos jogos
@@ -61,13 +59,6 @@ impl Cenario {
         match self {
             Cenario::Legado => &["dx11"],
             _ => &crate::APIS,
-        }
-    }
-
-    pub fn exe(self) -> &'static str {
-        match self {
-            Cenario::Jogo => EXE_JOGO,
-            _ => EXE_SIM,
         }
     }
 
@@ -133,7 +124,8 @@ impl Raiz {
     }
 }
 
-/// Um valor no registro. `{exe}` na chave vira o exe do cenário.
+/// Um valor no registro. `{exe}` na chave vira o exe do jogo de teste do
+/// simulador (só no cenário `jogo`).
 struct Registro {
     raiz: Raiz,
     chave: &'static str,
@@ -155,6 +147,30 @@ pub struct ModeloRegra {
     pub quando: &'static [(&'static str, &'static str)],
     /// Linhas de `[regra.aplicar]`.
     pub aplicar: &'static [(&'static str, &'static str)],
+    /// Setting nova que a regra usa e o catálogo ainda não tem (varredura,
+    /// fase E): o `decidir --aplicar` acrescenta o `[[setting]]`.
+    pub setting: Option<&'static ModeloSetting>,
+}
+
+/// Um `[[setting]]` de `regras/settings.toml`.
+pub struct ModeloSetting {
+    pub nome: &'static str,
+    pub id: u32,
+    pub descricao: &'static str,
+    /// `nome = valor`, só os valores citados pela fonte.
+    pub valores: &'static [(&'static str, u32)],
+}
+
+/// Settings do catálogo que mexem em energia ou clock: em regra `global`, a
+/// promoção vira consulta (PRD §6.4).
+pub const SETTINGS_ENERGIA_CLOCK: &[&str] = &["energia", "platform_boost"];
+
+/// Candidatos compostos da validação cumulativa (PRD §6.5, M15): sem corte,
+/// nunca promovidos.
+pub const COMPOSTOS: &[&str] = &["ciclo-final", "ciclo-final-jogo"];
+
+pub fn eh_composto(nome: &str) -> bool {
+    COMPOSTOS.contains(&nome)
 }
 
 pub struct Candidato {
@@ -180,6 +196,9 @@ pub struct Candidato {
     reiniciar: bool,
     /// A regra que o candidato vira se for promovido.
     pub regra: Option<&'static ModeloRegra>,
+    /// Mexe em energia ou clock (marcado assim na varredura, ou ajuste do
+    /// Windows do filtro W5): na forma global, a promoção vira consulta.
+    pub energia: bool,
 }
 
 /// Candidato só de DRS no perfil base, cenário `livre`, todas as APIs.
@@ -197,6 +216,7 @@ const fn drs(nome: &'static str, descricao: &'static str, drs: &'static [Drs]) -
         pstate: false,
         reiniciar: false,
         regra: None,
+        energia: false,
     }
 }
 
@@ -243,6 +263,18 @@ const REGRA_PRIORIDADE: ModeloRegra = ModeloRegra {
     motivo: "Com prioridade alta, a thread do jogo perde menos tempo para processos de fundo; vale para os executáveis da base competitiva.",
     quando: &[("jogo_competitivo", "true")],
     aplicar: &[("prioridade_cpu", "alta")],
+    setting: None,
+};
+
+const REGRA_PLATFORM_BOOST: ModeloRegra = ModeloRegra {
+    id: "platform-boost-por-jogo",
+    descricao: "Platform Boost ligado no perfil do jogo competitivo",
+    escopo: "por_jogo",
+    impacto_visual: "nenhum",
+    motivo: "Platform Boost deixa o driver subir os clocks da plataforma durante o jogo competitivo; fica só no perfil do jogo, sem efeito fora dele.",
+    quando: &[("jogo_competitivo", "true")],
+    aplicar: &[("platform_boost", "on")],
+    setting: None,
 };
 
 // IDs e valores: `NvApiDriverSettings.h` do SDK da NVAPI, salvo onde indicado.
@@ -386,6 +418,19 @@ const CANDIDATOS: &[Candidato] = &[
             &[],
         )
     },
+    // ── Energia e clock por jogo (perfil de teste) ───────────────────────────
+    Candidato {
+        cenario: Cenario::Jogo,
+        regra: Some(&REGRA_PLATFORM_BOOST),
+        energia: true,
+        ..drs(
+            "platform-boost-jogo",
+            "Platform Boost ligado no perfil do jogo de teste (catálogo platform_boost, 0x10834FFE = 1)",
+            // Sem nome no driver; ID e valores do catálogo
+            // (`regras/settings.toml`, NVIDIA Profile Inspector).
+            &[no_teste(fixo(0x1083_4FFE, None, 1))],
+        )
+    },
     // ── Rejulgamento: o FrameTune sem cada regra que o simulador alcança ──────
     Candidato {
         rejulga: Some("baseline-baixa-latencia-ultra"),
@@ -448,6 +493,11 @@ pub fn vale_para(nome: &str, api: &str) -> bool {
     candidato(nome).is_some_and(|c| {
         c.cenario.apis().contains(&api) && (c.apis.is_empty() || c.apis.contains(&api))
     })
+}
+
+/// Descrição do candidato.
+pub fn descricao(nome: &str) -> Option<&'static str> {
+    candidato(nome).map(|c| c.descricao)
 }
 
 /// Regra que o candidato tira, se for um rejulgamento.
@@ -584,9 +634,45 @@ fn perfil<'s>(s: &'s Session<'_>, p: Perfil) -> Result<Profile<'s>, String> {
     }
 }
 
-/// Chave do registro com `{exe}` trocado pelo exe do cenário.
-fn chave_de(r: &Registro, c: Cenario) -> String {
-    r.chave.replace("{exe}", c.exe())
+/// Chave do registro com `{exe}` trocado pelo exe do jogo de teste do
+/// simulador.
+fn chave_de(r: &Registro, exe_jogo: &str) -> String {
+    r.chave.replace("{exe}", exe_jogo)
+}
+
+/// Um ajuste do Windows de um candidato, para o `PROMOVER-WINDOWS`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AjusteWindows {
+    /// `HKLM` ou `HKCU`.
+    pub raiz: &'static str,
+    /// Chave como no candidato (com `{exe}`, se for por exe).
+    pub chave: &'static str,
+    pub valor: &'static str,
+    pub item: Option<&'static str>,
+    pub dado: u32,
+    pub por_exe: bool,
+}
+
+/// Ajustes do Windows que o candidato grava.
+pub fn ajustes_windows(nome: &str) -> Vec<AjusteWindows> {
+    candidato(nome)
+        .map(|c| {
+            c.registro
+                .iter()
+                .map(|r| AjusteWindows {
+                    raiz: match r.raiz {
+                        Raiz::Hklm => "HKLM",
+                        Raiz::Hkcu => "HKCU",
+                    },
+                    chave: r.chave,
+                    valor: r.valor,
+                    item: r.item,
+                    dado: r.dado,
+                    por_exe: r.chave.contains("{exe}"),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Itens `nome=valor;` de um REG_SZ, na ordem.
@@ -695,9 +781,9 @@ fn voltar_registro(o: &OriginalReg) -> Result<(), String> {
     Ok(())
 }
 
-/// Só lê: nome e valor atual de cada setting candidata, o registro e o
-/// P-State.
-pub fn conferir() -> Result<(), String> {
+/// Só lê: nome e valor atual de cada setting candidata, o registro (com o
+/// exe de teste do simulador) e o P-State.
+pub fn conferir(sim: Simulador) -> Result<(), String> {
     let api = NvApi::load().map_err(texto)?;
     let s = Session::open(&api).map_err(texto)?;
     for c in CANDIDATOS {
@@ -741,7 +827,7 @@ pub fn conferir() -> Result<(), String> {
             }
         }
         for r in c.registro {
-            let chave = chave_de(r, c.cenario);
+            let chave = chave_de(r, sim.exe_jogo());
             println!(
                 "  registro {:?}\\{chave}\\{}{}: {:?} · candidato {}",
                 r.raiz,
@@ -764,8 +850,9 @@ pub fn conferir() -> Result<(), String> {
     Ok(())
 }
 
-/// `dica`: diz o que fazer antes de medir (só no uso manual).
-pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
+/// `dica`: diz o que fazer antes de medir (só no uso manual). `sim` dá o exe
+/// de teste das chaves com `{exe}`.
+pub fn ligar(pasta: &Path, nome: &str, dica: bool, sim: Simulador) -> Result<(), String> {
     let c = candidato(nome)
         .ok_or_else(|| format!("candidato desconhecido “{nome}”: {}", nomes().join(", ")))?;
     if let Some(o) = ler_originais(pasta)? {
@@ -794,7 +881,7 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
         });
     }
     for r in c.registro {
-        let chave = chave_de(r, c.cenario);
+        let chave = chave_de(r, sim.exe_jogo());
         o.reg.push(OriginalReg {
             raiz: r.raiz,
             chave: chave.clone(),
@@ -835,7 +922,7 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
         s.save().map_err(texto)?;
     }
     for r in c.registro {
-        gravar_registro(r, &chave_de(r, c.cenario))?;
+        gravar_registro(r, &chave_de(r, sim.exe_jogo()))?;
     }
     for k in &chaves {
         RegKey::predef(HKEY_LOCAL_MACHINE)
@@ -863,7 +950,7 @@ pub fn ligar(pasta: &Path, nome: &str, dica: bool) -> Result<(), String> {
         }
     }
     for r in c.registro {
-        let chave = chave_de(r, c.cenario);
+        let chave = chave_de(r, sim.exe_jogo());
         if !conferir_registro(r, &chave) {
             return Err(format!(
                 "registro {chave}\\{}: não ficou {} (rode `nvt-medir voltar`)",
@@ -972,21 +1059,22 @@ fn arquivo_preparo(pasta: &Path) -> PathBuf {
     pasta.join("preparo.json")
 }
 
-/// Prepara o cenário `jogo`: copia o simulador para `nvt-sim-jogo.exe` e
-/// cria o perfil de teste com o exe e a energia em desempenho máximo (o que
-/// o FrameTune dá a um jogo competitivo).
-pub fn preparar_jogo(pasta: &Path, sim: &Path) -> Result<(), String> {
+/// Prepara o cenário `jogo`: copia o simulador para o exe de teste
+/// (`exe_jogo`) e cria o perfil de teste com o exe e a energia em
+/// desempenho máximo (o que o FrameTune dá a um jogo competitivo).
+/// Parte 2 (M3): sai daqui para o `nvt-ambiente`.
+pub fn preparar_jogo(pasta: &Path, sim: &Path, exe_jogo: &str) -> Result<(), String> {
     if arquivo_preparo(pasta).exists() {
         desfazer_preparo(pasta)?;
     }
-    let exe = sim.with_file_name(EXE_JOGO);
+    let exe = sim.with_file_name(exe_jogo);
     let api = NvApi::load().map_err(texto)?;
     let s = Session::open(&api).map_err(texto)?;
-    if let Some((p, _)) = s.find_application(EXE_JOGO).map_err(texto)? {
+    if let Some((p, _)) = s.find_application(exe_jogo).map_err(texto)? {
         let nome = s.profile_info(p).map_err(texto)?.name;
         if nome != PERFIL_TESTE {
             return Err(format!(
-                "{EXE_JOGO} já está no perfil “{nome}” do driver: tire-o antes"
+                "{exe_jogo} já está no perfil “{nome}” do driver: tire-o antes"
             ));
         }
     }
@@ -1005,8 +1093,8 @@ pub fn preparar_jogo(pasta: &Path, sim: &Path) -> Result<(), String> {
         Some(p) => p,
         None => s.create_profile(PERFIL_TESTE).map_err(texto)?,
     };
-    if s.find_application(EXE_JOGO).map_err(texto)?.is_none() {
-        s.create_application(p, EXE_JOGO, None).map_err(texto)?;
+    if s.find_application(exe_jogo).map_err(texto)?.is_none() {
+        s.create_application(p, exe_jogo, None).map_err(texto)?;
     }
     s.set_setting_u32(p, ENERGIA, ENERGIA_MAXIMA)
         .map_err(texto)?;
@@ -1152,10 +1240,70 @@ mod testes {
     }
 
     #[test]
-    fn exe_do_cenario_entra_na_chave() {
+    fn chave_com_exe_do_bevy() {
         let c = candidato("prioridade-alta-jogo").unwrap();
-        let chave = chave_de(&c.registro[0], c.cenario);
+        let chave = chave_de(&c.registro[0], Simulador::NvtSim.exe_jogo());
         assert!(chave.ends_with(r"\nvt-sim-jogo.exe\PerfOptions"));
+        let chave = chave_de(&c.registro[0], Simulador::Bevy.exe_jogo());
+        assert!(chave.ends_with(r"\nvt-bevy-jogo.exe\PerfOptions"));
+        let a = ajustes_windows("prioridade-alta-jogo");
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].raiz, "HKLM");
+        assert!(a[0].por_exe);
+        assert!(!ajustes_windows("game-mode-off")[0].por_exe);
+    }
+
+    #[test]
+    fn platform_boost_jogo() {
+        let c = candidato("platform-boost-jogo").unwrap();
+        assert_eq!(c.cenario, Cenario::Jogo);
+        assert!(c.energia);
+        assert_eq!(c.drs.len(), 1);
+        let d = &c.drs[0];
+        assert_eq!(d.id, 0x1083_4FFE);
+        assert_eq!(d.valor, Valor::Fixo(1));
+        assert_eq!(d.perfil, Perfil::Teste);
+        let m = c.regra.unwrap();
+        assert_eq!(m.escopo, "por_jogo");
+        assert_eq!(m.quando, [("jogo_competitivo", "true")]);
+        assert_eq!(m.aplicar, [("platform_boost", "on")]);
+        // A setting e o valor existem no catálogo.
+        let cat: toml::Value =
+            toml::from_str(include_str!("../../../regras/settings.toml")).unwrap();
+        let s = cat["setting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["nome"].as_str() == Some("platform_boost"))
+            .unwrap();
+        assert_eq!(s["id"].as_integer(), Some(0x1083_4FFE));
+        assert_eq!(s["valores"]["on"].as_integer(), Some(1));
+        assert!(nomes_auto(false).contains(&"platform-boost-jogo"));
+    }
+
+    #[test]
+    fn modelos_usam_o_catalogo() {
+        // Toda chave de `aplicar` de um modelo existe no catálogo (ou vem com
+        // a setting nova do modelo).
+        let cat: toml::Value =
+            toml::from_str(include_str!("../../../regras/settings.toml")).unwrap();
+        let nomes: Vec<&str> = ["setting", "sistema"]
+            .iter()
+            .flat_map(|t| cat[t].as_array().unwrap())
+            .filter_map(|s| s["nome"].as_str())
+            .collect();
+        for c in CANDIDATOS {
+            let Some(m) = c.regra else { continue };
+            for (k, _) in m.aplicar {
+                let nova = m.setting.is_some_and(|s| s.nome == *k);
+                assert!(nova || nomes.contains(k), "{}: {k}", c.nome);
+            }
+        }
+        assert!(
+            COMPOSTOS
+                .iter()
+                .all(|c| candidato(c).is_none() || eh_composto(c))
+        );
     }
 
     #[test]

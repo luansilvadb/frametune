@@ -5,28 +5,39 @@
 //! num terminal de administrador (gravar no driver e no registro exige).
 //!
 //! ```text
-//! nvt-medir conferir                 só lê: nome e valor atual de cada setting candidata
-//! nvt-medir ligar <candidato>        grava o candidato (guarda o original antes)
+//! nvt-medir conferir [--sim X]       só lê: nome e valor atual de cada setting candidata
+//! nvt-medir ligar <candidato> [--sim X]
+//!                                    grava o candidato (guarda o original antes)
 //! nvt-medir voltar                   volta tudo ao original (candidato e cenários)
 //! nvt-medir estado                   mostra o candidato ligado
 //! nvt-medir capturar [rotulo]        uma sessão com o PresentMon (rótulo padrão: o candidato ligado ou "base")
 //! nvt-medir relatorio [pasta]        métricas por sessão e comparação com "base"
-//! nvt-medir auto [candidatos|todos] [--tudo] [--regressao] [--plano] [--apis dx11,dx12,vulkan]
-//!                [--uteis 12] [--ciclo 6] [--semente N]
-//!                                    tudo sozinho com o simulador nvt-sim (veja `auto.rs`)
-//! nvt-medir checar                   uma sessão curta de cada candidato: cada ajuste pegou?
-//! nvt-medir calibrar [--sessoes 8]   variação entre bases curtas, por API
+//! nvt-medir auto [candidatos|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano]
+//!                [--apis …] [--uteis 12] [--ciclo 6] [--semente N] [--sem-corte] [--controle]
+//!                [--latencia 1|2] [--pipeline]
+//!                                    tudo sozinho com um simulador (veja `auto.rs`); nunca grava em regras/
+//! nvt-medir checar [candidatos] [--sim X] [--latencia 1|2] [--pipeline]
+//!                                    uma sessão curta de cada candidato: cada ajuste pegou? a trava passa?
+//! nvt-medir calibrar [--sessoes 8] [--sim X]
+//!                                    variação entre bases curtas, por API
+//! nvt-medir decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]
+//!                                    decisão conjunta (veja `promocao.rs`); só ele grava em regras/
 //! ```
 //!
-//! Tudo fica em `local/medicao/` (fora do git): os CSVs do PresentMon,
-//! `originais.json`, `preparo.json` e `decisoes.json`.
+//! `--sim` escolhe o simulador: `nvt-sim` (padrão; DX11, DX12 e Vulkan) ou
+//! `bevy` (DX12 e Vulkan). Tudo fica em `local/medicao/` (fora do git): os
+//! CSVs do PresentMon, `originais.json`, `preparo.json`, as decisões
+//! (`decisoes.json`, `decisoes-bevy.json`, `decisoes-conjuntas.json`) e
+//! `decisoes/<carimbo>/` do `decidir`.
 
+mod ambiente;
 mod auto;
 mod candidatos;
 mod estatistica;
 mod promocao;
 mod quadros;
 mod relatorio;
+mod sim;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -40,9 +51,10 @@ const PROCESSO_PADRAO: &str = "wardogsclient-win64-shipping.exe";
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
-        Some("conferir") => candidatos::conferir(),
-        Some("ligar") => match args.get(1) {
-            Some(c) => candidatos::ligar(Path::new(PASTA), c, true),
+        Some("conferir") => simulador_pedido(&args[1..]).and_then(candidatos::conferir),
+        Some("ligar") => match args.get(1).filter(|a| !a.starts_with("--")) {
+            Some(c) => simulador_pedido(&args[2..])
+                .and_then(|s| candidatos::ligar(Path::new(PASTA), c, true, s)),
             None => Err(format!(
                 "falta o candidato: {}",
                 candidatos::nomes().join(", ")
@@ -62,6 +74,7 @@ fn main() -> ExitCode {
         Some("auto") => auto::rodar(&args[1..]),
         Some("checar") => auto::checar(&args[1..]),
         Some("calibrar") => auto::calibrar(&args[1..]),
+        Some("decidir") => promocao::decidir(&args[1..]),
         _ => {
             eprintln!("{}", AJUDA);
             return ExitCode::from(2);
@@ -76,10 +89,21 @@ fn main() -> ExitCode {
     }
 }
 
-const AJUDA: &str = "uso: nvt-medir conferir | ligar <candidato> | voltar | estado | \
+const AJUDA: &str = "uso: nvt-medir conferir [--sim X] | ligar <candidato> [--sim X] | voltar | estado | \
 capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \n\
-auto [candidatos|todos] [--tudo] [--regressao] [--plano] [--apis dx11,dx12,vulkan] [--uteis N] [--ciclo N] [--semente N] | \n\
-checar | calibrar [--sessoes N]";
+auto [candidatos|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano] [--apis …] [--uteis N] [--ciclo N] [--semente N] \
+[--sem-corte] [--controle] [--latencia 1|2] [--pipeline] | \n\
+checar [candidatos] [--sim X] | calibrar [--sessoes N] [--sim X] | \n\
+decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]";
+
+/// `--sim` de um comando (padrão: `nvt-sim`).
+fn simulador_pedido(args: &[String]) -> Result<sim::Simulador, String> {
+    match opcao(args, "--sim") {
+        Some(v) => sim::Simulador::de_nome(&v),
+        None if args.iter().any(|a| a == "--sim") => Err("--sim precisa de um valor".into()),
+        None => Ok(sim::Simulador::NvtSim),
+    }
+}
 
 pub(crate) fn opcao(args: &[String], nome: &str) -> Option<String> {
     args.iter()
