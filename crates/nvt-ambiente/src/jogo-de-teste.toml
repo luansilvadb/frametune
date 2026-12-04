@@ -1,0 +1,21 @@
+# Jogo de teste do nvt-medir (cenário `jogo`). Não é a base curada do produto
+# (`regras/jogos.toml`): o medidor carrega só este jogo, para que o exe de teste
+# case como jogo competitivo e a base aplique nele as regras por jogo, sem tocar
+# nos perfis dos jogos instalados.
+#
+# O exe de teste é uma cópia do simulador com outro nome, num perfil DRS próprio
+# ("nvt-medir: jogo de teste"). Mesmo schema de `regras/jogos.toml`.
+
+versao_schema = 3
+
+[[jogo]]
+id = "nvt-medir-jogo-de-teste"
+nome = "nvt-medir: jogo de teste"
+executaveis = ["nvt-sim-jogo.exe", "nvt-bevy-jogo.exe"]
+reflex = false
+limitador_nativo = false
+anticheat = "proprio"
+anticheat_kernel = false
+processos_protegidos = []
+orientacoes = []
+evidencia = "Simuladores do próprio repositório (crates/nvt-sim e crates/nvt-bevy): sem Reflex, sem limitador de FPS e sem anticheat."

@@ -22,5 +22,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Só o nvt-ambiente: o nv-tuner compila sem a feature `janela` (sem GPUI).
+      - name: Clippy da biblioteca sem a janela
+        run: cargo clippy -p nvt-ambiente --all-targets --locked -- -D warnings
       - name: Testes
         run: cargo test --workspace --locked

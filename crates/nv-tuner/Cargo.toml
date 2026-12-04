@@ -15,6 +15,14 @@ path = "src/lib.rs"
 [[bin]]
 name = "nv-tuner"
 path = "src/main.rs"
+# O app é a janela: sem a feature `janela` sai só a biblioteca.
+required-features = ["janela"]
+
+[features]
+default = ["janela"]
+# Janela (GPUI). A biblioteca (núcleo, detecção e motor) não usa GPUI: o
+# `nvt-ambiente` depende dela sem esta feature.
+janela = ["dep:gpui-kit"]
 
 [dependencies]
 nvt-drs.workspace = true
@@ -34,8 +42,8 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# GPUI + gpui-component. gpui-kit 0.11.0 fixa gpui-pre =0.3.14.
-gpui-kit = "=0.11.0"
+# GPUI + gpui-component, só com a feature `janela`. gpui-kit 0.11.0 fixa gpui-pre =0.3.14.
+gpui-kit = { version = "=0.11.0", optional = true }
 
 [build-dependencies]
 embed-resource.workspace = true
