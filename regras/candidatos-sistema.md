@@ -11,9 +11,16 @@ Ficam de fora:
 
 - ajustes que exigem reiniciar o PC ou o driver (HAGS, timer resolution
   global, MPO);
-- o que o AtlasOS já aplica por padrão (Game Bar e otimizações de tela
-  cheia, MMCSS, aceleração do mouse, economia de energia,
-  `Win32PrioritySeparation`).
+- o que o AtlasOS já aplica por padrão: MMCSS (`SystemResponsiveness =
+  10`), aceleração do mouse desligada, `Win32PrioritySeparation = 0x26` (o
+  próprio padrão do Windows; os outros valores não) e, nas opções da
+  instalação marcadas por padrão, economia de energia e VBS desligados.
+  Game Bar e otimizações de tela cheia são um ajuste opcional do Atlas, e o
+  padrão os deixa ligados (AtlasOS `b0b090c5`, 01/12/2026:
+  [`package/atlas.json`](https://github.com/Atlas-OS/Atlas/blob/b0b090c5ebb2b8c123bada1ebabd5adc829b03d1/package/atlas.json)
+  e
+  [`FSOGameBar.psd1`](https://github.com/Atlas-OS/Atlas/blob/b0b090c5ebb2b8c123bada1ebabd5adc829b03d1/package/Executables/AtlasModules/Toggles/General/FSOGameBar.psd1);
+  detalhes em [`varredura-windows.md`](varredura-windows.md)).
 
 ## Candidatos
 
@@ -95,3 +102,24 @@ Uma promoção de `prioridade_cpu` sairia como CONSULTAR enquanto
 `Discovery.exe`); sem ganho medido, esse gatilho não chegou a valer. O
 catálogo segue com `prioridade_cpu` (`normal`, `acima_do_normal`, `alta`),
 sem regra que o use.
+
+## Busca aberta do Windows (ciclo de 04/12)
+
+Duas passadas pelas fontes da Microsoft, da NVIDIA, do AtlasOS e da
+comunidade consideraram 88 ajustes do Windows. O registro completo, com as
+fontes, os filtros W0–W8 e uma linha por ajuste, está em
+[`varredura-windows.md`](varredura-windows.md).
+
+| Desfecho | Ajustes |
+|---|---|
+| já medido (fase D: `prioridade-alta-jogo`, `prioridade-acima-normal-jogo`) | 2 |
+| pendente (lote W1: `win32ps-16`, `win32ps-28`) | 2 |
+| não alcançado (W3) | 16 |
+| descartado (W0 21, W1 12, W2 8, W4 24, W6 1, W7 2) | 68 |
+| consultar | 0 |
+
+A segunda passada achou o único ajuste novo alcançável:
+`Win32PrioritySeparation` com valores diferentes do padrão 0x26 (0x16 e
+0x28), que a primeira tinha descartado como "o AtlasOS já aplica" (o Atlas
+grava só o padrão). A varredura converge quando o lote W1 estiver decidido e
+uma passada nova não achar ajuste alcançável.
