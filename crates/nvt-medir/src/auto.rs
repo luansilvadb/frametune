@@ -18,12 +18,20 @@
 //! - Passadas 1–2: base e todos os candidatos.
 //! - Corte (PRD §6.1): sai o candidato que em 2 contra 2, em nenhuma métrica
 //!   do veredito, ainda consegue chegar em 4 contra 4 nem a melhora
-//!   (p ≤ 1/70) nem a piora (p ≤ 1/20). Rejulgamentos, controles
-//!   (`--controle`), compostos e `--sem-corte` nunca saem.
+//!   (p ≤ 1/70) nem a piora (p ≤ 1/20), nem tem todas as sessões na mesma
+//!   direção (ainda pode disparar a rodada limítrofe). Rejulgamentos,
+//!   controles (`--controle`), compostos e `--sem-corte` nunca saem.
 //! - Passadas 3–4: os que sobraram, e sempre a base do cenário `livre` (ela
 //!   serve para a regressão).
 //! - Passadas 5–8: confirmação, com sessões novas de base e candidato, para
 //!   quem melhorou (com `--controle`, para todos).
+//! - Rodada limítrofe (PRD §6.6), agendada sozinha: quem na descoberta teve
+//!   tendência de 1–2 % (todas as sessões na mesma direção, sem piora de
+//!   estabilidade nem de latência) roda [`SESSOES_LIMITROFE`] passadas com
+//!   sessões novas de base e candidato em `<cenário>/<api>/limitrofe/`; quem
+//!   melhora ≥ 1 % com p ≤ 1/70 confirma em outras [`SESSOES_LIMITROFE`] em
+//!   `limitrofe-confirmacao/`. Sem corte. Controles e compostos não entram;
+//!   `--sem-limitrofe` desliga (o estrato fica limítrofe, nunca aplicado).
 //!
 //! **Base** (PRD §4, `ambiente.rs`). As regras do repositório (da árvore, ou
 //! de `--base-de <rev>`), aplicadas pelo kit com o motor do `nv_tuner`; o
@@ -67,7 +75,10 @@ use crate::ambiente::{Base, interrupcao};
 use crate::candidatos::{self, Cenario};
 use crate::estatistica::{ALFA_CONFIRMA, ALFA_DANO, ALFA_DESCOBERTA, ainda_pode};
 use crate::quadros::{self, Trava};
-use crate::relatorio::{self, CONFIRMACAO, CORTADOS, Decisao, Efeito, Grupo, METRICAS, Sessao};
+use crate::relatorio::{
+    self, CONFIRMACAO, CORTADOS, Decisao, Efeito, GANHO_MINIMO_LIMITROFE_PCT, Grupo, LIMITROFE,
+    LIMITROFE_CONFIRMACAO, METRICAS, SESSOES_LIMITROFE, Sessao,
+};
 use crate::sim::Simulador;
 use crate::{PASTA, opcao, presentmon};
 
@@ -226,6 +237,9 @@ pub struct Opcoes {
     pub controle: bool,
     /// `--sem-corte`.
     pub sem_corte: bool,
+    /// `--sem-limitrofe`: não agenda a rodada limítrofe (PRD §6.6); o estrato
+    /// com tendência de 1–2 % fica limítrofe (nunca aplicado).
+    pub sem_limitrofe: bool,
     /// `--base-de <rev>`: a base são as regras dessa revisão (validação
     /// cumulativa, M15); `None` = as da árvore.
     pub base_de: Option<String>,
@@ -342,16 +356,119 @@ fn ordem(
 /// (ninguém cortado, todos confirmados) e caso típico (um terço chega às
 /// passadas 3–4 e nenhum à confirmação).
 pub fn estimativa(e: &[Estrato], o: &Opcoes) -> (u32, f64, f64) {
-    let por_sessao = f64::from(o.uteis + AQUECER_SESSAO) + o.sim.custo_sessao();
-    let apis: BTreeSet<&str> = e.iter().map(|x| x.api.as_str()).collect();
-    let aquecer = f64::from(AQUECER_EXECUCAO) + 12.0 * apis.len() as f64;
     let n: u32 = e.iter().map(|x| 1 + x.candidatos.len() as u32).sum();
     let cands: u32 = e.iter().map(|x| x.candidatos.len() as u32).sum();
     let livres = e.iter().filter(|x| x.cenario == Cenario::Livre).count() as u32;
     let pior = BLOCOS * n * 2;
     let tipico = CORTE * n + (BLOCOS - CORTE) * (livres + cands.div_ceil(3) * 2);
-    let min = |s: u32| (f64::from(s) * por_sessao + aquecer) / 60.0;
-    (pior, min(pior), min(tipico))
+    (pior, minutos(e, o, pior), minutos(e, o, tipico))
+}
+
+/// Minutos de `sessoes` sessões, com o aquecimento da execução.
+fn minutos(e: &[Estrato], o: &Opcoes, sessoes: u32) -> f64 {
+    let por_sessao = f64::from(o.uteis + AQUECER_SESSAO) + o.sim.custo_sessao();
+    let apis: BTreeSet<&str> = e.iter().map(|x| x.api.as_str()).collect();
+    let aquecer = f64::from(AQUECER_EXECUCAO) + 12.0 * apis.len() as f64;
+    (f64::from(sessoes) * por_sessao + aquecer) / 60.0
+}
+
+/// O candidato pode ter rodada limítrofe (PRD §6.6)? Nunca os compostos nem
+/// numa execução `--controle` (só procuram piora), nem com `--sem-limitrofe`.
+/// Rejulgamentos entram.
+pub fn elegivel_limitrofe(nome: &str, controle: bool, sem_limitrofe: bool) -> bool {
+    !controle && !sem_limitrofe && !candidatos::eh_composto(nome)
+}
+
+/// Passadas de um candidato no pior caso: descoberta e confirmação
+/// (4 + 4); o elegível à rodada limítrofe, descoberta, rodada e confirmação
+/// dela (4 + 8 + 8). A confirmação 4×4 e a rodada se excluem.
+pub fn passadas_pior(nome: &str, o: &Opcoes) -> u32 {
+    if elegivel_limitrofe(nome, o.controle, o.sem_limitrofe) {
+        BLOCOS + 2 * SESSOES_LIMITROFE
+    } else {
+        2 * BLOCOS
+    }
+}
+
+/// Pior caso com a rodada limítrofe: (candidatos elegíveis, sessões,
+/// minutos). A base faz as 8 passadas de hoje e mais 16 nos estratos com
+/// candidato elegível; cada candidato, [`passadas_pior`].
+pub fn estimativa_limitrofe(e: &[Estrato], o: &Opcoes) -> (u32, u32, f64) {
+    let (mut elegiveis, mut sessoes) = (0, 0);
+    for x in e {
+        let k = x
+            .candidatos
+            .iter()
+            .filter(|c| elegivel_limitrofe(c, o.controle, o.sem_limitrofe))
+            .count() as u32;
+        elegiveis += k;
+        sessoes += 2 * BLOCOS + if k > 0 { 2 * SESSOES_LIMITROFE } else { 0 };
+        sessoes += x
+            .candidatos
+            .iter()
+            .map(|c| passadas_pior(c, o))
+            .sum::<u32>();
+    }
+    (elegiveis, sessoes, minutos(e, o, sessoes))
+}
+
+/// Texto do `auto --plano` (função pura): simulador, base, estratos e as
+/// estimativas típica, pior e "pior com rodada limítrofe" (PRD §6.6).
+pub fn texto_plano(o: &Opcoes, estratos: &[Estrato]) -> String {
+    use std::fmt::Write;
+    let mut t = String::new();
+    let _ = writeln!(
+        t,
+        "simulador {} · cena “{}” · APIs {}",
+        o.sim.nome(),
+        o.cena(),
+        o.apis.join(", ")
+    );
+    let _ = writeln!(
+        t,
+        "base: regras {} aplicadas pelo kit (FrameTune instalado desligado e fechado)",
+        o.base_de
+            .as_deref()
+            .map_or_else(|| "da árvore de trabalho".to_owned(), |r| format!("de {r}"))
+    );
+    if o.controle {
+        let _ = writeln!(t, "controle: sem corte, confirmação sempre");
+    }
+    for e in estratos {
+        let _ = writeln!(t, "{:<14} base + {}", e.rotulo(), e.candidatos.join(", "));
+    }
+    let (sessoes_max, min_max, min_tipico) = estimativa(estratos, o);
+    let _ = writeln!(
+        t,
+        "até {sessoes_max} sessões de {} s · típico ~{min_tipico:.0} min, pior caso ~{min_max:.0} min",
+        o.uteis
+    );
+    let n = SESSOES_LIMITROFE;
+    let (k, sessoes, min) = estimativa_limitrofe(estratos, o);
+    if o.controle {
+        let _ = writeln!(
+            t,
+            "pior com rodada limítrofe: igual ao pior caso (--controle não tem rodada limítrofe)"
+        );
+    } else if o.sem_limitrofe {
+        let _ = writeln!(
+            t,
+            "pior com rodada limítrofe: igual ao pior caso (desligada por --sem-limitrofe)"
+        );
+    } else if k == 0 {
+        let _ = writeln!(
+            t,
+            "pior com rodada limítrofe: igual ao pior caso (nenhum candidato elegível)"
+        );
+    } else {
+        let _ = writeln!(
+            t,
+            "pior com rodada limítrofe: até {sessoes} sessões, ~{min:.0} min ({k} candidatos elegíveis em {BLOCOS} + {n} + {n} = {} passadas, contra {} no pior caso)",
+            BLOCOS + 2 * n,
+            2 * BLOCOS
+        );
+    }
+    t
 }
 
 /// Falha de uma sessão.
@@ -641,11 +758,12 @@ impl<'a> Rodada<'a> {
                 .collect();
             let chave = format!("{}/{}", e.rotulo(), subpasta.unwrap_or(""));
             let ordem = ordem(&chave, &rotulos, &mut self.memoria, &mut self.sorteio, n);
+            let fase = subpasta.map(|s| format!(" ({s})")).unwrap_or_default();
             for r in ordem {
                 if self.instaveis.contains(r) {
                     continue;
                 }
-                println!("passada {n}/{total} · {}: {r}", e.rotulo());
+                println!("passada {n}/{total} · {}{fase}: {r}", e.rotulo());
                 match self.sessao_rotulo(e, r, &pasta) {
                     Ok(f) => feitas.push(f),
                     Err(Falha::Instavel(m)) => {
@@ -745,11 +863,11 @@ impl<'a> Rodada<'a> {
                     return true;
                 }
                 let cand = grupos.get(*c).cloned().unwrap_or_default();
-                let fica = ainda_pode_mudar(&base, &cand, &fora);
+                let fica = fica_no_corte(&base, &cand, &fora);
                 if !fica {
                     cortados.push_str(&format!("{}/{c}\n", e.rotulo()));
                     println!(
-                        "corte · {}: {c} (sem chance de melhora nem de piora)",
+                        "corte · {}: {c} (sem chance de melhora, de piora nem de rodada limítrofe)",
                         e.rotulo()
                     );
                 }
@@ -762,10 +880,10 @@ impl<'a> Rodada<'a> {
         Ok(())
     }
 
-    /// Aquecimento, passadas, corte e confirmação.
+    /// Aquecimento, passadas, corte, confirmação e rodada limítrofe.
     fn medir(&mut self, estratos: &[Estrato]) -> Result<(), String> {
         self.aquecer(estratos)?;
-        let total = BLOCOS * 2;
+        let mut total = BLOCOS * 2;
         let mut vivos: BTreeMap<String, Vec<&'static str>> = estratos
             .iter()
             .map(|e| (e.rotulo(), e.candidatos.clone()))
@@ -778,9 +896,41 @@ impl<'a> Rodada<'a> {
             }
         }
 
-        // Confirmação: quem melhorou na descoberta (com `--controle`, todos),
-        // com sessões novas.
-        let mut conf: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
+        // Agenda da descoberta: confirmação de quem melhorou (com
+        // `--controle`, todos) e rodada limítrofe de quem teve tendência de
+        // 1–2 %, as duas com sessões novas.
+        let ag = agenda(
+            &self.descoberta(estratos, &vivos)?,
+            self.o.controle,
+            self.o.sem_limitrofe,
+        );
+        if !ag.limitrofe.is_empty() {
+            total += 2 * SESSOES_LIMITROFE;
+        }
+        let mut conf = ag.confirmacao;
+        if conf.is_empty() {
+            println!("nenhuma melhora na descoberta: sem confirmação.");
+        } else {
+            for n in 1..=BLOCOS {
+                self.passada(BLOCOS + n, total, estratos, &conf, Some(CONFIRMACAO))?;
+                self.tirar_instaveis(&mut conf);
+                conf.retain(|_, c| !c.is_empty());
+                if conf.is_empty() {
+                    break;
+                }
+            }
+        }
+        self.rodada_limitrofe(estratos, ag.limitrofe, 2 * BLOCOS, total)
+    }
+
+    /// Efeito de cada candidato vivo na descoberta, por estrato
+    /// (`Limitrofe` quando a tendência de 1–2 % dispara a rodada extra).
+    fn descoberta(
+        &self,
+        estratos: &[Estrato],
+        vivos: &BTreeMap<String, Vec<&'static str>>,
+    ) -> Result<Descoberta, String> {
+        let mut m = Descoberta::new();
         for e in estratos {
             let grupos = relatorio::sessoes(&e.pasta(self.pasta))?;
             let Some(base) = grupos.get("base") else {
@@ -791,26 +941,124 @@ impl<'a> Rodada<'a> {
                 let Some(cand) = grupos.get(*c) else {
                     continue;
                 };
-                let melhorou = matches!(
-                    relatorio::efeito_mascarado(base, cand, ALFA_DESCOBERTA, &fora),
-                    Efeito::Melhora(_)
-                );
-                if self.o.controle || melhorou {
+                m.entry(e.rotulo())
+                    .or_default()
+                    .push((*c, relatorio::efeito_descoberta(base, cand, &fora)));
+            }
+        }
+        Ok(m)
+    }
+
+    /// Rodada limítrofe (PRD §6.6), depois da passada `depois`:
+    /// [`SESSOES_LIMITROFE`] passadas com sessões novas de base e dos
+    /// candidatos de `rodada` em `limitrofe/`, sem corte; quem melhora ≥ 1 %
+    /// com p ≤ 1/70 confirma em outras [`SESSOES_LIMITROFE`] em
+    /// `limitrofe-confirmacao/`.
+    fn rodada_limitrofe(
+        &mut self,
+        estratos: &[Estrato],
+        mut rodada: BTreeMap<String, Vec<&'static str>>,
+        depois: u32,
+        total: u32,
+    ) -> Result<(), String> {
+        if rodada.is_empty() {
+            return Ok(());
+        }
+        let n = SESSOES_LIMITROFE;
+        let lista: Vec<String> = rodada
+            .iter()
+            .map(|(e, c)| format!("{e}: {}", c.join(", ")))
+            .collect();
+        println!(
+            "rodada limítrofe ({n}×{n}, sessões novas): {}",
+            lista.join(" · ")
+        );
+        for k in 1..=n {
+            self.passada(depois + k, total, estratos, &rodada, Some(LIMITROFE))?;
+            self.tirar_instaveis(&mut rodada);
+            rodada.retain(|_, c| !c.is_empty());
+            if rodada.is_empty() {
+                return Ok(());
+            }
+        }
+        let mut conf: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
+        for e in estratos {
+            let Some(cands) = rodada.get(&e.rotulo()) else {
+                continue;
+            };
+            let grupos = relatorio::sessoes(&e.pasta(self.pasta).join(LIMITROFE))?;
+            let Some(base) = grupos.get("base") else {
+                continue;
+            };
+            let fora = self.o.fora(&e.api);
+            for &c in cands {
+                let melhorou = grupos.get(c).is_some_and(|cand| {
+                    matches!(
+                        relatorio::efeito_com(
+                            base,
+                            cand,
+                            ALFA_DESCOBERTA,
+                            GANHO_MINIMO_LIMITROFE_PCT,
+                            &fora
+                        ),
+                        Efeito::Melhora(_)
+                    )
+                });
+                if melhorou {
                     conf.entry(e.rotulo()).or_default().push(c);
                 }
             }
         }
         if conf.is_empty() {
-            println!("nenhuma melhora na descoberta: sem confirmação.");
+            println!("rodada limítrofe sem melhora ≥ 1 %: sem confirmação dela.");
             return Ok(());
         }
-        for n in 1..=BLOCOS {
-            self.passada(BLOCOS + n, total, estratos, &conf, Some(CONFIRMACAO))?;
+        for k in 1..=n {
+            self.passada(
+                depois + n + k,
+                total,
+                estratos,
+                &conf,
+                Some(LIMITROFE_CONFIRMACAO),
+            )?;
             self.tirar_instaveis(&mut conf);
             conf.retain(|_, c| !c.is_empty());
+            if conf.is_empty() {
+                break;
+            }
         }
         Ok(())
     }
+}
+
+/// Efeito de cada candidato na descoberta, por estrato (`cenário/api`).
+pub type Descoberta = BTreeMap<String, Vec<(&'static str, Efeito)>>;
+
+/// Agenda depois da descoberta, por estrato: a confirmação 4×4 (melhora; com
+/// `--controle`, todos) e a rodada limítrofe 8×8 (`Limitrofe`, só dos
+/// elegíveis: [`elegivel_limitrofe`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Agenda {
+    pub confirmacao: BTreeMap<String, Vec<&'static str>>,
+    pub limitrofe: BTreeMap<String, Vec<&'static str>>,
+}
+
+/// Agenda a partir dos efeitos da descoberta por estrato
+/// ([`relatorio::efeito_descoberta`]); função pura.
+pub fn agenda(descoberta: &Descoberta, controle: bool, sem_limitrofe: bool) -> Agenda {
+    let mut a = Agenda::default();
+    for (estrato, lista) in descoberta {
+        for &(c, e) in lista {
+            if controle || matches!(e, Efeito::Melhora(_)) {
+                a.confirmacao.entry(estrato.clone()).or_default().push(c);
+            } else if matches!(e, Efeito::Limitrofe(_))
+                && elegivel_limitrofe(c, controle, sem_limitrofe)
+            {
+                a.limitrofe.entry(estrato.clone()).or_default().push(c);
+            }
+        }
+    }
+    a
 }
 
 /// Valores de uma métrica nas sessões.
@@ -822,6 +1070,25 @@ fn valores(s: &[Sessao], f: fn(&Sessao) -> Option<f64>) -> Vec<f64> {
 /// `--sem-corte` (PRD §6.1).
 pub fn isento_do_corte(nome: &str, controle: bool, sem_corte: bool) -> bool {
     sem_corte || controle || candidatos::rejulga(nome).is_some() || candidatos::eh_composto(nome)
+}
+
+/// Fica no corte (PRD §6.1)? [`ainda_pode_mudar`] ou
+/// [`ainda_pode_limitrofe`].
+pub fn fica_no_corte(base: &[Sessao], cand: &[Sessao], fora: &[Grupo]) -> bool {
+    ainda_pode_mudar(base, cand, fora) || ainda_pode_limitrofe(base, cand, fora)
+}
+
+/// O candidato ainda pode disparar a rodada limítrofe (PRD §6.1, §6.6)?
+/// Alguma métrica do veredito fora dos grupos `fora` com todas as sessões na
+/// mesma direção ([`relatorio::mesma_direcao`]). A magnitude (≥ 1 %) não
+/// entra: corta menos, nunca mais.
+pub fn ainda_pode_limitrofe(base: &[Sessao], cand: &[Sessao], fora: &[Grupo]) -> bool {
+    METRICAS
+        .iter()
+        .filter(|(_, _, _, g)| *g != Grupo::Informativa && !fora.contains(g))
+        .any(|(_, f, maior, _)| {
+            relatorio::mesma_direcao(&valores(base, *f), &valores(cand, *f), *maior)
+        })
 }
 
 /// O candidato ainda pode, em 4 contra 4, chegar a melhora (p ≤ 1/70) ou a
@@ -855,9 +1122,30 @@ pub struct Decidido {
     /// Decisão conjunta (`decidir`): as cenas de todas as execuções juntadas.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cenas: Vec<String>,
+    /// `"limitrofe"` quando o Promover saiu pela rodada limítrofe (PRD §6.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rodada: Option<String>,
 }
 
 impl Decidido {
+    /// Decisão de um candidato, com a rodada tirada dos efeitos dele
+    /// ([`relatorio::rodada`]).
+    pub fn novo(
+        decisao: Decisao,
+        efeitos: &[Efeito],
+        execucao: String,
+        cena: String,
+        cenas: Vec<String>,
+    ) -> Self {
+        Self {
+            decisao,
+            execucao,
+            cena,
+            cenas,
+            rodada: relatorio::rodada(decisao, efeitos).map(str::to_owned),
+        }
+    }
+
     /// Decisão final tomada com medições desta cena?
     pub fn fechado_na_cena(&self, cena: &str) -> bool {
         (self.cena == cena || self.cenas.iter().any(|c| c == cena))
@@ -908,6 +1196,8 @@ pub fn padrao(
 pub fn criterio() -> Value {
     json!({
         "GANHO_MINIMO": relatorio::GANHO_MINIMO,
+        "GANHO_MINIMO_LIMITROFE": relatorio::GANHO_MINIMO_LIMITROFE,
+        "SESSOES_LIMITROFE": SESSOES_LIMITROFE,
         "DANO_MINIMO": relatorio::DANO_MINIMO,
         "MIN_SESSOES": relatorio::MIN_SESSOES,
         "ALFA_DESCOBERTA": ALFA_DESCOBERTA,
@@ -957,6 +1247,7 @@ pub fn montar_meta(e: &EntradaMeta<'_>) -> Value {
         "pipeline": if bevy { json!(o.pipeline()) } else { Value::Null },
         "controle": o.controle,
         "sem_corte": o.sem_corte,
+        "sem_limitrofe": o.sem_limitrofe,
         "base_de": o.base_de,
         "mascara": relatorio::mascara_json(o.sim.mascara()),
         "criterio": criterio(),
@@ -1109,6 +1400,7 @@ pub fn opcoes(args: &[String]) -> Result<Opcoes, String> {
         pipeline,
         controle: tem("--controle"),
         sem_corte: tem("--sem-corte"),
+        sem_limitrofe: tem("--sem-limitrofe"),
         base_de,
     })
 }
@@ -1179,32 +1471,11 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
     };
     conferir_compostos(&lista, &o)?;
     let estratos = estratos(&lista, &o.apis);
-    let (sessoes_max, min_max, min_tipico) = estimativa(&estratos, &o);
+    let (_, min_max, min_tipico) = estimativa(&estratos, &o);
 
     if args.iter().any(|a| a == "--plano") {
         // Só a agenda: não compila o simulador nem lê ou grava o ambiente.
-        println!(
-            "simulador {} · cena “{}” · APIs {}",
-            o.sim.nome(),
-            o.cena(),
-            o.apis.join(", ")
-        );
-        println!(
-            "base: regras {} aplicadas pelo kit (FrameTune instalado desligado e fechado)",
-            o.base_de
-                .as_deref()
-                .map_or_else(|| "da árvore de trabalho".to_owned(), |r| format!("de {r}"))
-        );
-        if o.controle {
-            println!("controle: sem corte, confirmação sempre");
-        }
-        for e in &estratos {
-            println!("{:<14} base + {}", e.rotulo(), e.candidatos.join(", "));
-        }
-        println!(
-            "até {sessoes_max} sessões de {} s · típico ~{min_tipico:.0} min, pior caso ~{min_max:.0} min",
-            o.uteis
-        );
+        print!("{}", texto_plano(&o, &estratos));
         return Ok(());
     }
 
@@ -1230,7 +1501,8 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
     // Relatório, regressão e decisões.
     let mut texto = relatorio::texto(&execucao)?;
     texto.push_str(&regressao_execucao(&execucao, &o.apis)?);
-    let decisoes = relatorio::decisoes(&execucao)?;
+    let efeitos = relatorio::efeitos(&execucao)?;
+    let decisoes = relatorio::decisoes_de(&efeitos);
     let nome_exec = execucao
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1244,14 +1516,15 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
         let arquivo = o.sim.arquivo_decisoes();
         let mut decididos = ler_decisoes(arquivo);
         for (c, d) in &decisoes {
+            let e: Vec<Efeito> = efeitos
+                .get(c)
+                .into_iter()
+                .flatten()
+                .map(|(_, e)| *e)
+                .collect();
             decididos.insert(
                 c.clone(),
-                Decidido {
-                    decisao: *d,
-                    execucao: nome_exec.clone(),
-                    cena: o.cena(),
-                    cenas: Vec::new(),
-                },
+                Decidido::novo(*d, &e, nome_exec.clone(), o.cena(), Vec::new()),
             );
         }
         let _ = gravar_decisoes(arquivo, &decididos);
@@ -1610,6 +1883,7 @@ mod testes {
             pipeline: false,
             controle: false,
             sem_corte: false,
+            sem_limitrofe: false,
             base_de: None,
         }
     }
@@ -1746,6 +2020,7 @@ mod testes {
                     execucao: "x".into(),
                     cena: CENA.into(),
                     cenas: Vec::new(),
+                    rodada: None,
                 },
             );
         }
@@ -1764,6 +2039,7 @@ mod testes {
             execucao: "x".into(),
             cena: cena.into(),
             cenas,
+            rodada: None,
         };
         let c = "platform-boost-jogo";
         let mut bevy = vazio();
@@ -1810,6 +2086,9 @@ mod testes {
         let c = opcoes(&args("--sim bevy --controle --sem-corte --semente 1")).unwrap();
         assert!(c.controle && c.sem_corte);
         assert_eq!(c.base_de, None);
+        assert!(!c.sem_limitrofe);
+        let s = opcoes(&args("--sim bevy --sem-limitrofe --semente 1")).unwrap();
+        assert!(s.sem_limitrofe && !s.sem_corte);
         let r = opcoes(&args("--sim bevy --base-de 3eb74b8 --semente 1")).unwrap();
         assert_eq!(r.base_de.as_deref(), Some("3eb74b8"));
         assert!(opcoes(&args("--base-de")).is_err());
@@ -1987,6 +2266,9 @@ mod testes {
         assert_eq!(m["criterio"]["GANHO_MINIMO"], 2.0);
         assert_eq!(m["criterio"]["DANO_MINIMO"], 1.0);
         assert_eq!(m["criterio"]["MIN_SESSOES"], 4);
+        assert_eq!(m["criterio"]["GANHO_MINIMO_LIMITROFE"], 0.01);
+        assert_eq!(m["criterio"]["SESSOES_LIMITROFE"], 8);
+        assert_eq!(m["sem_limitrofe"], false);
         assert!(m["base_de"].is_null());
         assert!(m.get("regras_compostos").is_none());
         // Com --base-de: a revisão e as regras dos compostos.
@@ -2025,6 +2307,160 @@ mod testes {
     }
 
     #[test]
+    fn corte_mantem_limitrofe() {
+        let base = vec![sessao_com(10.0), sessao_com(10.1)];
+        // Todas as sessões na mesma direção, mas um par invertido: em 4
+        // contra 4 não chega a p ≤ 1/70 nem a piora; fica pela rodada
+        // limítrofe.
+        let tendencia = [sessao_com(9.95), sessao_com(10.04)];
+        assert!(!ainda_pode_mudar(&base, &tendencia, &[]));
+        assert!(ainda_pode_limitrofe(&base, &tendencia, &[]));
+        assert!(fica_no_corte(&base, &tendencia, &[]));
+        // Sem a condição de direção: cortado.
+        let sem = [sessao_com(9.95), sessao_com(10.06)];
+        assert!(!ainda_pode_limitrofe(&base, &sem, &[]));
+        assert!(!fica_no_corte(&base, &sem, &[]));
+        // Com a condição só no grupo mascarado: cortado.
+        let lat = |t: f64| Sessao {
+            tela_media: Some(t),
+            tela_p99: Some(t * 2.0),
+            ..sessao_com(10.0)
+        };
+        let b = vec![lat(8.0), lat(8.1)];
+        let c = [lat(7.95), lat(8.04)];
+        assert!(fica_no_corte(&b, &c, &[]));
+        assert!(!fica_no_corte(&b, &c, &[Grupo::Latencia]));
+    }
+
+    #[test]
+    fn agenda_limitrofe() {
+        let (e, f) = (Grupo::Estabilidade, Grupo::Fps);
+        let mut d = Descoberta::new();
+        d.insert(
+            "livre/dx12".into(),
+            vec![
+                ("a", Efeito::Melhora(e)),
+                ("b", Efeito::Limitrofe(f)),
+                // Rejulgamento entra; composto, não.
+                ("sem-sync", Efeito::Limitrofe(e)),
+                ("ciclo-final", Efeito::Limitrofe(f)),
+                ("c", Efeito::Neutro),
+                ("p", Efeito::Piora(f)),
+            ],
+        );
+        d.insert(
+            "jogo/vulkan".into(),
+            vec![("platform-boost-jogo", Efeito::Limitrofe(f))],
+        );
+        let a = agenda(&d, false, false);
+        assert_eq!(
+            a.confirmacao,
+            BTreeMap::from([("livre/dx12".to_owned(), vec!["a"])])
+        );
+        assert_eq!(
+            a.limitrofe,
+            BTreeMap::from([
+                ("jogo/vulkan".to_owned(), vec!["platform-boost-jogo"]),
+                ("livre/dx12".to_owned(), vec!["b", "sem-sync"]),
+            ])
+        );
+        // --controle: confirmação de todos e nenhuma rodada.
+        let c = agenda(&d, true, false);
+        assert!(c.limitrofe.is_empty());
+        assert_eq!(c.confirmacao["livre/dx12"].len(), 6);
+        // --sem-limitrofe: rodada vazia; a confirmação não muda.
+        let s = agenda(&d, false, true);
+        assert!(s.limitrofe.is_empty());
+        assert_eq!(s.confirmacao, a.confirmacao);
+    }
+
+    #[test]
+    fn pastas_da_rodada() {
+        let exec =
+            std::env::temp_dir().join(format!("nvt-medir-pastas-rodada-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&exec);
+        let e = Estrato {
+            cenario: Cenario::Livre,
+            api: "dx12".into(),
+            candidatos: Vec::new(),
+        };
+        let rodada = e.pasta(&exec).join(LIMITROFE);
+        let conf = e.pasta(&exec).join(LIMITROFE_CONFIRMACAO);
+        assert!(rodada.ends_with("livre/dx12/limitrofe"));
+        assert!(conf.ends_with("livre/dx12/limitrofe-confirmacao"));
+        for p in [&rodada, &conf, &exec.join("jogo/vulkan").join(LIMITROFE)] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        let v: Vec<(String, String)> = relatorio::pastas_estratos(&exec)
+            .into_iter()
+            .map(|(c, a, _)| (c, a))
+            .collect();
+        let _ = std::fs::remove_dir_all(&exec);
+        assert_eq!(
+            v,
+            [
+                ("jogo".to_owned(), "vulkan".to_owned()),
+                ("livre".to_owned(), "dx12".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn plano_com_limitrofe() {
+        let o = o_bevy();
+        // Elegível: 4 + 8 + 8 = 20 passadas; composto, --controle e
+        // --sem-limitrofe: as 8 de hoje.
+        assert_eq!(passadas_pior("platform-boost-jogo", &o), 20);
+        assert_eq!(passadas_pior("sem-sync", &o), 20);
+        assert_eq!(passadas_pior("ciclo-final", &o), 8);
+        let controle = Opcoes {
+            controle: true,
+            ..o_bevy()
+        };
+        let sem = Opcoes {
+            sem_limitrofe: true,
+            ..o_bevy()
+        };
+        assert_eq!(passadas_pior("platform-boost-jogo", &controle), 8);
+        assert_eq!(passadas_pior("platform-boost-jogo", &sem), 8);
+        let lista = padrao(Simulador::Bevy, false, &vazio(), &vazio());
+        let e = estratos(&lista, &o.apis);
+        // Típico e pior de hoje: a mesma conta.
+        let (sessoes, pior, tipico) = estimativa(&e, &o);
+        let n: u32 = e.iter().map(|x| 1 + x.candidatos.len() as u32).sum();
+        assert_eq!(sessoes, BLOCOS * 2 * n);
+        let t = texto_plano(&o, &e);
+        assert!(t.contains(&format!("até {sessoes} sessões")), "{t}");
+        assert!(
+            t.contains(&format!(
+                "típico ~{tipico:.0} min, pior caso ~{pior:.0} min"
+            )),
+            "{t}"
+        );
+        let (k, s, _) = estimativa_limitrofe(&e, &o);
+        assert!(k > 0 && s > sessoes, "{k} {s}");
+        let linha = t
+            .lines()
+            .find(|l| l.starts_with("pior com rodada limítrofe"))
+            .unwrap_or_else(|| panic!("{t}"));
+        assert!(linha.contains(&format!("até {s} sessões")), "{linha}");
+        assert!(
+            linha.contains(&format!(
+                "{k} candidatos elegíveis em 4 + 8 + 8 = 20 passadas, contra 8 no pior caso"
+            )),
+            "{linha}"
+        );
+        assert!(
+            texto_plano(&sem, &e)
+                .contains("pior com rodada limítrofe: igual ao pior caso (desligada")
+        );
+        assert!(
+            texto_plano(&controle, &e)
+                .contains("pior com rodada limítrofe: igual ao pior caso (--controle")
+        );
+    }
+
+    #[test]
     fn limiares_inalterados() {
         assert_eq!(BLOCOS, 4);
         assert_eq!(CORTE, 2);
@@ -2034,5 +2470,6 @@ mod testes {
         assert_eq!(ALFA_DESCOBERTA, 1.0 / 70.0 + 1e-12);
         assert_eq!(ALFA_DANO, 1.0 / 20.0 + 1e-12);
         assert_eq!(ALFA_CONFIRMA, 1.0 / 20.0 + 1e-12);
+        assert_eq!(SESSOES_LIMITROFE, 8);
     }
 }

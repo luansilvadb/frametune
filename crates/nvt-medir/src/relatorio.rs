@@ -40,6 +40,17 @@
 //! **Corte e decisão** (PRD §6.1). Estrato cortado, insuficiente ou que não
 //! chegou junto de melhora noutro estrato deixa o candidato insuficiente:
 //! a piora ali não foi descartada.
+//!
+//! **Rodada limítrofe** (PRD §6.6). Um caminho a mais, nunca um afrouxamento
+//! do normal: o piso geral ([`GANHO_MINIMO`], p ≤ 1/70 em 4 contra 4 e
+//! confirmação) e o critério de piora ficam iguais. Descoberta neutra (ou só
+//! com FPS pior), sem piora de estabilidade nem de latência, com uma métrica de
+//! ganho entre 1 % e 2 % e todas as sessões na mesma direção ([`limitrofe`])
+//! ganha uma rodada extra de [`SESSOES_LIMITROFE`] contra
+//! [`SESSOES_LIMITROFE`] sessões novas (`limitrofe/`) e, se melhorar
+//! ≥ [`GANHO_MINIMO_LIMITROFE`] com p ≤ 1/70, uma confirmação do mesmo tamanho
+//! (`limitrofe-confirmacao/`, p ≤ 1/20, mesmo grupo). Ganho < 1 % ou que não
+//! confirma fica em "Tendências", sem regra.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -56,8 +67,22 @@ pub const MIN_SESSOES: usize = 4;
 pub const GANHO_MINIMO: f64 = 2.0;
 /// Piora mínima, em %, para bloquear uma promoção.
 pub const DANO_MINIMO: f64 = 1.0;
+/// Ganho mínimo da rodada limítrofe, como fração (1 %). `delta` devolve %,
+/// então a comparação é `ganho >= GANHO_MINIMO_LIMITROFE * 100.0`
+/// ([`GANHO_MINIMO_LIMITROFE_PCT`]).
+pub const GANHO_MINIMO_LIMITROFE: f64 = 0.01;
+/// [`GANHO_MINIMO_LIMITROFE`] em %, a unidade de [`delta`], de
+/// [`GANHO_MINIMO`] e de [`DANO_MINIMO`].
+pub const GANHO_MINIMO_LIMITROFE_PCT: f64 = GANHO_MINIMO_LIMITROFE * 100.0;
+/// Sessões de cada lado na rodada limítrofe e na confirmação dela.
+pub const SESSOES_LIMITROFE: u32 = 8;
 /// Pasta das sessões de confirmação, dentro da pasta de cada API.
 pub const CONFIRMACAO: &str = "confirmacao";
+/// Pasta da rodada limítrofe, dentro da pasta de cada API (e o valor de
+/// `rodada` em `decisoes*.json` de quem entrou por ela).
+pub const LIMITROFE: &str = "limitrofe";
+/// Pasta da confirmação da rodada limítrofe, dentro da pasta de cada API.
+pub const LIMITROFE_CONFIRMACAO: &str = "limitrofe-confirmacao";
 /// Candidatos cortados da agenda, `<cenário>/<api>/<candidato>` por linha.
 pub const CORTADOS: &str = "cortados.txt";
 /// Sessões recusadas de uma pasta: `<sessão>\t<motivo>` por linha.
@@ -438,13 +463,21 @@ pub fn delta(base: &[f64], cand: &[f64]) -> f64 {
 }
 
 /// Compara as sessões de um candidato com as da base numa métrica, com
-/// `alfa` como limiar da melhora.
-pub fn comparar_com(base: &[f64], cand: &[f64], maior_melhor: bool, alfa: f64) -> (f64, Veredito) {
+/// `alfa` como limiar da melhora e `ganho_minimo` (em %, como [`delta`]) como
+/// ganho mínimo dela. A piora é sempre a mesma: ≥ [`DANO_MINIMO`] % com
+/// p ≤ 1/20.
+pub fn comparar_com(
+    base: &[f64],
+    cand: &[f64],
+    maior_melhor: bool,
+    alfa: f64,
+    ganho_minimo: f64,
+) -> (f64, Veredito) {
     let d = delta(base, cand);
     let ganho = if maior_melhor { d } else { -d };
     let v = if base.len() < MIN_SESSOES || cand.len() < MIN_SESSOES {
         Veredito::Insuficiente
-    } else if ganho >= GANHO_MINIMO && p_melhor(base, cand, maior_melhor) <= alfa {
+    } else if ganho >= ganho_minimo && p_melhor(base, cand, maior_melhor) <= alfa {
         Veredito::Melhor
     } else if -ganho >= DANO_MINIMO && p_melhor(base, cand, !maior_melhor) <= ALFA_DANO {
         Veredito::Pior
@@ -454,9 +487,99 @@ pub fn comparar_com(base: &[f64], cand: &[f64], maior_melhor: bool, alfa: f64) -
     (d, v)
 }
 
-/// [`comparar_com`] com o limiar da descoberta.
+/// [`comparar_com`] com o limiar da descoberta e o piso geral.
 pub fn comparar(base: &[f64], cand: &[f64], maior_melhor: bool) -> (f64, Veredito) {
-    comparar_com(base, cand, maior_melhor, ALFA_DESCOBERTA)
+    comparar_com(base, cand, maior_melhor, ALFA_DESCOBERTA, GANHO_MINIMO)
+}
+
+/// Todas as sessões na mesma direção (PRD §6.6, §11.6): toda sessão do
+/// candidato estritamente do lado bom da mediana da base **e** toda sessão da
+/// base estritamente do lado ruim da mediana do candidato. Sem mínimo de
+/// sessões (o corte usa em 2 contra 2); `false` com um lado vazio.
+pub fn mesma_direcao(base: &[f64], cand: &[f64], maior_melhor: bool) -> bool {
+    if base.is_empty() || cand.is_empty() {
+        return false;
+    }
+    let (mb, mc) = (mediana(base.to_vec()), mediana(cand.to_vec()));
+    let melhor = |a: f64, b: f64| if maior_melhor { a > b } else { a < b };
+    cand.iter().all(|&c| melhor(c, mb)) && base.iter().all(|&b| melhor(mc, b))
+}
+
+/// Valores de uma métrica nas sessões.
+fn valores(s: &[Sessao], f: fn(&Sessao) -> Option<f64>) -> Vec<f64> {
+    s.iter().filter_map(f).collect()
+}
+
+/// A métrica entra no veredito com a máscara `fora`?
+fn no_veredito(g: Grupo, fora: &[Grupo]) -> bool {
+    g != Grupo::Informativa && !fora.contains(&g)
+}
+
+/// Uma métrica com todas as sessões na mesma direção e ganho abaixo do piso
+/// geral (tendência da descoberta).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Direcao {
+    pub metrica: &'static str,
+    pub grupo: Grupo,
+    /// Δ da mediana, em %.
+    pub delta: f64,
+    /// Ganho no sentido bom, em %.
+    pub ganho: f64,
+    /// Valor p do teste U no sentido bom.
+    pub p: f64,
+}
+
+/// Tendência da descoberta (PRD §6.6): `None` com menos de [`MIN_SESSOES`]
+/// válidas de um lado, se o efeito não é `Neutro` nem `Piora(Fps)` ou se
+/// alguma métrica de estabilidade ou de latência (fora da máscara) é
+/// `Veredito::Pior`; senão, as métricas do veredito fora da máscara com
+/// todas as sessões na mesma direção ([`mesma_direcao`]) e ganho entre 0 e o
+/// piso geral (< [`GANHO_MINIMO`]), na ordem de prioridade.
+pub fn tendencia(base: &[Sessao], cand: &[Sessao], fora: &[Grupo]) -> Option<Vec<Direcao>> {
+    if base.len() < MIN_SESSOES || cand.len() < MIN_SESSOES {
+        return None;
+    }
+    let e = efeito_mascarado(base, cand, ALFA_DESCOBERTA, fora);
+    if !matches!(e, Efeito::Neutro | Efeito::Piora(Grupo::Fps)) {
+        return None;
+    }
+    let mut v = Vec::new();
+    for (nome, f, maior_melhor, g) in METRICAS {
+        if !no_veredito(g, fora) {
+            continue;
+        }
+        let (b, c) = (valores(base, f), valores(cand, f));
+        if b.len() < MIN_SESSOES || c.len() < MIN_SESSOES {
+            continue;
+        }
+        let (d, veredito) = comparar(&b, &c, maior_melhor);
+        // Estabilidade > latência > FPS: só a perda de FPS é aceita.
+        if veredito == Veredito::Pior && g != Grupo::Fps {
+            return None;
+        }
+        let ganho = if maior_melhor { d } else { -d };
+        if ganho > 0.0 && ganho < GANHO_MINIMO && mesma_direcao(&b, &c, maior_melhor) {
+            v.push(Direcao {
+                metrica: nome,
+                grupo: g,
+                delta: d,
+                ganho,
+                p: p_melhor(&b, &c, maior_melhor),
+            });
+        }
+    }
+    Some(v)
+}
+
+/// Disparo da rodada limítrofe (PRD §6.6), no fim da descoberta 4 contra 4:
+/// o primeiro grupo, na ordem estabilidade > latência > FPS, com métrica da
+/// [`tendencia`] de ganho ≥ [`GANHO_MINIMO_LIMITROFE`] (e < [`GANHO_MINIMO`]).
+/// Ganho ≥ 2 % sem p ≤ 1/70 continua ruído (PRD §11.7).
+pub fn limitrofe(base: &[Sessao], cand: &[Sessao], fora: &[Grupo]) -> Option<Grupo> {
+    tendencia(base, cand, fora)?
+        .iter()
+        .find(|d| d.ganho >= GANHO_MINIMO_LIMITROFE_PCT)
+        .map(|d| d.grupo)
 }
 
 /// Uma sessão recusada: renomeada pela trava (motivo em `recusadas.txt`) ou
@@ -608,6 +731,31 @@ pub fn proxima_sessao(pasta: &Path, rotulo: &str) -> PathBuf {
         .expect("sempre há um número livre")
 }
 
+/// Métricas do grupo `grupo` (fora da máscara) em que o candidato ficou
+/// melhor com `alfa` e `ganho_minimo` (em %): nome, Δ da mediana e p.
+pub fn melhoras_no_grupo(
+    (base, cand): Par<'_>,
+    alfa: f64,
+    ganho_minimo: f64,
+    grupo: Grupo,
+    fora: &[Grupo],
+) -> Vec<(&'static str, f64, f64)> {
+    let mut v = Vec::new();
+    for (nome, f, maior_melhor, g) in METRICAS {
+        if g != grupo || !no_veredito(g, fora) {
+            continue;
+        }
+        let (b, c) = (valores(base, f), valores(cand, f));
+        if b.is_empty() || c.is_empty() {
+            continue;
+        }
+        if let (d, Veredito::Melhor) = comparar_com(&b, &c, maior_melhor, alfa, ganho_minimo) {
+            v.push((nome, d, p_melhor(&b, &c, maior_melhor)));
+        }
+    }
+    v
+}
+
 /// Métricas em que o candidato ficou melhor, com o delta da mediana, fora
 /// dos grupos `fora` (máscara).
 pub fn melhoras(base: &[Sessao], cand: &[Sessao], fora: &[Grupo]) -> Vec<(&'static str, f64)> {
@@ -636,8 +784,9 @@ pub const PIORA_MINIMA_REGRESSAO: f64 = 5.0;
 /// poucos milissegundos e oscila com o sistema.
 const FORA_DA_REGRESSAO: &[&str] = &["início (shaders)"];
 
-/// Linhas de comparação de `cand` contra `base`, uma por métrica.
-pub fn comparacao(base: &[Sessao], cand: &[Sessao]) -> Vec<String> {
+/// Linhas de comparação de `cand` contra `base`, uma por métrica, com `alfa`
+/// e `ganho_minimo` (em %) como limiares da melhora.
+pub fn comparacao(base: &[Sessao], cand: &[Sessao], alfa: f64, ganho_minimo: f64) -> Vec<String> {
     let mut linhas = Vec::new();
     for (nome, f, maior_melhor, _) in METRICAS {
         let b: Vec<f64> = base.iter().filter_map(f).collect();
@@ -645,7 +794,7 @@ pub fn comparacao(base: &[Sessao], cand: &[Sessao]) -> Vec<String> {
         if b.is_empty() || c.is_empty() {
             continue;
         }
-        let (delta, v) = comparar(&b, &c, maior_melhor);
+        let (delta, v) = comparar_com(&b, &c, maior_melhor, alfa, ganho_minimo);
         linhas.push(format!("  {nome:<22} {delta:>+7.2}%  {v:?}"));
     }
     linhas
@@ -704,6 +853,14 @@ pub enum Efeito {
     Cortado,
     /// Derrubou ou travou o simulador: saiu da execução (M16).
     Instavel,
+    /// Tendência de 1–2 % na descoberta (PRD §6.6) cuja rodada extra não foi
+    /// concluída (interrupção ou `--sem-limitrofe`).
+    Limitrofe(Grupo),
+    /// Melhora ≥ 1 % na rodada limítrofe (p ≤ 1/70) repetida na confirmação
+    /// dela (p ≤ 1/20), no mesmo grupo: conta como melhora.
+    MelhoraLimitrofe(Grupo),
+    /// Tendência que a rodada limítrofe não confirmou: conta como neutro.
+    Tendencia(Grupo),
 }
 
 fn nome_grupo(g: &Grupo) -> &'static str {
@@ -726,14 +883,39 @@ impl std::fmt::Display for Efeito {
             Efeito::Insuficiente => f.write_str("sessões insuficientes"),
             Efeito::Cortado => f.write_str("sem chance de mudar (corte em 2 contra 2)"),
             Efeito::Instavel => f.write_str("instável (derrubou ou travou o simulador)"),
+            Efeito::Limitrofe(x) => write!(
+                f,
+                "tendência de 1–2 % ({}): rodada limítrofe não concluída",
+                nome_grupo(x)
+            ),
+            Efeito::MelhoraLimitrofe(x) => {
+                write!(f, "melhora ({}) pela rodada limítrofe", nome_grupo(x))
+            }
+            Efeito::Tendencia(x) => write!(
+                f,
+                "tendência ({}) sem confirmar na rodada limítrofe",
+                nome_grupo(x)
+            ),
         }
     }
 }
 
-/// Efeito do candidato contra a base, com `alfa` como limiar da melhora e
-/// sem os grupos `fora` (máscara da API): eles não decidem, não bloqueiam e
-/// não contam como piora protegida.
+/// [`efeito_com`] com o piso geral ([`GANHO_MINIMO`]).
 pub fn efeito_mascarado(base: &[Sessao], cand: &[Sessao], alfa: f64, fora: &[Grupo]) -> Efeito {
+    efeito_com(base, cand, alfa, GANHO_MINIMO, fora)
+}
+
+/// Efeito do candidato contra a base, com `alfa` e `ganho_minimo` (em %) como
+/// limiares da melhora e sem os grupos `fora` (máscara da API): eles não
+/// decidem, não bloqueiam e não contam como piora protegida. A piora é a de
+/// sempre (≥ [`DANO_MINIMO`] %, p ≤ 1/20), qualquer que seja o piso.
+pub fn efeito_com(
+    base: &[Sessao],
+    cand: &[Sessao],
+    alfa: f64,
+    ganho_minimo: f64,
+    fora: &[Grupo],
+) -> Efeito {
     if base.len() < MIN_SESSOES || cand.len() < MIN_SESSOES {
         return Efeito::Insuficiente;
     }
@@ -749,7 +931,7 @@ pub fn efeito_mascarado(base: &[Sessao], cand: &[Sessao], alfa: f64, fora: &[Gru
             continue;
         }
         let e = por_grupo.entry(g).or_default();
-        match comparar_com(&b, &c, maior_melhor, alfa).1 {
+        match comparar_com(&b, &c, maior_melhor, alfa, ganho_minimo).1 {
             Veredito::Melhor => e.0 = true,
             Veredito::Pior => e.1 = true,
             _ => {}
@@ -791,6 +973,46 @@ pub fn efeito_confirmado(descoberta: Efeito, confirmacao: Option<Efeito>) -> Efe
     }
 }
 
+/// Efeito da descoberta para a agenda do `auto`: `Limitrofe(g)` quando a
+/// tendência de 1–2 % dispara a rodada extra ([`limitrofe`]); senão,
+/// [`efeito_mascarado`] com o limiar da descoberta.
+pub fn efeito_descoberta(base: &[Sessao], cand: &[Sessao], fora: &[Grupo]) -> Efeito {
+    match limitrofe(base, cand, fora) {
+        Some(g) => Efeito::Limitrofe(g),
+        None => efeito_mascarado(base, cand, ALFA_DESCOBERTA, fora),
+    }
+}
+
+/// Efeito final de um estrato cuja descoberta (`Neutro` ou `Piora(Fps)`)
+/// disparou a rodada limítrofe no grupo `g` (PRD §6.6): a descoberta só
+/// dispara, o resultado sai da `rodada` 8×8 (melhora ≥ 1 %, p ≤ 1/70) e da
+/// `confirmacao` 8×8 dela (melhora ≥ 1 %, p ≤ 1/20, mesmo grupo). Rodada ou
+/// confirmação ausente ou com poucas sessões = não concluída.
+pub fn efeito_limitrofe(
+    descoberta: Efeito,
+    g: Grupo,
+    rodada: Option<Efeito>,
+    confirmacao: Option<Efeito>,
+) -> Efeito {
+    // Sem ganho confirmado: tendência, ou a perda de FPS da descoberta.
+    let sem_ganho = |h: Grupo| match descoberta {
+        Efeito::Piora(Grupo::Fps) => descoberta,
+        _ => Efeito::Tendencia(h),
+    };
+    match rodada {
+        None | Some(Efeito::Insuficiente) => Efeito::Limitrofe(g),
+        // Mais sessões = mais evidência; o critério de piora é o de sempre.
+        Some(e @ (Efeito::Piora(_) | Efeito::Misto(_))) => e,
+        Some(Efeito::Melhora(h)) => match confirmacao {
+            None | Some(Efeito::Insuficiente) => Efeito::Limitrofe(g),
+            Some(Efeito::Melhora(k)) if k == h => Efeito::MelhoraLimitrofe(h),
+            Some(Efeito::Piora(_) | Efeito::Misto(_)) => Efeito::Misto(h),
+            Some(_) => sem_ganho(h),
+        },
+        Some(_) => sem_ganho(g),
+    }
+}
+
 /// Decisão sobre um candidato, juntando as APIs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Decisao {
@@ -801,6 +1023,9 @@ pub enum Decisao {
     /// Melhora numa API e piora (ou fica misto) noutra: decisão humana.
     Consultar,
     SemEfeito,
+    /// Tendência de 1–2 % cuja rodada limítrofe não foi concluída (PRD
+    /// §6.6): nunca aplicada; refazer o estrato.
+    Limitrofe,
     #[default]
     Insuficiente,
 }
@@ -809,6 +1034,11 @@ pub enum Decisao {
 /// mostrou piora, mas também não a descartou: junto de uma melhora noutro
 /// estrato o candidato fica insuficiente (PRD §6.1), e é preciso completar
 /// aquele estrato. Quem derrubou o simulador sai.
+///
+/// Rodada limítrofe (PRD §6.6): `MelhoraLimitrofe` conta como melhora;
+/// `Limitrofe` entra onde entra `Pendente` (consulta com piora noutra API,
+/// insuficiente com estrato cortado) e, sem isso, dá [`Decisao::Limitrofe`];
+/// `Tendencia` conta como neutro.
 pub fn decisao(efeitos: &[Efeito]) -> Decisao {
     if efeitos.contains(&Efeito::Instavel) {
         return Decisao::Descartar;
@@ -823,14 +1053,19 @@ pub fn decisao(efeitos: &[Efeito]) -> Decisao {
     if validos.is_empty() {
         return Decisao::Insuficiente;
     }
-    let melhora = validos.iter().any(|e| matches!(e, Efeito::Melhora(_)));
+    let melhora = validos
+        .iter()
+        .any(|e| matches!(e, Efeito::Melhora(_) | Efeito::MelhoraLimitrofe(_)));
     let pendente = validos.iter().any(|e| matches!(e, Efeito::Pendente(_)));
+    let limitrofe = validos.iter().any(|e| matches!(e, Efeito::Limitrofe(_)));
     let piora = validos.iter().any(|e| matches!(e, Efeito::Piora(_)));
     let misto = validos.iter().any(|e| matches!(e, Efeito::Misto(_)));
-    if misto || ((melhora || pendente) && piora) {
+    if misto || ((melhora || pendente || limitrofe) && piora) {
         Decisao::Consultar
-    } else if pendente || (melhora && incompleto) {
+    } else if pendente || ((melhora || limitrofe) && incompleto) {
         Decisao::Insuficiente
+    } else if limitrofe {
+        Decisao::Limitrofe
     } else if melhora {
         Decisao::Promover
     } else if piora {
@@ -862,6 +1097,40 @@ pub fn texto_decisao(d: Decisao, regra: Option<&str>) -> String {
         (Decisao::Insuficiente, _) => format!(
             "insuficiente: {MIN_SESSOES} sessões de cada, no mínimo, e a melhora confirmada"
         ),
+        (Decisao::Limitrofe, _) => {
+            let n = SESSOES_LIMITROFE;
+            format!(
+                "LIMÍTROFE: tendência de 1–2 % sem a rodada extra concluída ({n}×{n} e confirmação {n}×{n}); nunca aplicada"
+            )
+        }
+    }
+}
+
+/// Rodada pela qual a decisão saiu: [`LIMITROFE`] quando um Promover tem
+/// alguma `MelhoraLimitrofe` (PRD §6.6; vai para `decisoes*.json`, para a
+/// proposta e para a evidência).
+pub fn rodada(d: Decisao, efeitos: &[Efeito]) -> Option<&'static str> {
+    (d == Decisao::Promover
+        && efeitos
+            .iter()
+            .any(|e| matches!(e, Efeito::MelhoraLimitrofe(_))))
+    .then_some(LIMITROFE)
+}
+
+/// Critério da rodada limítrofe, para a evidência e os relatórios.
+pub fn criterio_limitrofe() -> String {
+    let n = SESSOES_LIMITROFE;
+    format!(
+        "rodada limítrofe ({n}×{n}, ganho ≥ {GANHO_MINIMO_LIMITROFE_PCT} %, p ≤ 1/70; confirmação {n}×{n}, p ≤ 1/20)"
+    )
+}
+
+/// `p ≈ 1/N`, na escala dos limiares (1/70, 1/20).
+pub fn formatar_p(p: f64) -> String {
+    if p <= 0.0 {
+        "p = 0".into()
+    } else {
+        format!("p ≈ 1/{:.0}", 1.0 / p)
     }
 }
 
@@ -958,13 +1227,142 @@ pub fn instaveis(pasta: &Path) -> BTreeMap<String, String> {
     com_motivo(&pasta.join(INSTAVEIS))
 }
 
+/// Uma linha da seção "Tendências" (PRD §6.4, §6.6): ganho < 1 % na
+/// descoberta, ou tendência de 1–2 % que a rodada limítrofe não confirmou.
+/// Nunca vira regra.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinhaTendencia {
+    pub candidato: String,
+    /// `cenário/api` (no `decidir`, com a execução na frente).
+    pub estrato: String,
+    pub metrica: &'static str,
+    /// `(fase, Δ %, p no sentido bom)`: a descoberta e, se houve, a rodada e
+    /// a confirmação limítrofes.
+    pub fases: Vec<(&'static str, f64, f64)>,
+    pub motivo: &'static str,
+}
+
+/// Motivo da tendência de ganho abaixo de 1 %.
+pub const MOTIVO_ABAIXO: &str = "ganho < 1 %";
+/// Motivo da tendência que a rodada limítrofe não confirmou.
+pub const MOTIVO_SEM_CONFIRMAR: &str = "rodada limítrofe sem confirmar";
+
+/// Sessões de um candidato num estrato, por fase.
+#[derive(Debug, Clone, Copy)]
+pub struct Fases<'a> {
+    pub descoberta: Par<'a>,
+    pub confirmacao: Option<Par<'a>>,
+    pub rodada: Option<Par<'a>>,
+    pub rodada_confirmacao: Option<Par<'a>>,
+}
+
+/// Δ e p (no sentido bom) de uma métrica num par de sessões.
+fn medida((base, cand): Par<'_>, metrica: &str) -> Option<(f64, f64)> {
+    let &(_, f, maior_melhor, _) = METRICAS.iter().find(|m| m.0 == metrica)?;
+    let (b, c) = (valores(base, f), valores(cand, f));
+    if b.is_empty() || c.is_empty() {
+        return None;
+    }
+    Some((delta(&b, &c), p_melhor(&b, &c, maior_melhor)))
+}
+
+/// Efeito final de um candidato num estrato e as tendências dele. Com
+/// `limitrofe = false` (compostos e execuções `--controle`, PRD §6.6) não há
+/// rodada limítrofe nem tendências: só o caminho normal.
+pub fn avaliar_candidato(
+    candidato: &str,
+    estrato: &str,
+    f: &Fases<'_>,
+    fora: &[Grupo],
+    limitrofe: bool,
+) -> (Efeito, Vec<LinhaTendencia>) {
+    let (base, cand) = f.descoberta;
+    let descoberta = efeito_mascarado(base, cand, ALFA_DESCOBERTA, fora);
+    let confirmacao = f
+        .confirmacao
+        .map(|(b, c)| efeito_mascarado(b, c, ALFA_CONFIRMA, fora));
+    let normal = efeito_confirmado(descoberta, confirmacao);
+    let Some(direcoes) = tendencia(base, cand, fora).filter(|_| limitrofe) else {
+        return (normal, Vec::new());
+    };
+    let linha = |d: &Direcao, motivo: &'static str| {
+        let mut fases = vec![("descoberta", d.delta, d.p)];
+        for (nome, par) in [
+            ("rodada limítrofe", f.rodada),
+            ("confirmação limítrofe", f.rodada_confirmacao),
+        ] {
+            if let Some((delta, p)) = par.and_then(|x| medida(x, d.metrica)) {
+                fases.push((nome, delta, p));
+            }
+        }
+        LinhaTendencia {
+            candidato: candidato.to_owned(),
+            estrato: estrato.to_owned(),
+            metrica: d.metrica,
+            fases,
+            motivo,
+        }
+    };
+    let disparo = |d: &&Direcao| d.ganho >= GANHO_MINIMO_LIMITROFE_PCT;
+    let Some(g) = direcoes.iter().find(disparo).map(|d| d.grupo) else {
+        // Ganho < 1 %: só tendência, sem rodada.
+        let linhas = direcoes.iter().map(|d| linha(d, MOTIVO_ABAIXO)).collect();
+        return (normal, linhas);
+    };
+    let rodada = f
+        .rodada
+        .map(|(b, c)| efeito_com(b, c, ALFA_DESCOBERTA, GANHO_MINIMO_LIMITROFE_PCT, fora));
+    let rodada_conf = f
+        .rodada_confirmacao
+        .map(|(b, c)| efeito_com(b, c, ALFA_CONFIRMA, GANHO_MINIMO_LIMITROFE_PCT, fora));
+    let efeito = efeito_limitrofe(descoberta, g, rodada, rodada_conf);
+    let concluida = rodada.is_some_and(|e| e != Efeito::Insuficiente);
+    let sem_confirmar = matches!(efeito, Efeito::Tendencia(_))
+        || (concluida && efeito == Efeito::Piora(Grupo::Fps) && descoberta == efeito);
+    let linhas = if sem_confirmar {
+        direcoes
+            .iter()
+            .filter(disparo)
+            .map(|d| linha(d, MOTIVO_SEM_CONFIRMAR))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    (efeito, linhas)
+}
+
+/// Efeitos finais e tendências de uma execução.
+#[derive(Debug, Clone, Default)]
+pub struct Avaliacao {
+    /// Candidato → [(cenário/api, efeito)].
+    pub efeitos: BTreeMap<String, Vec<(String, Efeito)>>,
+    pub tendencias: Vec<LinhaTendencia>,
+}
+
+/// Base e candidato de uma pasta, se os dois têm sessões válidas.
+fn par<'a>(g: &'a BTreeMap<String, Vec<Sessao>>, rotulo: &str) -> Option<Par<'a>> {
+    match (g.get("base"), g.get(rotulo)) {
+        (Some(b), Some(c)) => Some((b, c)),
+        _ => None,
+    }
+}
+
 /// Efeito final de cada candidato em cada estrato de uma execução, com a
 /// máscara do `meta.json` dela: candidato → [(cenário/api, efeito)].
 pub fn efeitos(pasta: &Path) -> Result<BTreeMap<String, Vec<(String, Efeito)>>, String> {
+    Ok(avaliar(pasta)?.efeitos)
+}
+
+/// Efeitos e tendências de uma execução, com a máscara do `meta.json` dela.
+/// A rodada limítrofe de cada estrato vem das subpastas `limitrofe/` e
+/// `limitrofe-confirmacao/` da pasta do próprio estrato.
+pub fn avaliar(pasta: &Path) -> Result<Avaliacao, String> {
     let mut efeitos: BTreeMap<String, Vec<(String, Efeito)>> = BTreeMap::new();
-    let mascara = ler_meta(pasta)
-        .map(|m| mascara_do_meta(&m))
-        .unwrap_or_default();
+    let mut tendencias = Vec::new();
+    let meta = ler_meta(pasta).unwrap_or_default();
+    let mascara = mascara_do_meta(&meta);
+    // Controles só procuram piora (PRD §6.3): sem rodada limítrofe.
+    let controle = meta.get("controle").and_then(serde_json::Value::as_bool) == Some(true);
     let cortados = std::fs::read_to_string(pasta.join(CORTADOS)).unwrap_or_default();
     let cortado = |estrato: &str, c: &str| {
         cortados
@@ -995,6 +1393,8 @@ pub fn efeitos(pasta: &Path) -> Result<BTreeMap<String, Vec<(String, Efeito)>>, 
         rotulos.remove("base");
         rotulos.remove("");
         let conf = sessoes(&p.join(CONFIRMACAO))?;
+        let rodada = sessoes(&p.join(LIMITROFE))?;
+        let rodada_conf = sessoes(&p.join(LIMITROFE_CONFIRMACAO))?;
         for rotulo in rotulos {
             let cand = l.grupos.get(rotulo).unwrap_or(&vazio);
             if instavel.contains(rotulo) {
@@ -1008,54 +1408,167 @@ pub fn efeitos(pasta: &Path) -> Result<BTreeMap<String, Vec<(String, Efeito)>>, 
                     .push((estrato, Efeito::Cortado));
                 continue;
             }
-            let descoberta = efeito_mascarado(base, cand, ALFA_DESCOBERTA, &fora);
-            let confirmacao = match (conf.get("base"), conf.get(rotulo)) {
-                (Some(b), Some(c)) => Some(efeito_mascarado(b, c, ALFA_CONFIRMA, &fora)),
-                _ => None,
+            let fases = Fases {
+                descoberta: (base, cand),
+                confirmacao: par(&conf, rotulo),
+                rodada: par(&rodada, rotulo),
+                rodada_confirmacao: par(&rodada_conf, rotulo),
             };
-            efeitos.entry(rotulo.to_owned()).or_default().push((
-                format!("{cenario}/{api}"),
-                efeito_confirmado(descoberta, confirmacao),
-            ));
+            let pode = !controle && !crate::candidatos::eh_composto(rotulo);
+            let (e, linhas) = avaliar_candidato(rotulo, &estrato, &fases, &fora, pode);
+            efeitos
+                .entry(rotulo.to_owned())
+                .or_default()
+                .push((estrato, e));
+            tendencias.extend(linhas);
         }
     }
-    Ok(efeitos)
+    Ok(Avaliacao {
+        efeitos,
+        tendencias,
+    })
 }
 
-/// Decisão de cada candidato de uma execução.
-pub fn decisoes(pasta: &Path) -> Result<BTreeMap<String, Decisao>, String> {
-    Ok(efeitos(pasta)?
-        .into_iter()
+/// Decisão de cada candidato, a partir dos efeitos por estrato.
+pub fn decisoes_de(efeitos: &BTreeMap<String, Vec<(String, Efeito)>>) -> BTreeMap<String, Decisao> {
+    efeitos
+        .iter()
         .map(|(c, v)| {
             let e: Vec<Efeito> = v.iter().map(|(_, e)| *e).collect();
-            (c, decisao(&e))
+            (c.clone(), decisao(&e))
         })
+        .collect()
+}
+
+/// A rodada limítrofe de cada estrato é da mesma execução que a descoberta
+/// (PRD §6.4): candidato em `limitrofe/` sem sessões (válidas ou recusadas)
+/// na descoberta do estrato, ou em `limitrofe-confirmacao/` sem a rodada, é
+/// erro.
+pub fn conferir_rodadas(pasta: &Path) -> Result<(), String> {
+    for (cenario, api, p) in pastas_estratos(pasta) {
+        let descoberta = rotulos_da_pasta(&p)?;
+        let rodada = rotulos_da_pasta(&p.join(LIMITROFE))?;
+        let conf = rotulos_da_pasta(&p.join(LIMITROFE_CONFIRMACAO))?;
+        for (sub, antes, nome_antes, agora) in [
+            (LIMITROFE, &descoberta, "descoberta", &rodada),
+            (LIMITROFE_CONFIRMACAO, &rodada, "rodada limítrofe", &conf),
+        ] {
+            if let Some(r) = agora.iter().find(|r| !antes.contains(*r)) {
+                return Err(format!(
+                    "{cenario}/{api}/{sub}: “{r}” sem a {nome_antes} nesta execução (a rodada limítrofe só vale na mesma execução da descoberta)"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Candidatos com alguma sessão (válida ou recusada) numa pasta, pelos nomes
+/// dos arquivos (`<rótulo>-<n>[.recusada].{csv,json,quadros}`), sem ler as
+/// sessões e sem a base.
+fn rotulos_da_pasta(pasta: &Path) -> Result<BTreeSet<String>, String> {
+    if !pasta.is_dir() {
+        return Ok(BTreeSet::new());
+    }
+    Ok(arquivos_da_pasta(pasta)?
+        .iter()
+        .filter(|a| {
+            a.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| ["csv", "json", "quadros"].contains(&x))
+        })
+        .map(|a| nome_sem_extensao(a))
+        .map(|n| {
+            n.strip_suffix(MARCA_RECUSADA)
+                .map_or(n.clone(), str::to_owned)
+        })
+        .filter(|n| eh_sessao(n))
+        .map(|n| rotulo_da_sessao(&n))
+        .filter(|r| r != "base")
         .collect())
 }
 
-/// Instruções para tirar um candidato de "insuficiente": completar o estrato
-/// cortado ou com poucas sessões válidas e confirmar a melhora pendente
-/// (PRD §6.1).
-pub fn completar(candidato: &str, por_estrato: &[(String, Efeito)], sim: Simulador) -> Vec<String> {
-    let sim = match sim {
+/// ` --sim <x>` para os comandos sugeridos (nada para o `nvt-sim`).
+fn opcao_sim(sim: Simulador) -> String {
+    match sim {
         Simulador::NvtSim => String::new(),
         s => format!(" --sim {}", s.opcao()),
-    };
+    }
+}
+
+/// Instruções para tirar um candidato de "insuficiente": completar o estrato
+/// cortado ou com poucas sessões válidas, confirmar a melhora pendente
+/// (PRD §6.1) e refazer o estrato com a rodada limítrofe não concluída.
+pub fn completar(candidato: &str, por_estrato: &[(String, Efeito)], sim: Simulador) -> Vec<String> {
+    let sim = opcao_sim(sim);
     por_estrato
         .iter()
         .filter_map(|(estrato, e)| {
             let api = estrato.rsplit('/').next()?;
             let (o_que, extra) = match e {
-                Efeito::Cortado => ("completar", " --sem-corte"),
-                Efeito::Insuficiente => ("completar", ""),
-                Efeito::Pendente(_) => ("confirmar", ""),
+                Efeito::Cortado => (format!("completar {estrato}"), " --sem-corte"),
+                Efeito::Insuficiente => (format!("completar {estrato}"), ""),
+                Efeito::Pendente(_) => (format!("confirmar {estrato}"), ""),
+                Efeito::Limitrofe(_) => (
+                    format!("refazer {estrato} (rodada limítrofe não concluída)"),
+                    "",
+                ),
                 _ => return None,
             };
             Some(format!(
-                "{o_que} {estrato}: `nvt-medir auto {candidato}{extra} --apis {api}{sim}`"
+                "{o_que}: `nvt-medir auto {candidato}{extra} --apis {api}{sim}`"
             ))
         })
         .collect()
+}
+
+/// Saídas `LIMÍTROFE` de um candidato (PRD §6.4): uma por estrato com a
+/// rodada extra não concluída. Nunca aplicadas.
+pub fn linhas_limitrofe(
+    candidato: &str,
+    por_estrato: &[(String, Efeito)],
+    sim: Simulador,
+) -> Vec<String> {
+    let sim = opcao_sim(sim);
+    por_estrato
+        .iter()
+        .filter(|(_, e)| matches!(e, Efeito::Limitrofe(_)))
+        .filter_map(|(estrato, _)| {
+            let api = estrato.rsplit('/').next()?;
+            Some(format!(
+                "LIMÍTROFE: {candidato} — rodada extra não concluída em {estrato}; refazer `nvt-medir auto {candidato} --apis {api}{sim}`"
+            ))
+        })
+        .collect()
+}
+
+/// Seção "Tendências" (PRD §6.4, §6.6): por candidato e estrato, a métrica,
+/// o Δ e o p de cada fase. Nunca vira regra.
+pub fn texto_tendencias(linhas: &[LinhaTendencia]) -> String {
+    use std::fmt::Write;
+    let mut t = String::from(
+        "══ Tendências (ganho < 1 % ou rodada limítrofe sem confirmar; nunca viram regra) ══\n",
+    );
+    if linhas.is_empty() {
+        t.push_str("nenhuma.\n");
+    }
+    for l in linhas {
+        let fases: Vec<String> = l
+            .fases
+            .iter()
+            .map(|(f, d, p)| format!("{f} {d:+.2}% ({})", formatar_p(*p)))
+            .collect();
+        let _ = writeln!(
+            t,
+            "{:<30} {} · {}: {} — {}",
+            l.candidato,
+            l.estrato,
+            l.metrica,
+            fases.join(" · "),
+            l.motivo
+        );
+    }
+    t
 }
 
 /// Entrada→tela (média e p99) do candidato contra a base, com o critério de
@@ -1070,7 +1583,7 @@ fn controle_metricas(base: &[Sessao], cand: &[Sessao]) -> Vec<(&'static str, f64
             if b.is_empty() || c.is_empty() {
                 return None;
             }
-            let (d, v) = comparar_com(&b, &c, *maior_melhor, ALFA_DANO);
+            let (d, v) = comparar_com(&b, &c, *maior_melhor, ALFA_DANO, GANHO_MINIMO);
             Some((*n, d, v))
         })
         .collect()
@@ -1203,7 +1716,7 @@ pub fn texto(pasta: &Path) -> Result<String, String> {
     use std::fmt::Write;
     let estratos = pastas_estratos(pasta);
     if estratos.is_empty() {
-        return texto_pasta(pasta, &[]);
+        return texto_pasta(pasta, &[], ALFA_DESCOBERTA, GANHO_MINIMO);
     }
     let meta = ler_meta(pasta).unwrap_or_default();
     let mascara = mascara_do_meta(&meta);
@@ -1220,11 +1733,34 @@ pub fn texto(pasta: &Path) -> Result<String, String> {
                 nomes.join(", ")
             );
         }
-        t.push_str(&texto_pasta(p, &fora)?);
+        t.push_str(&texto_pasta(p, &fora, ALFA_DESCOBERTA, GANHO_MINIMO)?);
         let conf = p.join(CONFIRMACAO);
         if conf.is_dir() {
             let _ = writeln!(t, "\n── confirmação (sessões novas) ──");
-            t.push_str(&texto_pasta(&conf, &fora)?);
+            t.push_str(&texto_pasta(&conf, &fora, ALFA_DESCOBERTA, GANHO_MINIMO)?);
+        }
+        let n = SESSOES_LIMITROFE;
+        for (sub, titulo, alfa) in [
+            (
+                LIMITROFE,
+                format!(
+                    "rodada limítrofe ({n}×{n}, sessões novas; melhora ≥ {GANHO_MINIMO_LIMITROFE_PCT} %, p ≤ 1/70)"
+                ),
+                ALFA_DESCOBERTA,
+            ),
+            (
+                LIMITROFE_CONFIRMACAO,
+                format!(
+                    "confirmação da rodada limítrofe ({n}×{n}; melhora ≥ {GANHO_MINIMO_LIMITROFE_PCT} %, p ≤ 1/20)"
+                ),
+                ALFA_CONFIRMA,
+            ),
+        ] {
+            let d = p.join(sub);
+            if d.is_dir() {
+                let _ = writeln!(t, "\n── {titulo} ──");
+                t.push_str(&texto_pasta(&d, &fora, alfa, GANHO_MINIMO_LIMITROFE_PCT)?);
+            }
         }
         t.push('\n');
     }
@@ -1234,10 +1770,12 @@ pub fn texto(pasta: &Path) -> Result<String, String> {
     }
     let _ = writeln!(
         t,
-        "══ decisão (estabilidade > latência > FPS; teste U exato, p ≤ 1/70 e confirmação) ══"
+        "══ decisão (estabilidade > latência > FPS; teste U exato, p ≤ 1/70 e confirmação; tendência de 1–2 %: {}) ══",
+        criterio_limitrofe()
     );
     let instaveis = instaveis(pasta);
-    for (rotulo, por_estrato) in &efeitos(pasta)? {
+    let av = avaliar(pasta)?;
+    for (rotulo, por_estrato) in &av.efeitos {
         let lista: Vec<String> = por_estrato
             .iter()
             .map(|(a, e)| format!("{a}: {e}"))
@@ -1246,11 +1784,21 @@ pub fn texto(pasta: &Path) -> Result<String, String> {
         let d = decisao(&e);
         let _ = writeln!(
             t,
-            "{rotulo:<30} {}\n{:<30} → {}",
+            "{rotulo:<30} {}\n{:<30} → {}{}",
             lista.join(" · "),
             "",
-            texto_decisao(d, crate::candidatos::rejulga(rotulo))
+            texto_decisao(d, crate::candidatos::rejulga(rotulo)),
+            if rodada(d, &e).is_some() {
+                " (entrou pela rodada limítrofe)"
+            } else {
+                ""
+            }
         );
+        if d == Decisao::Limitrofe {
+            for l in linhas_limitrofe(rotulo, por_estrato, sim) {
+                let _ = writeln!(t, "{:<30}   {l}", "");
+            }
+        }
         for (chave, motivo) in instaveis
             .iter()
             .filter(|(k, _)| k.rsplit('/').next() == Some(rotulo.as_str()))
@@ -1263,12 +1811,20 @@ pub fn texto(pasta: &Path) -> Result<String, String> {
             }
         }
     }
+    t.push('\n');
+    t.push_str(&texto_tendencias(&av.tendencias));
     Ok(t)
 }
 
 /// Relatório de uma pasta: sessões, recusadas e cada rótulo contra `base`
-/// (sem os grupos `fora`, a máscara da API).
-fn texto_pasta(pasta: &Path, fora: &[Grupo]) -> Result<String, String> {
+/// (sem os grupos `fora`, a máscara da API), com `alfa` e `ganho_minimo`
+/// (em %) como limiares da melhora.
+fn texto_pasta(
+    pasta: &Path,
+    fora: &[Grupo],
+    alfa: f64,
+    ganho_minimo: f64,
+) -> Result<String, String> {
     use std::fmt::Write;
     let l = ler(pasta)?;
     let grupos = &l.grupos;
@@ -1314,13 +1870,13 @@ fn texto_pasta(pasta: &Path, fora: &[Grupo]) -> Result<String, String> {
         if cand.len() < MIN_SESSOES || base.len() < MIN_SESSOES {
             let _ = writeln!(t, "  poucas sessões: são {MIN_SESSOES} de cada, no mínimo.");
         }
-        for l in comparacao(base, cand) {
+        for l in comparacao(base, cand, alfa, ganho_minimo) {
             let _ = writeln!(t, "{l}");
         }
         let _ = writeln!(
             t,
             "  → {}",
-            efeito_mascarado(base, cand, ALFA_DESCOBERTA, fora)
+            efeito_com(base, cand, alfa, ganho_minimo, fora)
         );
     }
     Ok(t)
@@ -1329,6 +1885,29 @@ fn texto_pasta(pasta: &Path, fora: &[Grupo]) -> Result<String, String> {
 pub fn imprimir(pasta: &Path) -> Result<(), String> {
     print!("{}", texto(pasta)?);
     Ok(())
+}
+
+/// Grava uma sessão sintética `<nome>.csv` (em ms, sem PresentMon): 200
+/// quadros alternando `k/1024` ms e 1,25× isso. A oscilação fica igual bit a
+/// bit em toda sessão; FPS, 1% low e frametime p99 seguem `k`.
+#[cfg(test)]
+pub(crate) fn gravar_ft(dir: &Path, nome: &str, k: u32) {
+    let ft = f64::from(k) / 1024.0;
+    let mut s = String::from("Application,MsBetweenPresents\n");
+    for i in 0..200 {
+        let v = if i % 2 == 0 { ft } else { ft * 1.25 };
+        s.push_str(&format!("jogo.exe,{v}\n"));
+    }
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join(format!("{nome}.csv")), s).unwrap();
+}
+
+/// `n` sessões `<rótulo>-1` … `<rótulo>-n` com `k`, `k + 1`, ….
+#[cfg(test)]
+pub(crate) fn gravar_fts(dir: &Path, rotulo: &str, k: u32, n: u32) {
+    for i in 0..n {
+        gravar_ft(dir, &format!("{rotulo}-{}", i + 1), k + i);
+    }
 }
 
 #[cfg(test)]
@@ -1843,5 +2422,333 @@ mod testes {
         assert!(regressao(&ant, &atual, |_| 0.0).1);
         // Com 9% de variação entre execuções já vista, 7% não alarma.
         assert!(!regressao(&ant, &atual, |_| 9.0).1);
+    }
+
+    // ── rodada limítrofe (M18, test-spec §1.4.1) ────────────────────────────
+
+    fn oito(f: impl Fn(f64) -> Sessao) -> Vec<Sessao> {
+        (0..8).map(|i| f(f64::from(i) / 10.0)).collect()
+    }
+
+    fn fps(s: &[Sessao]) -> Vec<f64> {
+        s.iter().map(|x| x.fps_medio).collect()
+    }
+
+    #[test]
+    fn limiares_inalterados() {
+        // Os de 3eb74b8: o caminho normal não muda com a rodada limítrofe.
+        assert_eq!(GANHO_MINIMO, 2.0);
+        assert_eq!(DANO_MINIMO, 1.0);
+        assert_eq!(MIN_SESSOES, 4);
+        assert_eq!(ALFA_DESCOBERTA, 1.0 / 70.0 + 1e-12);
+        assert_eq!(ALFA_DANO, 1.0 / 20.0 + 1e-12);
+        assert_eq!(ALFA_CONFIRMA, 1.0 / 20.0 + 1e-12);
+    }
+
+    #[test]
+    fn constantes_limitrofe() {
+        assert_eq!(GANHO_MINIMO_LIMITROFE, 0.01);
+        // Fração → %: o piso limítrofe é 1 %, o mesmo da piora.
+        assert_eq!(GANHO_MINIMO_LIMITROFE * 100.0, DANO_MINIMO);
+        assert_eq!(GANHO_MINIMO_LIMITROFE_PCT, 1.0);
+        // % → fração.
+        assert_eq!(DANO_MINIMO / 100.0, GANHO_MINIMO_LIMITROFE);
+        assert_eq!(SESSOES_LIMITROFE, 8);
+        assert_eq!(
+            criterio_limitrofe(),
+            "rodada limítrofe (8×8, ganho ≥ 1 %, p ≤ 1/70; confirmação 8×8, p ≤ 1/20)"
+        );
+    }
+
+    #[test]
+    fn piso_geral_inalterado() {
+        let base = [200.0, 200.1, 200.2, 200.3];
+        // Faixas separadas (p = 1/70) e +1,5 %: ruído.
+        let mais_1_5 = [203.0, 203.1, 203.2, 203.3];
+        assert_eq!(comparar(&base, &mais_1_5, true).1, Veredito::Ruido);
+        let b = quatro(|d| sessao(10.0, 5.0, 200.0 + d, 8.0));
+        let c = quatro(|d| sessao(10.0, 5.0, 203.0 + d, 8.0));
+        assert_eq!(efeito(&b, &c), Efeito::Neutro);
+        // +2,5 %: melhor, como hoje.
+        let mais_2_5 = [205.0, 205.1, 205.2, 205.3];
+        assert_eq!(comparar(&base, &mais_2_5, true).1, Veredito::Melhor);
+        let c = quatro(|d| sessao(10.0, 5.0, 205.0 + d, 8.0));
+        assert_eq!(efeito(&b, &c), Efeito::Melhora(Grupo::Fps));
+    }
+
+    #[test]
+    fn limitrofe_dispara() {
+        let base = quatro(|d| sessao(10.0, 5.0, 200.0 + d, 8.0));
+        // FPS +1,5 %: toda sessão do candidato acima da mediana da base e
+        // toda da base abaixo da do candidato.
+        let cand = quatro(|d| sessao(10.0, 5.0, 203.0 + d, 8.0));
+        assert_eq!(efeito(&base, &cand), Efeito::Neutro);
+        assert_eq!(limitrofe(&base, &cand, &[]), Some(Grupo::Fps));
+        assert_eq!(
+            efeito_descoberta(&base, &cand, &[]),
+            Efeito::Limitrofe(Grupo::Fps)
+        );
+        // Uma sessão do candidato do lado ruim da mediana da base.
+        let mut um_ruim = cand.clone();
+        um_ruim[3].fps_medio = 200.1;
+        assert!(!mesma_direcao(&fps(&base), &fps(&um_ruim), true));
+        assert_eq!(limitrofe(&base, &um_ruim, &[]), None);
+        // +0,9 %: sem rodada; fica em Tendências (< 1 %).
+        let pouco = quatro(|d| sessao(10.0, 5.0, 201.75 + d, 8.0));
+        assert_eq!(limitrofe(&base, &pouco, &[]), None);
+        let t = tendencia(&base, &pouco, &[]).unwrap();
+        assert_eq!(t.len(), 1, "{t:?}");
+        assert_eq!(t[0].metrica, "FPS médio");
+        assert!(t[0].ganho > 0.0 && t[0].ganho < 1.0, "{t:?}");
+        let (e, linhas) = avaliar_candidato(
+            "x",
+            "livre/dx12",
+            &Fases {
+                descoberta: (&base, &pouco),
+                confirmacao: None,
+                rodada: None,
+                rodada_confirmacao: None,
+            },
+            &[],
+            true,
+        );
+        assert_eq!(e, Efeito::Neutro);
+        assert_eq!(linhas.len(), 1);
+        assert_eq!(linhas[0].motivo, MOTIVO_ABAIXO);
+        // +2,7 % com todas as sessões na mesma direção, mas um par invertido
+        // (p = 2/70): ruído, fora da rodada (PRD §11.7).
+        let larga =
+            |v: [f64; 4]| -> Vec<Sessao> { v.iter().map(|f| sessao(10.0, 5.0, *f, 8.0)).collect() };
+        let base_l = larga([200.0, 200.1, 200.2, 205.5]);
+        let cand_l = larga([200.3, 205.6, 205.7, 205.8]);
+        assert!(mesma_direcao(&fps(&base_l), &fps(&cand_l), true));
+        assert!(delta(&fps(&base_l), &fps(&cand_l)) >= GANHO_MINIMO);
+        assert_eq!(efeito(&base_l, &cand_l), Efeito::Neutro);
+        assert_eq!(limitrofe(&base_l, &cand_l, &[]), None);
+    }
+
+    #[test]
+    fn limitrofe_sem_piora_prioritaria() {
+        let base = quatro(|d| sessao(10.0, 5.0 + d / 10.0, 200.0 + d, 8.0 + d / 10.0));
+        // FPS +1,5 % com frametime p99 pior (+2 %, separado): sem disparo.
+        let cand = quatro(|d| sessao(10.0, 5.1 + d / 10.0, 203.0 + d, 8.0 + d / 10.0));
+        assert_eq!(efeito(&base, &cand), Efeito::Piora(Grupo::Estabilidade));
+        assert_eq!(limitrofe(&base, &cand, &[]), None);
+        // Latência +1,4 % com FPS pior: dispara (perder FPS é aceito).
+        let cand = quatro(|d| sessao(10.0, 5.0 + d / 10.0, 190.0 + d, 7.89 + d / 10.0));
+        assert_eq!(efeito(&base, &cand), Efeito::Piora(Grupo::Fps));
+        assert_eq!(limitrofe(&base, &cand, &[]), Some(Grupo::Latencia));
+        // Descoberta com melhora (caminho normal) ou mista: sem disparo.
+        let melhora = quatro(|d| sessao(7.0 + d, 5.0 + d / 10.0, 203.0 + d, 8.0 + d / 10.0));
+        assert_eq!(
+            efeito(&base, &melhora),
+            Efeito::Melhora(Grupo::Estabilidade)
+        );
+        assert_eq!(limitrofe(&base, &melhora, &[]), None);
+        let misto = quatro(|d| sessao(7.0 + d, 5.1 + d / 10.0, 203.0 + d, 8.0 + d / 10.0));
+        assert_eq!(efeito(&base, &misto), Efeito::Misto(Grupo::Estabilidade));
+        assert_eq!(limitrofe(&base, &misto, &[]), None);
+    }
+
+    #[test]
+    fn limitrofe_ordem_dos_grupos() {
+        let base = quatro(|d| sessao(10.0 + d / 10.0, 5.0, 200.0, 8.0 + d / 10.0));
+        // Tendência em estabilidade (oscilação −1,4 %) e em latência.
+        let cand = quatro(|d| sessao(9.86 + d / 10.0, 5.0, 200.0, 7.89 + d / 10.0));
+        assert_eq!(efeito(&base, &cand), Efeito::Neutro);
+        assert_eq!(limitrofe(&base, &cand, &[]), Some(Grupo::Estabilidade));
+        let so_latencia = quatro(|d| sessao(10.0 + d / 10.0, 5.0, 200.0, 7.89 + d / 10.0));
+        assert_eq!(limitrofe(&base, &so_latencia, &[]), Some(Grupo::Latencia));
+    }
+
+    #[test]
+    fn limitrofe_respeita_mascara() {
+        let base = quatro(|d| sessao(10.0 + d / 10.0, 5.0, 200.0, 8.0 + d / 10.0));
+        let fora = [Grupo::Latencia];
+        // Tendência só na latência, mascarada: nada.
+        let so_latencia = quatro(|d| sessao(10.0 + d / 10.0, 5.0, 200.0, 7.89 + d / 10.0));
+        assert_eq!(limitrofe(&base, &so_latencia, &[]), Some(Grupo::Latencia));
+        assert_eq!(limitrofe(&base, &so_latencia, &fora), None);
+        // Latência pior: bloqueia; mascarada, não bloqueia a estabilidade.
+        let latencia_pior = quatro(|d| sessao(9.86 + d / 10.0, 5.0, 200.0, 8.5 + d / 10.0));
+        assert_eq!(limitrofe(&base, &latencia_pior, &[]), None);
+        assert_eq!(
+            limitrofe(&base, &latencia_pior, &fora),
+            Some(Grupo::Estabilidade)
+        );
+    }
+
+    #[test]
+    fn limitrofe_sessoes_insuficientes() {
+        let base = quatro(|d| sessao(10.0, 5.0, 200.0 + d, 8.0));
+        let cand = quatro(|d| sessao(10.0, 5.0, 203.0 + d, 8.0));
+        assert_eq!(limitrofe(&base, &cand, &[]), Some(Grupo::Fps));
+        // 3 válidas de um lado (depois das recusadas).
+        assert_eq!(limitrofe(&base, &cand[..3], &[]), None);
+        assert_eq!(limitrofe(&base[..3], &cand, &[]), None);
+    }
+
+    #[test]
+    fn efeito_com_ganho_minimo() {
+        let base = oito(|d| sessao(10.0, 5.0, 200.0 + d, 8.0));
+        let piso = GANHO_MINIMO_LIMITROFE * 100.0;
+        // +1,4 %, separado (p = 1/12870): melhora com o piso limítrofe, não
+        // com o geral.
+        let c = oito(|d| sessao(10.0, 5.0, 202.75 + d, 8.0));
+        assert_eq!(
+            efeito_com(&base, &c, ALFA_DESCOBERTA, piso, &[]),
+            Efeito::Melhora(Grupo::Fps)
+        );
+        assert_eq!(
+            efeito_com(&base, &c, ALFA_DESCOBERTA, GANHO_MINIMO, &[]),
+            Efeito::Neutro
+        );
+        // +0,9 %: neutro.
+        let c = oito(|d| sessao(10.0, 5.0, 201.8 + d, 8.0));
+        assert_eq!(
+            efeito_com(&base, &c, ALFA_DESCOBERTA, piso, &[]),
+            Efeito::Neutro
+        );
+        // Piora de 1 % com p ≤ 1/20: a mesma com qualquer piso.
+        let c = oito(|d| sessao(10.0, 5.0, 197.9 + d, 8.0));
+        for g in [piso, GANHO_MINIMO] {
+            assert_eq!(
+                efeito_com(&base, &c, ALFA_DESCOBERTA, g, &[]),
+                Efeito::Piora(Grupo::Fps)
+            );
+        }
+        assert_eq!(efeito(&base, &c), Efeito::Piora(Grupo::Fps));
+    }
+
+    #[test]
+    fn rodada_limitrofe() {
+        use Efeito::*;
+        let (e, l, f) = (Grupo::Estabilidade, Grupo::Latencia, Grupo::Fps);
+        let r = efeito_limitrofe;
+        // Rodada e confirmação com melhora no mesmo grupo.
+        assert_eq!(
+            r(Neutro, e, Some(Melhora(e)), Some(Melhora(e))),
+            MelhoraLimitrofe(e)
+        );
+        assert_eq!(
+            r(Piora(f), l, Some(Melhora(l)), Some(Melhora(l))),
+            MelhoraLimitrofe(l)
+        );
+        // Confirmação noutro grupo ou sem repetir: tendência.
+        assert_eq!(
+            r(Neutro, e, Some(Melhora(e)), Some(Melhora(l))),
+            Tendencia(e)
+        );
+        assert_eq!(r(Neutro, e, Some(Melhora(e)), Some(Neutro)), Tendencia(e));
+        // Rodada pior ou mista: piora ou misto.
+        assert_eq!(r(Neutro, e, Some(Piora(l)), None), Piora(l));
+        assert_eq!(r(Neutro, e, Some(Misto(e)), None), Misto(e));
+        // Melhora que piora na confirmação: misto.
+        assert_eq!(r(Neutro, e, Some(Melhora(e)), Some(Piora(f))), Misto(e));
+        // Sem melhora na rodada: tendência; descoberta com FPS pior fica pior.
+        assert_eq!(r(Neutro, l, Some(Neutro), None), Tendencia(l));
+        assert_eq!(r(Piora(f), l, Some(Neutro), None), Piora(f));
+        assert_eq!(r(Piora(f), l, Some(Melhora(l)), Some(Neutro)), Piora(f));
+        // Não concluída: limítrofe.
+        assert_eq!(r(Neutro, e, None, None), Limitrofe(e));
+        assert_eq!(r(Neutro, e, Some(Insuficiente), None), Limitrofe(e));
+        assert_eq!(r(Neutro, e, Some(Melhora(e)), None), Limitrofe(e));
+    }
+
+    #[test]
+    fn decisao_limitrofe() {
+        use Efeito::*;
+        let g = Grupo::Fps;
+        assert_eq!(decisao(&[MelhoraLimitrofe(g), Neutro]), Decisao::Promover);
+        assert_eq!(
+            decisao(&[MelhoraLimitrofe(g), Piora(g)]),
+            Decisao::Consultar
+        );
+        assert_eq!(decisao(&[Limitrofe(g), Neutro]), Decisao::Limitrofe);
+        assert_eq!(decisao(&[Limitrofe(g), Melhora(g)]), Decisao::Limitrofe);
+        assert_eq!(decisao(&[Limitrofe(g), Piora(g)]), Decisao::Consultar);
+        assert_eq!(decisao(&[Tendencia(g), Neutro]), Decisao::SemEfeito);
+        assert_eq!(decisao(&[Tendencia(g), Piora(g)]), Decisao::Descartar);
+        assert_eq!(
+            decisao(&[Cortado, MelhoraLimitrofe(g)]),
+            Decisao::Insuficiente
+        );
+        assert_eq!(decisao(&[Cortado, Limitrofe(g)]), Decisao::Insuficiente);
+        // A rodada vai para decisoes*.json só num Promover por ela.
+        assert_eq!(
+            rodada(Decisao::Promover, &[MelhoraLimitrofe(g), Melhora(g)]),
+            Some("limitrofe")
+        );
+        assert_eq!(rodada(Decisao::Promover, &[Melhora(g)]), None);
+        assert_eq!(
+            rodada(Decisao::Consultar, &[MelhoraLimitrofe(g), Piora(g)]),
+            None
+        );
+        assert!(texto_decisao(Decisao::Limitrofe, None).starts_with("LIMÍTROFE"));
+        let por = vec![("jogo/vulkan".to_owned(), Limitrofe(g))];
+        assert_eq!(
+            linhas_limitrofe("x", &por, Simulador::Bevy),
+            [
+                "LIMÍTROFE: x — rodada extra não concluída em jogo/vulkan; refazer `nvt-medir auto x --apis vulkan --sim bevy`"
+            ]
+        );
+        assert_eq!(
+            completar("x", &por, Simulador::Bevy),
+            [
+                "refazer jogo/vulkan (rodada limítrofe não concluída): `nvt-medir auto x --apis vulkan --sim bevy`"
+            ]
+        );
+    }
+
+    #[test]
+    fn tendencias_no_texto() {
+        let exec = pasta_de_teste("tendencias");
+        let p = exec.join("livre/dx12");
+        gravar_fts(&p, "base", 4096, 4);
+        // `t`: +1,5 % na descoberta (dispara); a rodada 8×8 não repete
+        // (≈ +0,1 %).
+        gravar_fts(&p, "t", 4035, 4);
+        gravar_fts(&p.join(LIMITROFE), "base", 4096, 8);
+        gravar_fts(&p.join(LIMITROFE), "t", 4092, 8);
+        // `m`: +0,8 %, todas as sessões na mesma direção: só tendência.
+        gravar_fts(&p, "m", 4064, 4);
+        let descoberta = ler(&p).unwrap();
+        let av = avaliar(&exec).unwrap();
+        let t = texto(&exec).unwrap();
+        let _ = std::fs::remove_dir_all(&exec);
+        // A pasta do estrato não lê as sessões da rodada.
+        assert_eq!(descoberta.grupos["base"].len(), 4);
+        assert_eq!(
+            av.efeitos["t"],
+            [(
+                "livre/dx12".to_owned(),
+                Efeito::Tendencia(Grupo::Estabilidade)
+            )]
+        );
+        assert_eq!(av.efeitos["m"], [("livre/dx12".to_owned(), Efeito::Neutro)]);
+        let d = decisoes_de(&av.efeitos);
+        assert_eq!(d["t"], Decisao::SemEfeito);
+        assert_eq!(d["m"], Decisao::SemEfeito);
+        let secao = t.split("══ Tendências").nth(1).expect("seção Tendências");
+        let linha = |c: &str, m: &str| {
+            secao
+                .lines()
+                .find(|l| l.starts_with(&format!("{c} ")) && l.contains(m))
+                .unwrap_or_else(|| panic!("falta {c} {m} em:\n{secao}"))
+                .to_owned()
+        };
+        let lt = linha("t", "frametime p99");
+        assert!(lt.contains("livre/dx12"), "{lt}");
+        assert!(lt.contains("descoberta -1."), "{lt}");
+        assert!(lt.contains("rodada limítrofe -0."), "{lt}");
+        assert!(lt.contains("p ≈ 1/70"), "{lt}");
+        assert!(lt.ends_with(MOTIVO_SEM_CONFIRMAR), "{lt}");
+        let lm = linha("m", "FPS médio");
+        assert!(lm.contains("descoberta +0."), "{lm}");
+        assert!(lm.ends_with(MOTIVO_ABAIXO), "{lm}");
+        // Nenhuma vira regra.
+        assert!(!t.contains("PROMOVER"), "{t}");
+        assert!(!t.contains("LIMÍTROFE:"), "{t}");
+        assert!(t.contains("── rodada limítrofe (8×8"), "{t}");
     }
 }

@@ -9,6 +9,13 @@
 //!   `[[sistema]]` no catálogo (`PROMOVER-WINDOWS`) nunca são gravados.
 //! - **Evidência** (M6): cita cada execução (id, simulador, APIs contadas,
 //!   GPU, driver, cena, Hz e sha das regras) e os ganhos medidos.
+//! - **Rodada limítrofe** (M18, PRD §6.6): o `decidir` lê a rodada de cada
+//!   estrato das subpastas `limitrofe/` e `limitrofe-confirmacao/` da mesma
+//!   execução declarada para aquela API (rodada sem a descoberta → recusa).
+//!   Promover que entrou por ela leva `rodada = "limitrofe"` em
+//!   `decisoes*.json`, na proposta e na evidência (Δ e p da rodada e da
+//!   confirmação); `LIMÍTROFE` (rodada não concluída) nunca é aplicado; a
+//!   seção "Tendências" lista o que não chegou à regra.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -19,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::auto::{self, Decidido};
 use crate::candidatos::{self, AjusteWindows, ModeloRegra, ModeloSetting};
-use crate::estatistica::ALFA_DESCOBERTA;
+use crate::estatistica::{ALFA_CONFIRMA, ALFA_DESCOBERTA};
 use crate::relatorio::{self, Decisao, Efeito};
 use crate::sim::Simulador;
 
@@ -237,9 +244,22 @@ fn curto(s: &str) -> &str {
     s.get(..12).unwrap_or(s)
 }
 
+/// Ganhos medidos de um candidato promovido.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ganhos {
+    /// Da descoberta, nos estratos com melhora pelo caminho normal.
+    pub normais: Vec<String>,
+    /// Entrou pela rodada limítrofe (alguma `MelhoraLimitrofe`, PRD §6.6)?
+    pub pela_limitrofe: bool,
+    /// Δ e p da rodada limítrofe e da confirmação dela, por estrato.
+    pub limitrofe: Vec<String>,
+}
+
 /// Evidência de uma regra: cada execução (id, simulador, APIs contadas, GPU,
-/// driver, cena, Hz e sha das regras), o critério e os ganhos.
-pub fn evidencia(execs: &[Declarada], ganhos: &[String], decisao: Option<&str>) -> String {
+/// driver, cena, Hz e sha das regras), o critério e os ganhos; quem entrou
+/// pela rodada limítrofe diz isso, com o critério dela e Δ e p da rodada e da
+/// confirmação por estrato.
+pub fn evidencia(execs: &[Declarada], ganhos: &Ganhos, decisao: Option<&str>) -> String {
     let lista: Vec<String> = execs
         .iter()
         .map(|d| {
@@ -276,10 +296,80 @@ pub fn evidencia(execs: &[Declarada], ganhos: &[String], decisao: Option<&str>) 
         lista.join("; "),
         relatorio::MIN_SESSOES,
     );
-    if !ganhos.is_empty() {
-        let _ = write!(t, " Ganhos: {}.", ganhos.join("; "));
+    if !ganhos.normais.is_empty() {
+        let _ = write!(t, " Ganhos: {}.", ganhos.normais.join("; "));
+    }
+    if ganhos.pela_limitrofe {
+        let _ = write!(t, " Entrou pela {}", relatorio::criterio_limitrofe());
+        if ganhos.limitrofe.is_empty() {
+            t.push('.');
+        } else {
+            let _ = write!(t, ": {}.", ganhos.limitrofe.join("; "));
+        }
     }
     t
+}
+
+/// Δ e p da rodada limítrofe e da confirmação dela, nos estratos das APIs
+/// declaradas em que o candidato teve `MelhoraLimitrofe` (no grupo dela, com
+/// a máscara da execução).
+fn ganhos_limitrofe(
+    d: &Declarada,
+    av: &relatorio::Avaliacao,
+    candidato: &str,
+) -> Result<Vec<String>, String> {
+    let mascara = relatorio::mascara_do_meta(&d.meta);
+    let mut v = Vec::new();
+    let Some(efeitos) = av.efeitos.get(candidato) else {
+        return Ok(v);
+    };
+    for (cenario, api, p) in relatorio::pastas_estratos(&d.pasta) {
+        if !d.apis.contains(&api) {
+            continue;
+        }
+        let estrato = format!("{cenario}/{api}");
+        let Some(g) = efeitos.iter().find_map(|(s, e)| match e {
+            Efeito::MelhoraLimitrofe(g) if *s == estrato => Some(*g),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let fora = relatorio::fora_na_api(&mascara, &api);
+        let mut partes = Vec::new();
+        for (sub, nome, alfa) in [
+            (relatorio::LIMITROFE, "rodada", ALFA_DESCOBERTA),
+            (
+                relatorio::LIMITROFE_CONFIRMACAO,
+                "confirmação",
+                ALFA_CONFIRMA,
+            ),
+        ] {
+            let s = relatorio::sessoes(&p.join(sub))?;
+            let (Some(b), Some(c)) = (s.get("base"), s.get(candidato)) else {
+                continue;
+            };
+            let m = relatorio::melhoras_no_grupo(
+                (b, c),
+                alfa,
+                relatorio::GANHO_MINIMO_LIMITROFE_PCT,
+                g,
+                &fora,
+            );
+            let lista: Vec<String> = m
+                .iter()
+                .map(|(n, delta, pv)| {
+                    format!(
+                        "{n} {} ({})",
+                        formatar_delta(*delta),
+                        relatorio::formatar_p(*pv)
+                    )
+                })
+                .collect();
+            partes.push(format!("{nome} {}", lista.join(", ")));
+        }
+        v.push(format!("{}/{estrato}: {}", d.id, partes.join("; ")));
+    }
+    Ok(v)
 }
 
 /// Ganhos medidos de um candidato numa execução, nas APIs declaradas e nos
@@ -357,6 +447,7 @@ pub fn gerar(execucao: &Path, decisoes: &BTreeMap<String, Decisao>) -> Result<St
     );
     let mut t = String::from("\n══ proposta (nada gravado em regras/) ══\n");
     let mut alguma = false;
+    let av = relatorio::avaliar(execucao)?;
     for (nome, dec) in decisoes {
         // Compostos nunca viram proposta (validação cumulativa).
         if *dec != Decisao::Promover || candidatos::eh_composto(nome) {
@@ -366,20 +457,36 @@ pub fn gerar(execucao: &Path, decisoes: &BTreeMap<String, Decisao>) -> Result<St
             continue;
         };
         alguma = true;
+        let efeitos: Vec<Efeito> = av
+            .efeitos
+            .get(nome)
+            .into_iter()
+            .flatten()
+            .map(|(_, e)| *e)
+            .collect();
+        let rodada = relatorio::rodada(*dec, &efeitos);
+        let (marca, pela) = (marca(rodada), pela(rodada));
         if let Some(r) = c.rejulga {
             let _ = writeln!(
                 toml,
-                "\n# tirar a regra `{r}` (sem ela ficou melhor: `{nome}`)"
+                "{marca}\n# tirar a regra `{r}` (sem ela ficou melhor: `{nome}`)"
             );
-            let _ = writeln!(t, "{nome}: tirar a regra `{r}`");
+            let _ = writeln!(t, "{nome}: tirar a regra `{r}`{pela}");
         } else if let Some(m) = c.regra {
-            let b = bloco(
-                m,
-                &evidencia(std::slice::from_ref(&d), &ganhos(&d, nome)?, None),
-            );
+            let g = Ganhos {
+                normais: ganhos(&d, nome)?,
+                pela_limitrofe: rodada.is_some(),
+                limitrofe: if rodada.is_some() {
+                    ganhos_limitrofe(&d, &av, nome)?
+                } else {
+                    Vec::new()
+                },
+            };
+            let b = bloco(m, &evidencia(std::slice::from_ref(&d), &g, None));
+            toml.push_str(&marca);
             toml.push('\n');
             toml.push_str(&b);
-            let _ = writeln!(t, "{nome}: regra `{}` proposta", m.id);
+            let _ = writeln!(t, "{nome}: regra `{}` proposta{pela}", m.id);
         } else {
             let _ = writeln!(t, "{nome}: promovido, mas sem modelo de regra.");
         }
@@ -646,7 +753,8 @@ pub fn linha_promover_windows(
     )
 }
 
-/// Uma mudança que o `--aplicar` grava em `regras/`.
+/// Uma mudança que o `--aplicar` grava em `regras/`. `rodada` =
+/// `Some("limitrofe")` quando o Promover entrou pela rodada limítrofe.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mudanca {
     /// Regra nova, e o `[[setting]]` (nome, bloco) se a setting é nova.
@@ -655,9 +763,14 @@ pub enum Mudanca {
         id: String,
         bloco: String,
         setting: Option<(String, String)>,
+        rodada: Option<&'static str>,
     },
     /// Rejulgamento Promover: a regra sai.
-    Tirar { candidato: String, regra: String },
+    Tirar {
+        candidato: String,
+        regra: String,
+        rodada: Option<&'static str>,
+    },
     /// Rejulgamento Descartar ou SemEfeito: anota a regra.
     Anotar {
         candidato: String,
@@ -682,10 +795,9 @@ fn sim_da_api(api: &str) -> Simulador {
         .unwrap_or_default()
 }
 
-/// Instruções para tirar um candidato de "insuficiente".
-fn instrucoes(cand: &str, c: &Conjunta) -> Vec<String> {
-    let mut v: Vec<String> = c
-        .faltam
+/// Instruções para as APIs que nenhuma execução declarada cobriu.
+fn instrucoes_faltam(cand: &str, c: &Conjunta) -> Vec<String> {
+    c.faltam
         .iter()
         .map(|api| {
             let sim = match sim_da_api(api) {
@@ -694,7 +806,12 @@ fn instrucoes(cand: &str, c: &Conjunta) -> Vec<String> {
             };
             format!("falta {api}: `nvt-medir auto {cand} --apis {api}{sim}`")
         })
-        .collect();
+        .collect()
+}
+
+/// Instruções para tirar um candidato de "insuficiente".
+fn instrucoes(cand: &str, c: &Conjunta) -> Vec<String> {
+    let mut v = instrucoes_faltam(cand, c);
     for (_, estrato, e) in &c.efeitos {
         let api = estrato.rsplit('/').next().unwrap_or_default();
         v.extend(relatorio::completar(
@@ -715,19 +832,18 @@ fn ids(execs: &[Declarada]) -> String {
         .join(", ")
 }
 
-/// O que cada decisão conjunta vira (PRD §6.2, §6.4). `catalogo` e `jogos`:
-/// texto de `regras/settings.toml` e `regras/jogos.toml`; `ganhos`: por
-/// candidato promovido.
+/// O que cada decisão conjunta vira (PRD §6.2, §6.4, §6.6). `catalogo` e
+/// `jogos`: texto de `regras/settings.toml` e `regras/jogos.toml`; `ganhos`:
+/// por candidato promovido.
 pub fn planejar(
     conjuntas: &BTreeMap<String, Conjunta>,
     execs: &[Declarada],
-    ganhos: &BTreeMap<String, Vec<String>>,
+    ganhos: &BTreeMap<String, Ganhos>,
     catalogo: &str,
     jogos: &str,
     decisao_id: &str,
 ) -> Plano {
     let mut p = Plano::default();
-    let sem_ganhos = Vec::new();
     for (nome, c) in conjuntas {
         let efeitos: Vec<String> = c
             .efeitos
@@ -743,18 +859,33 @@ pub fn planejar(
             ));
             continue;
         }
+        let so_efeitos: Vec<Efeito> = c.efeitos.iter().map(|(_, _, e)| *e).collect();
+        let rodada = relatorio::rodada(c.decisao, &so_efeitos);
         let ev = || {
-            evidencia(
-                execs,
-                ganhos.get(nome).unwrap_or(&sem_ganhos),
-                Some(decisao_id),
-            )
+            let mut g = ganhos.get(nome).cloned().unwrap_or_default();
+            g.pela_limitrofe |= rodada.is_some();
+            evidencia(execs, &g, Some(decisao_id))
         };
         match (c.decisao, cand) {
             (Decisao::Insuficiente, _) => {
                 p.linhas.push(format!("INSUFICIENTE: {nome} — {efeitos}"));
                 p.linhas
                     .extend(instrucoes(nome, c).into_iter().map(|l| format!("  {l}")));
+            }
+            (Decisao::Limitrofe, _) => {
+                for (x, s, e) in &c.efeitos {
+                    let api = s.rsplit('/').next().unwrap_or_default();
+                    p.linhas.extend(relatorio::linhas_limitrofe(
+                        nome,
+                        &[(format!("{x}/{s}"), *e)],
+                        sim_da_api(api),
+                    ));
+                }
+                p.linhas.extend(
+                    instrucoes_faltam(nome, c)
+                        .into_iter()
+                        .map(|l| format!("  {l}")),
+                );
             }
             (Decisao::Consultar, _) => p.linhas.push(format!(
                 "CONSULTAR: {nome} — melhora junto de piora (noutra API ou métrica): {efeitos}"
@@ -779,18 +910,35 @@ pub fn planejar(
                 }
                 None => p.linhas.push(format!("fora: {nome} (piora) — {efeitos}")),
             },
-            (Decisao::SemEfeito, _) => match rejulga {
-                Some(r) => p.mudancas.push(Mudanca::Anotar {
-                    candidato: nome.clone(),
-                    regra: r.to_owned(),
-                    campo: "motivo",
-                    texto: format!(
-                        "Sem evidência de ganho no simulador (execuções {}).",
-                        ids(execs)
-                    ),
-                }),
-                None => p.linhas.push(format!("fora: {nome} (sem ganho medido)")),
-            },
+            (Decisao::SemEfeito, _) => {
+                // Tendência que a rodada limítrofe não confirmou: conta como
+                // sem efeito, e o motivo a cita (PRD §6.2).
+                let tendencias: Vec<String> = c
+                    .efeitos
+                    .iter()
+                    .filter(|(_, _, e)| matches!(e, Efeito::Tendencia(_)))
+                    .map(|(x, s, e)| format!("{x}/{s}: {e}"))
+                    .collect();
+                let tendencia = if tendencias.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Tendência sem confirmar ({}).", tendencias.join("; "))
+                };
+                match rejulga {
+                    Some(r) => p.mudancas.push(Mudanca::Anotar {
+                        candidato: nome.clone(),
+                        regra: r.to_owned(),
+                        campo: "motivo",
+                        texto: format!(
+                            "Sem evidência de ganho no simulador (execuções {}).{tendencia}",
+                            ids(execs)
+                        ),
+                    }),
+                    None => p
+                        .linhas
+                        .push(format!("fora: {nome} (sem ganho medido){tendencia}")),
+                }
+            }
             (Decisao::Promover, None) => p.linhas.push(format!(
                 "PROMOVIDO À MÃO: {nome} — candidato desconhecido; escreva a regra"
             )),
@@ -799,6 +947,7 @@ pub fn planejar(
                     p.mudancas.push(Mudanca::Tirar {
                         candidato: nome.clone(),
                         regra: r.to_owned(),
+                        rodada,
                     });
                     continue;
                 }
@@ -839,6 +988,7 @@ pub fn planejar(
                         .setting
                         .filter(|s| !no_catalogo(catalogo, s.nome))
                         .map(|s| (s.nome.to_owned(), bloco_setting(s))),
+                    rodada,
                 });
             }
         }
@@ -865,6 +1015,7 @@ pub fn aplicar_em(
                 id,
                 bloco,
                 setting,
+                ..
             } => {
                 if let Some((nome, b)) = setting {
                     if !no_catalogo(&settings, nome) {
@@ -883,7 +1034,9 @@ pub fn aplicar_em(
                     ));
                 }
             }
-            Mudanca::Tirar { candidato, regra } => match sem_regra(&base, regra) {
+            Mudanca::Tirar {
+                candidato, regra, ..
+            } => match sem_regra(&base, regra) {
                 Some(x) => {
                     base = x;
                     feitas.push(format!(
@@ -1003,6 +1156,11 @@ pub fn decidir(args: &[String]) -> Result<(), String> {
         .map(|a| ler_declarada(a))
         .collect::<Result<_, _>>()?;
     validar_declaradas(&execs, validacao)?;
+    // Rodada limítrofe sem a descoberta na mesma execução: recusa antes de
+    // gravar qualquer coisa (PRD §6.4).
+    for d in &execs {
+        relatorio::conferir_rodadas(&d.pasta).map_err(|e| format!("{}: {e}", d.id))?;
+    }
     let id = auto::carimbo();
     let pasta = Path::new(crate::PASTA).join("decisoes").join(&id);
     std::fs::create_dir_all(&pasta).map_err(|e| format!("{}: {e}", pasta.display()))?;
@@ -1038,17 +1196,20 @@ pub fn decidir(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let mut entradas = Vec::new();
-    for d in &execs {
-        entradas.push((d.clone(), relatorio::efeitos(&d.pasta)?));
-    }
+    let (entradas, avaliacoes) = ler_execucoes(&execs)?;
     let conjuntas = juntar(&entradas);
-    let mut ganhos_por: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut ganhos_por: BTreeMap<String, Ganhos> = BTreeMap::new();
     for (c, j) in &conjuntas {
         if j.decisao == Decisao::Promover {
-            let mut g = Vec::new();
-            for d in &execs {
-                g.extend(ganhos(d, c)?);
+            let mut g = Ganhos {
+                pela_limitrofe: relatorio::rodada(j.decisao, &so_efeitos(j)).is_some(),
+                ..Ganhos::default()
+            };
+            for (d, av) in execs.iter().zip(&avaliacoes) {
+                g.normais.extend(ganhos(d, c)?);
+                if g.pela_limitrofe {
+                    g.limitrofe.extend(ganhos_limitrofe(d, av, c)?);
+                }
             }
             ganhos_por.insert(c.clone(), g);
         }
@@ -1069,14 +1230,24 @@ pub fn decidir(args: &[String]) -> Result<(), String> {
         } else {
             format!(" (falta {})", j.faltam.join(", "))
         };
+        let pela = if relatorio::rodada(j.decisao, &so_efeitos(j)).is_some() {
+            " (entrou pela rodada limítrofe)"
+        } else {
+            ""
+        };
         let _ = writeln!(
             t,
-            "{c:<30} {}\n{:<30} → {}{falta}",
+            "{c:<30} {}\n{:<30} → {}{falta}{pela}",
             lista.join(" · "),
             "",
             relatorio::texto_decisao(j.decisao, candidatos::rejulga(c))
         );
     }
+    t.push('\n');
+    t.push_str(&relatorio::texto_tendencias(&tendencias_declaradas(
+        &execs,
+        &avaliacoes,
+    )));
     t.push_str("\n══ saídas que nunca são aplicadas ══\n");
     if plano.linhas.is_empty() {
         t.push_str("nenhuma.\n");
@@ -1096,18 +1267,28 @@ pub fn decidir(args: &[String]) -> Result<(), String> {
                 id: r,
                 bloco,
                 setting,
+                rodada,
             } => {
-                let _ = writeln!(t, "{candidato}: regra nova `{r}`");
+                let _ = writeln!(t, "{candidato}: regra nova `{r}`{}", pela(*rodada));
                 if let Some((_, b)) = setting {
                     proposta.push('\n');
                     proposta.push_str(b);
                 }
+                proposta.push_str(&marca(*rodada));
                 proposta.push('\n');
                 proposta.push_str(bloco);
             }
-            Mudanca::Tirar { candidato, regra } => {
-                let _ = writeln!(t, "{candidato}: tirar a regra `{regra}`");
-                let _ = writeln!(proposta, "\n# tirar a regra `{regra}` ({candidato})");
+            Mudanca::Tirar {
+                candidato,
+                regra,
+                rodada,
+            } => {
+                let _ = writeln!(t, "{candidato}: tirar a regra `{regra}`{}", pela(*rodada));
+                let _ = writeln!(
+                    proposta,
+                    "{}\n# tirar a regra `{regra}` ({candidato})",
+                    marca(*rodada)
+                );
             }
             Mudanca::Anotar {
                 candidato,
@@ -1164,17 +1345,83 @@ pub fn decidir(args: &[String]) -> Result<(), String> {
     for (c, j) in &conjuntas {
         conj.insert(
             c.clone(),
-            Decidido {
-                decisao: j.decisao,
-                execucao: format!("decidir {id}"),
-                cena: String::new(),
-                cenas: cenas.clone(),
-            },
+            Decidido::novo(
+                j.decisao,
+                &so_efeitos(j),
+                format!("decidir {id}"),
+                String::new(),
+                cenas.clone(),
+            ),
         );
     }
     auto::gravar_decisoes(auto::DECISOES_CONJUNTAS, &conj)?;
     println!("{t}");
     Ok(())
+}
+
+/// Efeitos de uma decisão conjunta, sem a execução e o estrato.
+fn so_efeitos(j: &Conjunta) -> Vec<Efeito> {
+    j.efeitos.iter().map(|(_, _, e)| *e).collect()
+}
+
+/// ` (entrou pela rodada limítrofe)` de uma mudança.
+fn pela(rodada: Option<&str>) -> &'static str {
+    if rodada.is_some() {
+        " (entrou pela rodada limítrofe)"
+    } else {
+        ""
+    }
+}
+
+/// Comentário `# rodada = "limitrofe"` da proposta.
+fn marca(rodada: Option<&str>) -> String {
+    rodada
+        .map(|r| format!("\n# rodada = \"{r}\" ({})", relatorio::criterio_limitrofe()))
+        .unwrap_or_default()
+}
+
+/// Efeitos (para [`juntar`]) e avaliações das execuções declaradas.
+pub type Lidas = (Vec<(Declarada, Efeitos)>, Vec<relatorio::Avaliacao>);
+
+/// Efeitos e avaliações das execuções declaradas. A rodada limítrofe de cada
+/// estrato vem das subpastas da mesma execução ([`relatorio::avaliar`]);
+/// rodada sem a descoberta na mesma execução é recusada
+/// ([`relatorio::conferir_rodadas`], PRD §6.4).
+pub fn ler_execucoes(execs: &[Declarada]) -> Result<Lidas, String> {
+    let mut entradas = Vec::new();
+    let mut avaliacoes = Vec::new();
+    for d in execs {
+        relatorio::conferir_rodadas(&d.pasta).map_err(|e| format!("{}: {e}", d.id))?;
+        let av = relatorio::avaliar(&d.pasta)?;
+        entradas.push((d.clone(), av.efeitos.clone()));
+        avaliacoes.push(av);
+    }
+    Ok((entradas, avaliacoes))
+}
+
+/// Tendências das APIs declaradas, com a execução na frente do estrato.
+fn tendencias_declaradas(
+    execs: &[Declarada],
+    avaliacoes: &[relatorio::Avaliacao],
+) -> Vec<relatorio::LinhaTendencia> {
+    execs
+        .iter()
+        .zip(avaliacoes)
+        .flat_map(|(d, av)| {
+            av.tendencias
+                .iter()
+                .filter(|l| {
+                    l.estrato
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|api| d.apis.iter().any(|a| a == api))
+                })
+                .map(|l| relatorio::LinhaTendencia {
+                    estrato: format!("{}/{}", d.id, l.estrato),
+                    ..l.clone()
+                })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1357,9 +1604,14 @@ id = \"c\"
         ];
         let t = evidencia(
             &execs,
-            &["x/livre/dx12: FPS médio +3,0%".into()],
+            &Ganhos {
+                normais: vec!["x/livre/dx12: FPS médio +3,0%".into()],
+                ..Ganhos::default()
+            },
             Some("d1"),
         );
+        // Caminho normal: sem a rodada limítrofe.
+        assert!(!t.contains("rodada limítrofe"), "{t}");
         for s in [
             "20261206-010203",
             "20261206-013000",
@@ -1645,6 +1897,197 @@ id = \"c\"
     }
 
     #[test]
+    fn evidencia_limitrofe() {
+        let execs = [decl("b", meta_bevy(), &["dx12", "vulkan"])];
+        let conj = |nome: &str, e: Efeito| {
+            let mut m = BTreeMap::new();
+            m.insert(
+                nome.to_owned(),
+                Conjunta {
+                    decisao: Decisao::Promover,
+                    efeitos: vec![
+                        ("b".into(), "jogo/dx12".into(), e),
+                        ("b".into(), "jogo/vulkan".into(), Efeito::Neutro),
+                    ],
+                    faltam: Vec::new(),
+                },
+            );
+            m
+        };
+        let nome = "platform-boost-jogo";
+        let linha = "b/jogo/dx12: rodada FPS médio +1,4% (p ≈ 1/12870); confirmação FPS médio +1,3% (p ≈ 1/12870)";
+        let mut ganhos = BTreeMap::new();
+        ganhos.insert(
+            nome.to_owned(),
+            Ganhos {
+                limitrofe: vec![linha.into()],
+                ..Ganhos::default()
+            },
+        );
+        let planejar_com = |c: &BTreeMap<String, Conjunta>, g: &BTreeMap<String, Ganhos>| {
+            planejar(c, &execs, g, SETTINGS_REAL, JOGOS_REAL, "d")
+        };
+        let p = planejar_com(&conj(nome, Efeito::MelhoraLimitrofe(Grupo::Fps)), &ganhos);
+        let [Mudanca::Nova { bloco, rodada, .. }] = &p.mudancas[..] else {
+            panic!("{p:?}");
+        };
+        assert_eq!(*rodada, Some("limitrofe"));
+        assert!(
+            bloco.contains(
+                "Entrou pela rodada limítrofe (8×8, ganho ≥ 1 %, p ≤ 1/70; confirmação 8×8, p ≤ 1/20)"
+            ),
+            "{bloco}"
+        );
+        assert!(bloco.contains(linha), "{bloco}");
+        assert!(
+            bloco.contains("decidir d, 1 execução: b (nvt-bevy"),
+            "{bloco}"
+        );
+        // Promover pelo caminho normal: sem o texto nem a rodada.
+        let p = planejar_com(&conj(nome, Efeito::Melhora(Grupo::Fps)), &BTreeMap::new());
+        let [Mudanca::Nova { bloco, rodada, .. }] = &p.mudancas[..] else {
+            panic!("{p:?}");
+        };
+        assert_eq!(*rodada, None);
+        assert!(!bloco.contains("rodada limítrofe"), "{bloco}");
+        // Rejulgamento: a regra sai, marcada.
+        let p = planejar_com(
+            &conj("sem-sync", Efeito::MelhoraLimitrofe(Grupo::Estabilidade)),
+            &BTreeMap::new(),
+        );
+        assert!(
+            matches!(
+                &p.mudancas[..],
+                [Mudanca::Tirar {
+                    rodada: Some("limitrofe"),
+                    ..
+                }]
+            ),
+            "{p:?}"
+        );
+        // Tendência num rejulgamento: sem efeito, e o motivo a cita (§6.2).
+        let mut t = conj("sem-sync", Efeito::Tendencia(Grupo::Estabilidade));
+        t.get_mut("sem-sync").unwrap().decisao = Decisao::SemEfeito;
+        let p = planejar_com(&t, &BTreeMap::new());
+        assert!(
+            matches!(&p.mudancas[..], [Mudanca::Anotar { campo: "motivo", texto, .. }] if texto.contains("Tendência sem confirmar")),
+            "{p:?}"
+        );
+        // decisoes*.json: `rodada = "limitrofe"` só no Promover por ela.
+        let json = |e: Efeito| {
+            serde_json::to_value(Decidido::novo(
+                Decisao::Promover,
+                &[e, Efeito::Neutro],
+                "x".into(),
+                "c".into(),
+                Vec::new(),
+            ))
+            .unwrap()
+        };
+        let v = json(Efeito::MelhoraLimitrofe(Grupo::Fps));
+        assert_eq!(v["rodada"], "limitrofe");
+        let lido: Decidido = serde_json::from_value(v).unwrap();
+        assert_eq!(lido.rodada.as_deref(), Some("limitrofe"));
+        assert!(json(Efeito::Melhora(Grupo::Fps)).get("rodada").is_none());
+    }
+
+    #[test]
+    fn decidir_le_rodada_limitrofe() {
+        use relatorio::{LIMITROFE, LIMITROFE_CONFIRMACAO, gravar_fts};
+        let raiz = pasta_de_teste("decidir-rodada");
+        let exec = |id: &str| {
+            let p = raiz.join(id);
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join("meta.json"), meta_bevy().to_string()).unwrap();
+            Declarada {
+                id: id.into(),
+                pasta: p,
+                meta: meta_bevy(),
+                apis: Vec::new(),
+            }
+        };
+        // e1: descoberta com +1,5 % (dispara); rodada e confirmação 8×8 com
+        // +1,5 % e faixas separadas.
+        let d1 = Declarada {
+            apis: vec!["dx12".into()],
+            ..exec("e1")
+        };
+        let p = d1.pasta.join("livre/dx12");
+        gravar_fts(&p, "base", 4096, 4);
+        gravar_fts(&p, "x", 4035, 4);
+        for sub in [LIMITROFE, LIMITROFE_CONFIRMACAO] {
+            gravar_fts(&p.join(sub), "base", 4096, 8);
+            gravar_fts(&p.join(sub), "x", 4035, 8);
+        }
+        let (entradas, avs) = ler_execucoes(std::slice::from_ref(&d1)).unwrap();
+        let g = ganhos_limitrofe(&d1, &avs[0], "x").unwrap();
+        // e3: só a descoberta de `x`; e2: a rodada de `x` sem a descoberta.
+        let d3 = Declarada {
+            apis: vec!["dx12".into()],
+            ..exec("e3")
+        };
+        gravar_fts(&d3.pasta.join("livre/dx12"), "base", 4096, 4);
+        gravar_fts(&d3.pasta.join("livre/dx12"), "x", 4035, 4);
+        let d2 = Declarada {
+            apis: vec!["vulkan".into()],
+            ..exec("e2")
+        };
+        let q = d2.pasta.join("livre/dx12");
+        gravar_fts(&q, "base", 4096, 4);
+        gravar_fts(&q.join(LIMITROFE), "base", 4096, 8);
+        gravar_fts(&q.join(LIMITROFE), "x", 4035, 8);
+        gravar_fts(&d2.pasta.join("livre/vulkan"), "base", 4096, 4);
+        let recusa = ler_execucoes(&[d3.clone(), d2]);
+        let (so_descoberta, _) = ler_execucoes(&[d3]).unwrap();
+        let _ = std::fs::remove_dir_all(&raiz);
+
+        assert_eq!(
+            entradas[0].1["x"],
+            [(
+                "livre/dx12".to_owned(),
+                Efeito::MelhoraLimitrofe(Grupo::Estabilidade)
+            )]
+        );
+        assert_eq!(juntar(&entradas)["x"].decisao, Decisao::Promover);
+        assert_eq!(g.len(), 1, "{g:?}");
+        assert!(
+            g[0].starts_with("e1/livre/dx12: rodada frametime p99 -1,"),
+            "{g:?}"
+        );
+        assert!(g[0].contains("; confirmação frametime p99 -1,"), "{g:?}");
+        assert!(g[0].contains("(p ≈ 1/12870)"), "{g:?}");
+        // Descoberta numa execução e rodada noutra: recusa.
+        let erro = recusa.unwrap_err();
+        assert!(erro.starts_with("e2: livre/dx12/limitrofe"), "{erro}");
+        // Rodada não concluída: LIMÍTROFE, e o --aplicar não grava nada.
+        let j = juntar(&so_descoberta);
+        assert_eq!(
+            j["x"].efeitos,
+            [(
+                "e3".to_owned(),
+                "livre/dx12".to_owned(),
+                Efeito::Limitrofe(Grupo::Estabilidade)
+            )]
+        );
+        assert_eq!(j["x"].decisao, Decisao::Limitrofe);
+        let p = planejar(&j, &[], &BTreeMap::new(), SETTINGS_REAL, JOGOS_REAL, "d");
+        assert!(p.mudancas.is_empty());
+        assert_eq!(
+            p.linhas,
+            [
+                "LIMÍTROFE: x — rodada extra não concluída em e3/livre/dx12; refazer `nvt-medir auto x --apis dx12 --sim bevy`"
+            ]
+        );
+        let r = raiz_com_regras("decidir-rodada-aplicar");
+        let feitas = aplicar_em(&r, &p.mudancas, crate::ambiente::validar_regras).unwrap();
+        let s = std::fs::read_to_string(r.join(SETTINGS_TOML)).unwrap();
+        let b = std::fs::read_to_string(r.join(BASE_TOML)).unwrap();
+        let _ = std::fs::remove_dir_all(&r);
+        assert!(feitas.is_empty());
+        assert_eq!((s.as_str(), b.as_str()), (SETTINGS_REAL, BASE_REAL));
+    }
+
+    #[test]
     fn exes_genericos_ainda_na_base() {
         let base = exes_da_base(JOGOS_REAL);
         assert!(!base.is_empty());
@@ -1683,6 +2126,7 @@ id = \"c\"
             Mudanca::Tirar {
                 candidato: "sem-sync".into(),
                 regra: "sync-desligado".into(),
+                rodada: None,
             },
             // Rejulgamento SemEfeito: o motivo ganha a anotação.
             Mudanca::Anotar {
@@ -1697,6 +2141,7 @@ id = \"c\"
                 id: MODELO_NOVA.id.into(),
                 bloco: bloco(&MODELO_NOVA, "medido"),
                 setting: Some(("teste_nova".into(), bloco_setting(&SETTING_NOVA))),
+                rodada: None,
             },
         ];
         // Validação que falha: nada gravado.

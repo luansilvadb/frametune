@@ -20,14 +20,16 @@
 //! nvt-medir relatorio [pasta]        métricas por sessão e comparação com "base"
 //! nvt-medir auto [candidatos|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano]
 //!                [--apis …] [--uteis 12] [--ciclo 6] [--semente N] [--sem-corte] [--controle]
-//!                [--latencia 1|2] [--pipeline] [--base-de <rev>]
-//!                                    tudo sozinho com um simulador (veja `auto.rs`); nunca grava em regras/
+//!                [--sem-limitrofe] [--latencia 1|2] [--pipeline] [--base-de <rev>]
+//!                                    tudo sozinho com um simulador (veja `auto.rs`), com a rodada
+//!                                    limítrofe 8×8 agendada sozinha; nunca grava em regras/
 //! nvt-medir checar [candidatos] [--sim X] [--latencia 1|2] [--pipeline] [--base-de <rev>]
 //!                                    uma sessão curta de cada candidato: cada ajuste pegou? a trava passa?
 //! nvt-medir calibrar [--sessoes 8] [--sim X] [--base-de <rev>]
 //!                                    variação entre bases curtas, por API
 //! nvt-medir decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]
-//!                                    decisão conjunta (veja `promocao.rs`); só ele grava em regras/
+//!                                    decisão conjunta (veja `promocao.rs`), com a rodada limítrofe lida
+//!                                    das subpastas da mesma execução; só ele grava em regras/
 //! ```
 //!
 //! `--sim` escolhe o simulador: `nvt-sim` (padrão; DX11, DX12 e Vulkan) ou
@@ -99,7 +101,7 @@ const AJUDA: &str = "uso: nvt-medir conferir [--sim X] | ligar <candidato> [--si
 ambiente plano|aplicar|ida-e-volta [--de <rev>] [--sim X] | \n\
 capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \n\
 auto [candidatos|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano] [--apis …] [--uteis N] [--ciclo N] [--semente N] \
-[--sem-corte] [--controle] [--latencia 1|2] [--pipeline] [--base-de <rev>] | \n\
+[--sem-corte] [--controle] [--sem-limitrofe] [--latencia 1|2] [--pipeline] [--base-de <rev>] | \n\
 checar [candidatos] [--sim X] [--base-de <rev>] | calibrar [--sessoes N] [--sim X] [--base-de <rev>] | \n\
 decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]";
 
