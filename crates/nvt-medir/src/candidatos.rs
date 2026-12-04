@@ -564,6 +564,28 @@ pub fn candidato(nome: &str) -> Option<&'static Candidato> {
     CANDIDATOS.iter().find(|c| c.nome == nome)
 }
 
+/// Todos os candidatos (o inventário da fase E0 lê os IDs DRS de cada um).
+pub(crate) fn todos() -> &'static [Candidato] {
+    CANDIDATOS
+}
+
+impl Candidato {
+    /// Settings DRS do candidato: ID, valor gravado (`None` = padrão do driver) e se vai no
+    /// perfil de teste (`true`) ou no perfil base.
+    pub(crate) fn settings_drs(&self) -> Vec<(u32, Option<u32>, bool)> {
+        self.drs
+            .iter()
+            .map(|d| {
+                let valor = match d.valor {
+                    Valor::Fixo(v) => Some(v),
+                    Valor::Padrao => None,
+                };
+                (d.id, valor, d.perfil == Perfil::Teste)
+            })
+            .collect()
+    }
+}
+
 /// Candidatos do `auto`: sem os só-pedidos e, sem `tudo`, sem os arquivados.
 pub fn nomes_auto(tudo: bool) -> Vec<&'static str> {
     CANDIDATOS

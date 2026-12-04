@@ -77,6 +77,12 @@ pub mod id {
     pub const DRS_RESTORE_PROFILE_DEFAULT_SETTING: u32 = 0x53F0_381E;
     pub const DRS_ENUM_SETTINGS: u32 = 0xAE30_39DA;
     pub const DRS_GET_SETTING_NAME_FROM_ID: u32 = 0xD61C_BE6E;
+    /// `{ "NvAPI_DRS_EnumAvailableSettingIds", 0xf020614a }` em `nvapi_interface.h`
+    /// (NVIDIA/nvapi `51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e`, R620, linha 534).
+    pub const DRS_ENUM_AVAILABLE_SETTING_IDS: u32 = 0xF020_614A;
+    /// `{ "NvAPI_DRS_EnumAvailableSettingValues", 0x2ec39f90 }` em `nvapi_interface.h`
+    /// (mesmo commit, linha 535). O NPI 3.0.2.3 usa o mesmo ID (não há entrada interna).
+    pub const DRS_ENUM_AVAILABLE_SETTING_VALUES: u32 = 0x2EC3_9F90;
     pub const DISP_GET_DISPLAY_CONFIG: u32 = 0x11AB_CCF8;
     pub const DISP_GET_VRR_INFO: u32 = 0xDF8F_DA57;
     pub const DISP_COLOR_CONTROL: u32 = 0x92F9_D80D;
@@ -92,6 +98,10 @@ pub mod id {
         pub const DRS_GET_SETTING_NAME_FROM_ID: u32 = 0x1EB1_3791;
         pub const DRS_DELETE_PROFILE_SETTING: u32 = 0xD20D_29DF;
         pub const DRS_RESTORE_PROFILE_DEFAULT_SETTING: u32 = 0x7DD5_B261;
+        /// Mesma assinatura da pública. Do NPI 3.0.2.3 (`NvapiDrsWrapper.cs`, tag `v3.0.2.3`
+        /// = `2994194abe61f6807a3ea2015cdd875f6e1fc67b`: `GetDelegate(0xE5DE48E5, out
+        /// DRS_EnumAvailableSettingIdsInternal, 0xF020614A)`).
+        pub const DRS_ENUM_AVAILABLE_SETTING_IDS: u32 = 0xE5DE_48E5;
     }
 }
 
@@ -215,6 +225,39 @@ impl NvdrsSettingV1 {
     }
 }
 
+/// `NVDRS_SETTING_VALUES` (versão 1) — 414 112 bytes sob `#pragma pack(push, 4)`: as duas
+/// uniões têm o tamanho de `NVDRS_BINARY_SETTING` (4100 bytes, como [`NvdrsValue`]).
+/// Versão `0x0007_51A0`: `MAKE_NVAPI_VERSION` faz `sizeof | (1 << 16)`, e o tamanho passa de
+/// 16 bits (o SDK é assim).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NvdrsSettingValues {
+    pub version: u32,
+    pub num_setting_values: u32,
+    pub setting_type: u32,
+    pub default_value: NvdrsValue,
+    pub setting_values: [NvdrsValue; NVAPI_SETTING_MAX_VALUES],
+}
+
+impl NvdrsSettingValues {
+    pub const VER: u32 = make_version::<Self>(1);
+
+    /// Estrutura zerada no heap com `version` preenchido (grande demais para a pilha).
+    pub fn boxed() -> Box<Self> {
+        let layout = std::alloc::Layout::new::<Self>();
+        // SAFETY: tamanho não nulo; `alloc_zeroed` devolve memória alinhada para `Self`.
+        let p = unsafe { std::alloc::alloc_zeroed(layout) }.cast::<Self>();
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        // SAFETY: só inteiros (o todo-zero é válido) e memória do alocador global com o
+        // layout de `Self`, como `Box` exige.
+        let mut b = unsafe { Box::from_raw(p) };
+        b.version = Self::VER;
+        b
+    }
+}
+
 /// `NVDRS_PROFILE_V1` — 4116 bytes, versão `0x0001_1014`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -311,6 +354,10 @@ const _: () = assert!(std::mem::offset_of!(NvdrsSettingV1, setting_id) == 4100);
 const _: () = assert!(std::mem::offset_of!(NvdrsSettingV1, predefined_value) == 4120);
 const _: () = assert!(std::mem::offset_of!(NvdrsSettingV1, current_value) == 8220);
 const _: () = assert!(NvdrsSettingV1::VER == 0x0001_3020);
+const _: () = assert!(std::mem::size_of::<NvdrsSettingValues>() == 414_112);
+const _: () = assert!(std::mem::offset_of!(NvdrsSettingValues, default_value) == 12);
+const _: () = assert!(std::mem::offset_of!(NvdrsSettingValues, setting_values) == 4112);
+const _: () = assert!(NvdrsSettingValues::VER == 0x0007_51A0);
 const _: () = assert!(std::mem::size_of::<NvdrsProfileV1>() == 4116);
 const _: () = assert!(NvdrsProfileV1::VER == 0x0001_1014);
 const _: () = assert!(std::mem::size_of::<NvdrsApplicationV4>() == 20492);
@@ -600,6 +647,13 @@ pub type FnProfileSettingId = unsafe extern "C" fn(Handle, Handle, u32) -> NvSta
 pub type FnEnumSettings =
     unsafe extern "C" fn(Handle, Handle, u32, *mut u32, *mut NvdrsSettingV1) -> NvStatus;
 pub type FnGetSettingNameFromId = unsafe extern "C" fn(u32, *mut NvUnicodeString) -> NvStatus;
+/// `NvAPI_DRS_EnumAvailableSettingIds(NvU32 *pSettingIds, NvU32 *pMaxCount)`: `pMaxCount` entra
+/// com a capacidade e sai com a quantidade; `NVAPI_END_ENUMERATION` = capacidade insuficiente.
+pub type FnEnumAvailableSettingIds = unsafe extern "C" fn(*mut u32, *mut u32) -> NvStatus;
+/// `NvAPI_DRS_EnumAvailableSettingValues(NvU32 settingId, NvU32 *pMaxNumValues,
+/// NVDRS_SETTING_VALUES *pSettingValues)`.
+pub type FnEnumAvailableSettingValues =
+    unsafe extern "C" fn(u32, *mut u32, *mut NvdrsSettingValues) -> NvStatus;
 pub type FnDispGetDisplayConfig =
     unsafe extern "C" fn(*mut u32, *mut NvDisplayConfigPathInfoV2) -> NvStatus;
 pub type FnDispGetVrrInfo = unsafe extern "C" fn(u32, *mut NvGetVrrInfoV1) -> NvStatus;

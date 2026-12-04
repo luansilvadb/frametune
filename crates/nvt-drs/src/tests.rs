@@ -267,3 +267,72 @@ fn plano_de_restauracao() {
     );
     assert!(restore_plan(&alvo, &alvo).is_empty());
 }
+
+#[test]
+fn layout_setting_values() {
+    assert_eq!(size_of::<ffi::NvdrsSettingValues>(), 414_112);
+    assert_eq!(ffi::NvdrsSettingValues::VER, 0x0007_51A0);
+    assert_eq!(offset_of!(ffi::NvdrsSettingValues, setting_type), 8);
+    let b = ffi::NvdrsSettingValues::boxed();
+    assert_eq!(b.version, ffi::NvdrsSettingValues::VER);
+    assert_eq!(b.num_setting_values, 0);
+    assert!(
+        b.setting_values
+            .iter()
+            .all(|v| v.raw.iter().all(|&x| x == 0))
+    );
+    assert_eq!(ffi::id::DRS_ENUM_AVAILABLE_SETTING_IDS, 0xF020_614A);
+    assert_eq!(ffi::id::DRS_ENUM_AVAILABLE_SETTING_VALUES, 0x2EC3_9F90);
+    assert_eq!(
+        ffi::id::interno::DRS_ENUM_AVAILABLE_SETTING_IDS,
+        0xE5DE_48E5
+    );
+}
+
+#[test]
+fn varredura_agrupa_valores_predefinidos() {
+    use crate::inventario::{ProfileScan, ScannedProfile, SettingUse};
+    let perfil = |nome: &str, pre: bool| ScannedProfile {
+        name: nome.into(),
+        is_predefined: pre,
+        apps: vec![format!("{nome}.exe")],
+    };
+    let uso = |profile: usize, predefined: Option<u32>, current: u32| SettingUse {
+        profile,
+        predefined: predefined.map(SettingValue::Dword),
+        current: SettingValue::Dword(current),
+        location: SettingLocation::Current,
+    };
+    let mut scan = ProfileScan {
+        profiles: vec![
+            perfil("a", true),
+            perfil("b", true),
+            perfil("c", true),
+            perfil("usuario", false),
+        ],
+        ..ProfileScan::default()
+    };
+    scan.by_id.insert(
+        7,
+        vec![
+            uso(0, Some(1), 1),
+            // Valor do usuário por cima do predefinido: conta o predefinido.
+            uso(1, Some(2), 9),
+            uso(2, Some(2), 2),
+            // Perfil do usuário e valor sem predefinido não contam.
+            uso(3, Some(3), 3),
+            uso(0, None, 4),
+        ],
+    );
+    let g = scan.predefined_values(7, |_| true);
+    assert_eq!(
+        g,
+        vec![
+            (SettingValue::Dword(2), vec![1, 2]),
+            (SettingValue::Dword(1), vec![0]),
+        ]
+    );
+    let so_a = scan.predefined_values(7, |p| p.name == "a");
+    assert_eq!(so_a, vec![(SettingValue::Dword(1), vec![0])]);
+    assert!(scan.predefined_values(8, |_| true).is_empty());
+}

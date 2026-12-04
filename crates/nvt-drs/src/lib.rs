@@ -10,6 +10,8 @@
 //! - [`Session::open`] cria e carrega a sessão DRS; `Drop` a destrói sem gravar.
 //! - Leituras e gravações de settings usam as entradas **internas** (sem o filtro de
 //!   settings ocultas, que dariam -160) com fallback para as públicas.
+//! - Inventário (só leitura): [`NvApi::available_setting_ids`],
+//!   [`NvApi::available_setting_values`] e [`Session::scan_profiles`].
 //! - [`exibicao`] lê refresh e VRR do monitor principal (`NvAPI_DISP_GetDisplayConfig`,
 //!   `NvAPI_Disp_GetVRRInfo`), sem APIs Win32 de modo de vídeo (funciona na sessão 0).
 //! - Só [`Session::save`] grava no disco. No 621.40 ele grava mesmo sem administrador;
@@ -24,6 +26,7 @@ mod drs;
 mod error;
 pub mod exibicao;
 pub mod ffi;
+mod inventario;
 mod snapshot;
 mod strings;
 
@@ -36,6 +39,7 @@ pub use exibicao::{
     AlvoExibicao, CaminhoExibicao, CorSaida, FaixaDinamica, FonteExibicao, FonteFalsa,
     InfoExibicao, VrrBruto, ler_exibicao_principal,
 };
+pub use inventario::{AvailableValues, ProfileScan, ScannedProfile, SettingUse};
 pub use snapshot::{
     ProfileRef, ProfileSnapshot, RestoreOp, RestorePlan, SNAPSHOT_FORMAT, SettingSnapshot,
     Snapshot, apply_restore, capture, restore_plan,

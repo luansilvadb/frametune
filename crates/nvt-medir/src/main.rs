@@ -30,6 +30,10 @@
 //! nvt-medir decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]
 //!                                    decisão conjunta (veja `promocao.rs`), com a rodada limítrofe lida
 //!                                    das subpastas da mesma execução; só ele grava em regras/
+//! nvt-medir inventario --h <arq> --csn <arq> [--csn <arq>…] [--ref <arq>] [--saida <arq>]
+//!                      [--fontes <arq>] [--pretriagem <arq>]
+//!                                    inventário das settings do driver (fase E0, só lê o
+//!                                    driver; veja `inventario.rs`) em regras/varredura-inspector.md
 //! ```
 //!
 //! `--sim` escolhe o simulador: `nvt-sim` (padrão; DX11, DX12 e Vulkan) ou
@@ -46,6 +50,7 @@ mod ambiente;
 mod auto;
 mod candidatos;
 mod estatistica;
+mod inventario;
 mod promocao;
 mod quadros;
 mod relatorio;
@@ -83,6 +88,7 @@ fn main() -> ExitCode {
         Some("checar") => auto::checar(&args[1..]),
         Some("calibrar") => auto::calibrar(&args[1..]),
         Some("decidir") => promocao::decidir(&args[1..]),
+        Some("inventario") => inventario::comando(&args[1..]),
         _ => {
             eprintln!("{}", AJUDA);
             return ExitCode::from(2);
@@ -103,7 +109,8 @@ capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [past
 auto [candidatos|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano] [--apis …] [--uteis N] [--ciclo N] [--semente N] \
 [--sem-corte] [--controle] [--sem-limitrofe] [--latencia 1|2] [--pipeline] [--base-de <rev>] | \n\
 checar [candidatos] [--sim X] [--base-de <rev>] | calibrar [--sessoes N] [--sim X] [--base-de <rev>] | \n\
-decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]";
+decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao] | \n\
+inventario --h <arq> --csn <arq> [--csn <arq> …] [--ref <arq>] [--saida <arq>] [--fontes <arq>] [--pretriagem <arq>]";
 
 /// `--sim` de um comando (padrão: `nvt-sim`).
 pub(crate) fn simulador_pedido(args: &[String]) -> Result<sim::Simulador, String> {

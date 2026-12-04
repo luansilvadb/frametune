@@ -132,7 +132,7 @@ pub enum SettingValue {
 }
 
 impl SettingValue {
-    fn from_raw(ty: u32, v: &ffi::NvdrsValue) -> Option<Self> {
+    pub(crate) fn from_raw(ty: u32, v: &ffi::NvdrsValue) -> Option<Self> {
         Some(match ty {
             ffi::NVDRS_DWORD_TYPE => Self::Dword(v.u32()),
             ffi::NVDRS_BINARY_TYPE => Self::Binary(v.binary()),
@@ -416,20 +416,39 @@ impl<'a> Session<'a> {
     /// [`SettingLocation`] ≠ `Current` (herdada). Se só a entrada pública existir, -160 é
     /// ambíguo (pode ser setting oculta); ver [`NvApi::drs_entry_points`].
     pub fn get_setting(&self, p: Profile<'_>, setting_id: u32) -> Result<Option<Setting>> {
+        let origem = if self.api.ptr(id::interno::DRS_GET_SETTING).is_some() {
+            EntryOrigin::Internal
+        } else {
+            EntryOrigin::Public
+        };
+        self.get_setting_via(p, setting_id, origem)
+    }
+
+    /// Como [`Session::get_setting`], mas só pela entrada pedida (sem fallback): compara a
+    /// interna com a pública, que recusa as settings ocultas com -160. Entrada ausente no
+    /// driver vira [`Error::FunctionUnavailable`].
+    pub fn get_setting_via(
+        &self,
+        p: Profile<'_>,
+        setting_id: u32,
+        origem: EntryOrigin,
+    ) -> Result<Option<Setting>> {
         const F: &str = "NvAPI_DRS_GetSetting";
         let mut s = ffi::NvdrsSettingV1::boxed();
-        let st = if let Some(f) = self
-            .api
-            .get::<ffi::FnGetSettingInterno>(id::interno::DRS_GET_SETTING)
-        {
-            let mut x = 0u32;
-            // SAFETY: assinatura interna (5º parâmetro de saída, como no NPI 3.0.2.1);
-            // estrutura V1 com versão preenchida.
-            unsafe { f(self.h, p.h, setting_id, &mut *s, &mut x) }
-        } else {
-            let f: ffi::FnGetSetting = self.api.resolve(id::DRS_GET_SETTING, F)?;
-            // SAFETY: estrutura V1 com versão preenchida.
-            unsafe { f(self.h, p.h, setting_id, &mut *s) }
+        let st = match origem {
+            EntryOrigin::Internal => {
+                let f: ffi::FnGetSettingInterno =
+                    self.api.resolve(id::interno::DRS_GET_SETTING, F)?;
+                let mut x = 0u32;
+                // SAFETY: assinatura interna (5º parâmetro de saída, como no NPI 3.0.2.1);
+                // estrutura V1 com versão preenchida.
+                unsafe { f(self.h, p.h, setting_id, &mut *s, &mut x) }
+            }
+            EntryOrigin::Public => {
+                let f: ffi::FnGetSetting = self.api.resolve(id::DRS_GET_SETTING, F)?;
+                // SAFETY: estrutura V1 com versão preenchida.
+                unsafe { f(self.h, p.h, setting_id, &mut *s) }
+            }
         };
         if st == ffi::NVAPI_SETTING_NOT_FOUND {
             return Ok(None);
