@@ -100,7 +100,7 @@ enum Perfil {
 }
 
 /// Uma setting DRS.
-struct Drs {
+pub(crate) struct Drs {
     id: u32,
     /// Trecho que o nome da setting no driver precisa conter. `None` = a
     /// setting não tem nome no driver; o ID vem da fonte citada no candidato.
@@ -127,13 +127,13 @@ impl Raiz {
 
 /// Um valor no registro. `{exe}` na chave vira o exe do jogo de teste do
 /// simulador (só no cenário `jogo`).
-struct Registro {
-    raiz: Raiz,
-    chave: &'static str,
-    valor: &'static str,
+pub(crate) struct Registro {
+    pub(crate) raiz: Raiz,
+    pub(crate) chave: &'static str,
+    pub(crate) valor: &'static str,
     /// Item `nome=valor;` dentro de um REG_SZ; `None` = o valor é um DWORD.
-    item: Option<&'static str>,
-    dado: u32,
+    pub(crate) item: Option<&'static str>,
+    pub(crate) dado: u32,
 }
 
 /// A regra que o candidato vira se for promovido (bloco `[[regra]]` de
@@ -231,7 +231,11 @@ pub struct Candidato {
 }
 
 /// Candidato só de DRS no perfil base, cenário `livre`, todas as APIs.
-const fn drs(nome: &'static str, descricao: &'static str, drs: &'static [Drs]) -> Candidato {
+pub(crate) const fn drs(
+    nome: &'static str,
+    descricao: &'static str,
+    drs: &'static [Drs],
+) -> Candidato {
     Candidato {
         nome,
         descricao,
@@ -258,12 +262,51 @@ const fn arquivado(nome: &'static str, descricao: &'static str, d: &'static [Drs
     }
 }
 
-const fn fixo(id: u32, nome_contem: Option<&'static str>, valor: u32) -> Drs {
+pub(crate) const fn fixo(id: u32, nome_contem: Option<&'static str>, valor: u32) -> Drs {
     Drs {
         id,
         nome_contem,
         valor: Valor::Fixo(valor),
         perfil: Perfil::Base,
+    }
+}
+
+/// Ajustes dos construtores, para os lotes da varredura (`varredura.rs`), que não
+/// enxergam os campos privados.
+impl Candidato {
+    /// Só nestas APIs do simulador.
+    pub(crate) const fn nas_apis(self, apis: &'static [&'static str]) -> Self {
+        Candidato { apis, ..self }
+    }
+
+    /// Fora do `auto` padrão: roda só pelo nome (ou pelo nome do lote).
+    pub(crate) const fn por_pedido(self) -> Self {
+        Candidato {
+            so_pedido: true,
+            ..self
+        }
+    }
+
+    /// Cenário `jogo` (perfil de teste e exe de jogo do simulador).
+    pub(crate) const fn no_jogo(self) -> Self {
+        Candidato {
+            cenario: Cenario::Jogo,
+            ..self
+        }
+    }
+
+    /// Mexe em energia ou clock (F7/W5): na forma global, a promoção vira consulta.
+    pub(crate) const fn de_energia(self) -> Self {
+        Candidato {
+            energia: true,
+            ..self
+        }
+    }
+
+    /// Valores do registro do Windows que o candidato grava direto (original em
+    /// `originais.json`; não passa pela lista permitida do FrameTune).
+    pub(crate) const fn com_registro(self, registro: &'static [Registro]) -> Self {
+        Candidato { registro, ..self }
     }
 }
 
@@ -276,7 +319,7 @@ const fn padrao(id: u32, nome_contem: Option<&'static str>) -> Drs {
     }
 }
 
-const fn no_teste(d: Drs) -> Drs {
+pub(crate) const fn no_teste(d: Drs) -> Drs {
     Drs {
         perfil: Perfil::Teste,
         ..d
@@ -561,12 +604,13 @@ const CANDIDATOS: &[Candidato] = &[
 ];
 
 pub fn candidato(nome: &str) -> Option<&'static Candidato> {
-    CANDIDATOS.iter().find(|c| c.nome == nome)
+    todos().find(|c| c.nome == nome)
 }
 
-/// Todos os candidatos (o inventário da fase E0 lê os IDs DRS de cada um).
-pub(crate) fn todos() -> &'static [Candidato] {
-    CANDIDATOS
+/// Todos os candidatos: os deste arquivo e os dos lotes da varredura
+/// (`varredura.rs`), nessa ordem. O inventário da fase E0 lê os IDs DRS de cada um.
+pub(crate) fn todos() -> impl Iterator<Item = &'static Candidato> {
+    CANDIDATOS.iter().chain(crate::varredura::candidatos())
 }
 
 impl Candidato {
@@ -588,8 +632,7 @@ impl Candidato {
 
 /// Candidatos do `auto`: sem os só-pedidos e, sem `tudo`, sem os arquivados.
 pub fn nomes_auto(tudo: bool) -> Vec<&'static str> {
-    CANDIDATOS
-        .iter()
+    todos()
         .filter(|c| !c.so_pedido && (tudo || !c.arquivado))
         .map(|c| c.nome)
         .collect()
@@ -613,7 +656,7 @@ pub fn rejulga(nome: &str) -> Option<&'static str> {
 }
 
 pub fn nomes() -> Vec<&'static str> {
-    CANDIDATOS.iter().map(|c| c.nome).collect()
+    todos().map(|c| c.nome).collect()
 }
 
 /// Valor antes do kit.
@@ -893,7 +936,7 @@ fn voltar_registro(o: &OriginalReg) -> Result<(), String> {
 pub fn conferir(sim: Simulador) -> Result<(), String> {
     let api = NvApi::load().map_err(texto)?;
     let s = Session::open(&api).map_err(texto)?;
-    for c in CANDIDATOS {
+    for c in todos() {
         println!(
             "{} [{}{}] — {}",
             c.nome,
@@ -1231,19 +1274,15 @@ mod testes {
         let mut n = nomes();
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), CANDIDATOS.len());
-        for c in CANDIDATOS {
+        assert_eq!(n.len(), todos().count());
+        for c in todos() {
             // Rejulgamento não vira regra nova; candidato novo do auto padrão
             // precisa saber que regra vira.
             assert!(!(c.rejulga.is_some() && c.regra.is_some()), "{}", c.nome);
             if !c.arquivado && !c.so_pedido && c.rejulga.is_none() {
                 assert!(c.regra.is_some(), "{} sem regra", c.nome);
             }
-            assert!(
-                CANDIDATOS
-                    .iter()
-                    .any(|x| x.nome == c.nome && !c.cenario.apis().is_empty())
-            );
+            assert!(todos().any(|x| x.nome == c.nome && !c.cenario.apis().is_empty()));
         }
     }
 
@@ -1353,7 +1392,7 @@ mod testes {
             .flat_map(|t| cat[t].as_array().unwrap())
             .filter_map(|s| s["nome"].as_str())
             .collect();
-        for c in CANDIDATOS {
+        for c in todos() {
             let Some(m) = c.regra else { continue };
             for (k, _) in m.aplicar {
                 let nova = m.setting.is_some_and(|s| s.nome == *k);
@@ -1384,7 +1423,7 @@ mod testes {
             assert!(!nomes_auto(true).contains(&nome));
         }
         // Todo composto é do tipo Regras, e só eles.
-        for c in CANDIDATOS {
+        for c in todos() {
             assert_eq!(
                 eh_composto(c.nome),
                 matches!(c.tipo, Tipo::Regras(_)),

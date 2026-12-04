@@ -5,11 +5,14 @@
 //! nvt-medir inventario --h <NvApiDriverSettings.h> --csn <CustomSettingNames.xml>
 //!                      [--csn <arq>…] [--ref <Reference.xml>] [--saida <arq.md>]
 //!                      [--fontes <fontes.md>] [--pretriagem <pretriagem.csv>]
+//!                      [--usos <arq.csv>]
 //! ```
 //!
 //! **Só lê o driver** (NVAPI: `EnumAvailableSettingIds`, `EnumAvailableSettingValues`,
 //! `GetSettingNameFromId`, `EnumProfiles`/`EnumSettings`); não grava nada no driver nem no
-//! registro do Windows, e o único arquivo escrito é o registro (`--saida`).
+//! registro do Windows, e o único arquivo escrito é o registro (`--saida`) ou, com
+//! `--usos <arq.csv>`, só a lista dos perfis predefinidos que usam cada valor (evidência do
+//! F13 na triagem E1; o registro não é regerado).
 //!
 //! - Universo = união das listas (`.h` e cada `CustomSettingNames.xml`) + **ocultas**: IDs
 //!   que o driver conhece (pela enumeração de IDs ou por valor predefinido num perfil
@@ -33,8 +36,11 @@ use nvt_drs::{EntryOrigin, NvApi, Session, SettingValue};
 
 use crate::candidatos;
 use crate::opcao;
+use crate::varredura::{self, MAXIMO_POR_LOTE};
 
 const SAIDA_PADRAO: &str = "regras/varredura-inspector.md";
+/// Lotes da varredura (E2), citados no cabeçalho.
+const VARREDURA_RS: &str = "crates/nvt-medir/src/varredura.rs";
 const FONTES_PADRAO: &str = "local/inspector/fontes.md";
 const PRETRIAGEM_PADRAO: &str = "local/inspector/pretriagem.csv";
 const BASE_TOML: &str = "regras/base.toml";
@@ -802,6 +808,8 @@ enum Resposta {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Perfil {
+    /// Nome do perfil no driver (só para a evidência do `--usos`).
+    nome: String,
     predefinido: bool,
     /// Índice em `jogos` quando o perfil tem o exe de um jogo competitivo.
     jogo: Option<usize>,
@@ -938,6 +946,7 @@ fn ler_driver(
         .profiles
         .iter()
         .map(|p| Perfil {
+            nome: p.name.clone(),
             predefinido: p.is_predefined,
             jogo: jogos
                 .iter()
@@ -1541,7 +1550,7 @@ fn render(
 
     let _ = writeln!(
         w,
-        "# Varredura do NVIDIA Profile Inspector (inventário E0)\n"
+        "# Varredura do NVIDIA Profile Inspector (inventário E0 e triagem E1)\n"
     );
     let _ = writeln!(
         w,
@@ -1719,6 +1728,43 @@ fn render(
         soma(&provaveis, |l| l.pares),
         soma(&provaveis, |l| l.pares_prioritarios)
     );
+    let pendentes = desfechos
+        .iter()
+        .filter(|d_| d_.starts_with("pendente"))
+        .count();
+    let lotes_drs: Vec<&varredura::Lote> = varredura::LOTES
+        .iter()
+        .filter(|l| l.candidatos.iter().any(|c| !c.settings_drs().is_empty()))
+        .collect();
+    let pares_lotes: usize = lotes_drs.iter().map(|l| l.candidatos.len()).sum();
+    let _ = writeln!(
+        w,
+        "| Pendentes (`pendente (lote N)`; pares = candidatos nos lotes de `{VARREDURA_RS}`) | {pendentes} | {pares_lotes} | {pares_lotes} |"
+    );
+
+    let _ = writeln!(w, "\n### Lotes (E2)\n");
+    let _ = writeln!(
+        w,
+        "Até {MAXIMO_POR_LOTE} candidatos por lote, um valor por candidato, na ordem do §7.E2; rodam pelo \
+         nome (`nvt-medir checar lote-N --sim bevy`, `nvt-medir auto lote-N --sim bevy`) e ficam fora do \
+         `auto` padrão. Nome dos candidatos DRS: `drs-<id>-<valor>` (`-jogo` no perfil de teste).\n"
+    );
+    let _ = writeln!(w, "| Lote | Tema | Candidatos |");
+    let _ = writeln!(w, "|---|---|---|");
+    for l in varredura::LOTES {
+        let nomes: Vec<String> = l
+            .candidatos
+            .iter()
+            .map(|c| format!("`{}`", c.nome))
+            .collect();
+        let _ = writeln!(
+            w,
+            "| `{}` | {} | {} |",
+            l.nome,
+            cel(l.tema),
+            nomes.join(", ")
+        );
+    }
 
     let _ = writeln!(w, "\n## Filtros e regras mecânicas\n");
     let _ = writeln!(
@@ -1766,12 +1812,32 @@ fn render(
         "- **F0** (trava, mecânico): nenhuma prova → `descartada: F0`.\n\
          - **F1** (trava, mecânico): existe, mas nenhum valor citável → `descartada: F1`.\n\
          - **F2–F9**: da pré-triagem (`pretriagem.csv`, só fontes) como `triagem: provável Fn`, \
-         a confirmar na triagem manual (E1). F3 não descarta nada: o AtlasOS não aplica setting \
-         do driver (`local/inspector/atlas-nvidia.md`). F7 não descarta: medir só por jogo.\n\
+         confirmadas ou corrigidas na triagem manual (E1). F3 não descarta nada: o AtlasOS não \
+         aplica setting do driver (`local/inspector/atlas-nvidia.md`). F7 não descarta: medir só \
+         por jogo (perfil de teste, cenário `jogo`, lote próprio).\n\
          - **F10** (mecânico): setting gravada por regra ativa (`{BASE_TOML}` + `{CATALOGO_TOML}`) \
          ou candidato medido em seção do \"{CICLO}\" de `{CANDIDATOS_DRS}` → `já medida`.\n\
          - **F11**: candidato arquivado em `candidatos.rs` (anterior ao ciclo) não conta como \
-         medido: só nota na referência; a linha volta a lote se passar F0–F9.\n\
+         medido: só nota na referência; a linha volta a lote se passar F0–F9 (e F12–F13).\n\
+         - **F12 — sem mecanismo plausível** sobre frametime, latência ou FPS em D3D11/D3D12/Vulkan \
+         nos simuladores (identificação de app, telemetria, Optimus/notebook, HDR/cor, áudio, \
+         overlays, flags de correção visual, recurso que a base já fixa ou que os simuladores não \
+         usam) → `descartada: F12`, só com justificativa concreta na referência; na dúvida, a \
+         linha **não** é descartada.\n\
+         - **F13 — correção de compatibilidade específica de aplicativo**: valor oculto que só \
+         aparece em perfis de poucos jogos ou apps para contornar defeito de um motor, sem efeito \
+         de desempenho esperado em outros; aplicar no global arrisca a compatibilidade (restrição \
+         dura) → `descartada: F13`, com a evidência (valor, contagem e perfis, lidos por \
+         `nvt-medir inventario … --usos <arq.csv>`). Regra da E1: oculta sem nome nem semântica com \
+         todo valor em até 3 perfis predefinidos; settings com nome de contorno (WAR, hack, \
+         validação, emulação, desligar recurso) só em perfis de um título ou motor; valores só em \
+         apps que não são jogos ou em benchmarks. Jogo competitivo que já tem o valor no próprio \
+         perfil não ganha nada com uma regra por jogo; no global, só o risco.\n\
+         - **E1** (`E1: …` na referência): toda linha `triagem: …` vira `descartada: F<n>`, \
+         `já medida` ou `pendente (lote N)`. Ocultas são tratadas como as documentadas. Valores \
+         por ID: só os citados por fonte, fora do padrão do driver e da base, no máximo \
+         {VALORES_POR_ID}, priorizando o mais usado em perfis de jogos e o que a fonte associa a \
+         desempenho ou latência; energia/clock só na forma por jogo (F7).\n\
          - Linhas sem filtro: `triagem: candidata (lote sugerido, interesse)` da pré-triagem, ou \
          `triagem: sem pré-triagem` (ID só do driver).\n\
          - **Mescla ao regerar**: linhas com desfecho `triagem: …` ou referência `mecânico: …` \
@@ -1798,6 +1864,46 @@ fn render(
                     let _ = writeln!(w, "{linha}");
                 }
             }
+        }
+    }
+    o
+}
+
+// ───────────────────────────────────────────────────────────────── usos (evidência do F13)
+
+/// Campo de CSV entre aspas (aspas internas dobradas).
+fn campo_csv(s: &str) -> String {
+    format!("\"{}\"", limpa(s).replace('"', "\"\""))
+}
+
+/// `--usos`: por ID e valor **predefinido pela NVIDIA**, os perfis predefinidos que o usam
+/// (contagem, jogos competitivos e nomes dos perfis). É a evidência do F13 (correção de
+/// compatibilidade de poucos jogos) na triagem E1; o registro não muda.
+fn usos_csv(d: &Driver) -> String {
+    let mut o = String::from(
+        "id,valor,perfis,jogos,nomes
+",
+    );
+    for &id in d.usos.keys() {
+        let mut por: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (u, v) in d.usos_predefinidos(id) {
+            por.entry(v.to_string()).or_default().push(u.perfil);
+        }
+        for (v, ps) in por {
+            let jogos: BTreeSet<&str> = ps
+                .iter()
+                .filter_map(|&p| d.perfis[p].jogo.map(|j| d.jogos[j].as_str()))
+                .collect();
+            let mut nomes: Vec<&str> = ps.iter().map(|&p| d.perfis[p].nome.as_str()).collect();
+            nomes.sort_unstable();
+            let _ = writeln!(
+                o,
+                "0x{id:08X},{},{},{},{}",
+                campo_csv(&v),
+                ps.len(),
+                campo_csv(&jogos.into_iter().collect::<Vec<_>>().join("; ")),
+                campo_csv(&nomes.join("; "))
+            );
         }
     }
     o
@@ -1936,6 +2042,12 @@ pub fn comando(args: &[String]) -> Result<(), String> {
             "controle negativo 0x{c:08X} respondeu ({}): as provas não são confiáveis",
             p.join(", ")
         ));
+    }
+    if let Some(arq) = opcao(args, "--usos") {
+        // Só a evidência dos perfis: o registro não é regerado.
+        std::fs::write(&arq, usos_csv(&d)).map_err(|er| format!("{arq}: {er}"))?;
+        println!("{arq}: usos predefinidos de {} IDs", d.usos.len());
+        return Ok(());
     }
     let linhas = montar(&e, &d);
     let anteriores_ = match std::fs::read_to_string(&saida) {

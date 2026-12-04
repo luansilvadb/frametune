@@ -51,6 +51,9 @@
 //! encerrado) sai da execução e fica em `instaveis.txt`; base que falha
 //! aborta.
 //!
+//! **Lotes da varredura** (fase E, `varredura.rs`). `auto lote-3 …` (ou `checar
+//! lote-3 …`) vale pelos candidatos do lote; eles ficam fora do padrão.
+//!
 //! **Padrão.** Sem nomes, o `auto` mede os candidatos novos, os rejulgamentos
 //! das regras atuais e a regressão. Os já decididos nesta cena ficam de fora
 //! (`decisoes.json` do `nvt-sim`, `decisoes-bevy.json` do Bevy e
@@ -72,7 +75,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::ambiente::{Base, interrupcao};
-use crate::candidatos::{self, Cenario};
+use crate::candidatos::{self, Candidato, Cenario};
 use crate::estatistica::{ALFA_CONFIRMA, ALFA_DANO, ALFA_DESCOBERTA, ainda_pode};
 use crate::quadros::{self, Trava};
 use crate::relatorio::{
@@ -80,7 +83,7 @@ use crate::relatorio::{
     LIMITROFE_CONFIRMACAO, METRICAS, SESSOES_LIMITROFE, Sessao,
 };
 use crate::sim::Simulador;
-use crate::{PASTA, opcao, presentmon};
+use crate::{PASTA, opcao, presentmon, varredura};
 
 /// Versão da cena do `nvt-sim`: execuções com cenas diferentes não se
 /// comparam.
@@ -1425,18 +1428,29 @@ fn pedidos(args: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Candidatos pelo nome, só de cenários que o simulador tem.
+/// Candidatos pelo nome, só de cenários que o simulador tem. O nome de um lote da
+/// varredura (`lote-1`…`lote-7`, `lote-w1`; `varredura.rs`) vale pelos candidatos dele.
 fn por_nome(pedidos: &[String], sim: Simulador) -> Result<Vec<&'static str>, String> {
     let mut v = Vec::new();
     for p in pedidos {
-        let c = candidatos::candidato(p).ok_or_else(|| format!("candidato desconhecido “{p}”"))?;
-        if !sim.cenarios().contains(&c.cenario) {
-            return Err(format!(
-                "“{p}” é do cenário {}, que só o nvt-sim tem",
-                c.cenario.nome()
-            ));
+        let lista: Vec<&'static Candidato> = match varredura::lote_por_nome(p) {
+            Some(l) => l.iter().collect(),
+            None => vec![
+                candidatos::candidato(p).ok_or_else(|| format!("candidato desconhecido “{p}”"))?,
+            ],
+        };
+        for c in lista {
+            if !sim.cenarios().contains(&c.cenario) {
+                return Err(format!(
+                    "“{}” é do cenário {}, que só o nvt-sim tem",
+                    c.nome,
+                    c.cenario.nome()
+                ));
+            }
+            if !v.contains(&c.nome) {
+                v.push(c.nome);
+            }
         }
-        v.push(c.nome);
     }
     Ok(v)
 }
@@ -1987,6 +2001,42 @@ mod testes {
         // Legado pedido pelo nome: erro.
         assert!(por_nome(&["owg-on".into()], Simulador::Bevy).is_err());
         assert!(por_nome(&["owg-on".into()], Simulador::NvtSim).is_ok());
+    }
+
+    #[test]
+    fn lote_da_varredura_pelo_nome() {
+        // O nome do lote vale pelos candidatos dele, na ordem, sem repetir.
+        let l = por_nome(&["lote-2".into(), "drs-20d690f8-0".into()], Simulador::Bevy).unwrap();
+        let esperado: Vec<&str> = varredura::lote_por_nome("lote-2")
+            .unwrap()
+            .iter()
+            .map(|c| c.nome)
+            .collect();
+        assert_eq!(l, esperado);
+        // Lote só de Vulkan: no Bevy, a base do DX12 (regressão) e os candidatos no Vulkan.
+        let e = estratos(&l, &o_bevy().apis);
+        let r: Vec<(String, usize)> = e.iter().map(|x| (x.rotulo(), x.candidatos.len())).collect();
+        assert_eq!(
+            r,
+            [("livre/dx12".to_owned(), 0), ("livre/vulkan".to_owned(), 5)]
+        );
+        // Lote por jogo (F7): os estratos `jogo` do Bevy.
+        let l = por_nome(&["LOTE_3".into()], Simulador::Bevy).unwrap();
+        let e = estratos(&l, &o_bevy().apis);
+        let r: Vec<(String, usize)> = e.iter().map(|x| (x.rotulo(), x.candidatos.len())).collect();
+        assert_eq!(
+            r,
+            [
+                ("livre/dx12".to_owned(), 0),
+                ("livre/vulkan".to_owned(), 0),
+                ("jogo/dx12".to_owned(), 2),
+                ("jogo/vulkan".to_owned(), 2),
+            ]
+        );
+        // Lote do Windows: global, cenário `livre`.
+        let l = por_nome(&["lote-w1".into()], Simulador::NvtSim).unwrap();
+        assert_eq!(l, ["win32ps-16", "win32ps-28"]);
+        assert!(por_nome(&["lote-99".into()], Simulador::Bevy).is_err());
     }
 
     #[test]

@@ -18,12 +18,12 @@
 //!                                    e deixar, ou aplicar e desfazer conferindo o snapshot
 //! nvt-medir capturar [rotulo]        uma sessão com o PresentMon (rótulo padrão: o candidato ligado ou "base")
 //! nvt-medir relatorio [pasta]        métricas por sessão e comparação com "base"
-//! nvt-medir auto [candidatos|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano]
+//! nvt-medir auto [candidatos|lote-N|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano]
 //!                [--apis …] [--uteis 12] [--ciclo 6] [--semente N] [--sem-corte] [--controle]
 //!                [--sem-limitrofe] [--latencia 1|2] [--pipeline] [--base-de <rev>]
 //!                                    tudo sozinho com um simulador (veja `auto.rs`), com a rodada
 //!                                    limítrofe 8×8 agendada sozinha; nunca grava em regras/
-//! nvt-medir checar [candidatos] [--sim X] [--latencia 1|2] [--pipeline] [--base-de <rev>]
+//! nvt-medir checar [candidatos|lote-N] [--sim X] [--latencia 1|2] [--pipeline] [--base-de <rev>]
 //!                                    uma sessão curta de cada candidato: cada ajuste pegou? a trava passa?
 //! nvt-medir calibrar [--sessoes 8] [--sim X] [--base-de <rev>]
 //!                                    variação entre bases curtas, por API
@@ -31,9 +31,10 @@
 //!                                    decisão conjunta (veja `promocao.rs`), com a rodada limítrofe lida
 //!                                    das subpastas da mesma execução; só ele grava em regras/
 //! nvt-medir inventario --h <arq> --csn <arq> [--csn <arq>…] [--ref <arq>] [--saida <arq>]
-//!                      [--fontes <arq>] [--pretriagem <arq>]
+//!                      [--fontes <arq>] [--pretriagem <arq>] [--usos <arq.csv>]
 //!                                    inventário das settings do driver (fase E0, só lê o
-//!                                    driver; veja `inventario.rs`) em regras/varredura-inspector.md
+//!                                    driver; veja `inventario.rs`) em regras/varredura-inspector.md;
+//!                                    `--usos`: só os perfis que usam cada valor (evidência do F13)
 //! ```
 //!
 //! `--sim` escolhe o simulador: `nvt-sim` (padrão; DX11, DX12 e Vulkan) ou
@@ -55,6 +56,7 @@ mod promocao;
 mod quadros;
 mod relatorio;
 mod sim;
+mod varredura;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -106,11 +108,11 @@ fn main() -> ExitCode {
 const AJUDA: &str = "uso: nvt-medir conferir [--sim X] | ligar <candidato> [--sim X] | voltar | estado | \
 ambiente plano|aplicar|ida-e-volta [--de <rev>] [--sim X] | \n\
 capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \n\
-auto [candidatos|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano] [--apis …] [--uteis N] [--ciclo N] [--semente N] \
+auto [candidatos|lote-N|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano] [--apis …] [--uteis N] [--ciclo N] [--semente N] \
 [--sem-corte] [--controle] [--sem-limitrofe] [--latencia 1|2] [--pipeline] [--base-de <rev>] | \n\
-checar [candidatos] [--sim X] [--base-de <rev>] | calibrar [--sessoes N] [--sim X] [--base-de <rev>] | \n\
+checar [candidatos|lote-N] [--sim X] [--base-de <rev>] | calibrar [--sessoes N] [--sim X] [--base-de <rev>] | \n\
 decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao] | \n\
-inventario --h <arq> --csn <arq> [--csn <arq> …] [--ref <arq>] [--saida <arq>] [--fontes <arq>] [--pretriagem <arq>]";
+inventario --h <arq> --csn <arq> [--csn <arq> …] [--ref <arq>] [--saida <arq>] [--fontes <arq>] [--pretriagem <arq>] [--usos <arq.csv>]";
 
 /// `--sim` de um comando (padrão: `nvt-sim`).
 pub(crate) fn simulador_pedido(args: &[String]) -> Result<sim::Simulador, String> {

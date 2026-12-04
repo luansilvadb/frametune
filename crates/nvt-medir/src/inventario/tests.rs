@@ -310,14 +310,17 @@ fn driver() -> Driver {
         nomes_perfis: BTreeMap::new(),
         perfis: vec![
             Perfil {
+                nome: "Counter-Strike 2".into(),
                 predefinido: true,
                 jogo: Some(0),
             },
             Perfil {
+                nome: "Jogo A".into(),
                 predefinido: true,
                 jogo: None,
             },
             Perfil {
+                nome: "Jogo B".into(),
                 predefinido: true,
                 jogo: None,
             },
@@ -620,4 +623,20 @@ fn valores_exibidos() {
     );
     assert_eq!(literal_c("0x00000001U"), Some(1));
     assert_eq!(literal_c("-1"), Some(u32::MAX));
+}
+
+#[test]
+fn usos_listam_os_perfis_de_cada_valor() {
+    let csv = usos_csv(&driver());
+    let linhas: Vec<&str> = csv.lines().collect();
+    assert_eq!(linhas[0], "id,valor,perfis,jogos,nomes");
+    // Só valores predefinidos pela NVIDIA: o uso sem `predefinido` (0x0000BBBB) não entra.
+    assert_eq!(
+        &linhas[1..],
+        [
+            "0x00031DFE,\"0x00000007\",2,\"Counter-Strike 2\",\"Counter-Strike 2; Jogo A\"",
+            "0x00031DFE,\"0x00000009\",1,\"\",\"Jogo B\"",
+        ]
+    );
+    assert_eq!(campo_csv("a\"b"), "\"a\"\"b\"");
 }
