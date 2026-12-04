@@ -1429,7 +1429,8 @@ fn pedidos(args: &[String]) -> Vec<String> {
 }
 
 /// Candidatos pelo nome, só de cenários que o simulador tem. O nome de um lote da
-/// varredura (`lote-1`…`lote-8`, `lote-r`, `lote-w1`; `varredura.rs`) vale pelos candidatos dele.
+/// varredura (`lote-1`…`lote-8`, `lote-r`, `lote-r2`, `lote-w1`; `varredura.rs`) vale
+/// pelos candidatos dele.
 fn por_nome(pedidos: &[String], sim: Simulador) -> Result<Vec<&'static str>, String> {
     let mut v = Vec::new();
     for p in pedidos {

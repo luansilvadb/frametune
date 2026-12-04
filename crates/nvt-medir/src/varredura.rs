@@ -7,8 +7,9 @@
 //!   no mesmo lote). Ordem do plano: (1) fila, apresentação e threads; (2) energia e clock
 //!   por jogo (F7, lote próprio, cenário `jogo`, perfil de teste); (3) shader e compilação;
 //!   (4) filtragem, texturas e LOD; (5) ocultas com valor em perfis predefinidos de jogos
-//!   competitivos; (6) resto. Depois da auditoria da triagem (`lote-8`) e da política de
-//!   fonte do `Reference.xml` (`lote-r`), lotes extras na mesma forma.
+//!   competitivos; (6) resto. Depois da auditoria da triagem (`lote-8`), da política de
+//!   fonte do `Reference.xml` (`lote-r`) e da retriagem dos valores nomeados dele
+//!   (`lote-r2`), lotes extras na mesma forma.
 //! - Nome `drs-<id>-<valor>` (hex minúsculo; `-jogo` no cenário `jogo`). Exceção: o
 //!   candidato **combinado** grava chave e parâmetro juntos (IDs vizinhos com os mesmos
 //!   perfis, auditoria E1, achado 4) e se chama `drs-<id1>-<id2>`, com o valor de cada um
@@ -463,6 +464,80 @@ pub(crate) const LOTE_R: &[Candidato] = &[
     .nas_apis(&["dx11"]),
 ];
 
+// ── Lote R2 — retriagem dos valores nomeados do Reference.xml ──────────────────────────
+// Retriagem (`local/varredura/retriagem-ref.md`) das linhas que a política de fonte não
+// tinha revisto (F12, F13 e IDs já em lote). Mesma fonte do lote R (`Reference.xml`,
+// `v3.0.2.3`). Todas ocultas sem nome no driver (`nome_contem = None`): a prova de
+// existência são os perfis predefinidos, e a NVAPI pública responde -160. Nenhuma mexe em
+// energia, clock, sync ou limitador.
+pub(crate) const LOTE_R2: &[Candidato] = &[
+    // OpenGL - Vulkan Present and Swapchain Behavior (oculta; prova: perfis predefinidos
+    // 4): WDDM_ZCFLIP_ENABLE = 0x2, "Force enable of zero-copy flip for WDDM" (padrão AUTO,
+    // o driver decide). Age no present do Bevy Vulkan (tela cheia exclusiva, Immediate).
+    lote(
+        "drs-208845ac-2",
+        "Vulkan Present and Swapchain Behavior: WDDM_ZCFLIP_ENABLE (perfil global; só Vulkan)",
+        &[fixo(0x2088_45AC, None, 0x2)],
+    )
+    .nas_apis(&["vulkan"]),
+    // Constant Folding - GPU Vertex Shaders (oculta; prova: perfis predefinidos 1):
+    // ENABLED_ALWAYS = 0x2, "Enable CFGPU always". Par de vértices do `drs-0092d8b9-2`
+    // (pixel shaders, lote 4).
+    lote(
+        "drs-0092d8ba-2",
+        "Constant Folding - GPU Vertex Shaders: ENABLED_ALWAYS (perfil global; D3D)",
+        &[fixo(0x0092_D8BA, None, 0x2)],
+    )
+    .nas_apis(&["dx11", "dx12"]),
+    // OpenGL - Shader Constant Folding Control (oculta; prova: perfis predefinidos 3):
+    // FRAGMENT = 0x2, "Enable for fragment shaders". Constant folding no Vulkan, inédito no
+    // ciclo (o 0x0092D8B9 é só D3D).
+    lote(
+        "drs-20c0def0-2",
+        "Shader Constant Folding Control: FRAGMENT (perfil global; só Vulkan)",
+        &[fixo(0x20C0_DEF0, None, 0x2)],
+    )
+    .nas_apis(&["vulkan"]),
+    // PS Async Shader Scheduler Flags (oculta; prova: perfis predefinidos 11):
+    // DISABLE_OPTIMIZED_SHADER_RECOMPILE = 0x1000, "Recompile multiple optimized versions
+    // of shaders" desligado. O extremo do 0x400 (lote 8), que só limita a uma thread; terceiro
+    // valor do ID (0x800 no lote 4).
+    lote(
+        "drs-00313536-1000",
+        "PS Async Shader Scheduler Flags: DISABLE_OPTIMIZED_SHADER_RECOMPILE (perfil global; D3D)",
+        &[fixo(0x0031_3536, None, 0x1000)],
+    )
+    .nas_apis(&["dx11", "dx12"]),
+    // Experimental - Deferred Barrier Execution (oculta; prova: perfis predefinidos 7):
+    // DEFER_ALL = 0x8, "Defer barriers until needed by next draw/dispatch/copy", o modo base
+    // sem o NO_WFI_REMOVAL do 0x20020 (lote 6). O wgpu emite `ResourceBarrier` entre os passes.
+    lote(
+        "drs-0049c741-8",
+        "Deferred Barrier Execution: DEFER_ALL (perfil global; só DX12)",
+        &[fixo(0x0049_C741, None, 0x8)],
+    )
+    .nas_apis(&["dx12"]),
+    // Experimental - Root Table Promotion Timing (oculta; prova: perfis predefinidos 1):
+    // CBV_GRAPHICS = 0x1, "Promote CBV descriptors from descriptor tables to the root table
+    // for graphics". O wgpu 30 serializa root signature 1.0, em que o driver não promove.
+    lote(
+        "drs-00132a94-1",
+        "Root Table Promotion Timing: CBV_GRAPHICS (perfil global; só DX12)",
+        &[fixo(0x0013_2A94, None, 0x1)],
+    )
+    .nas_apis(&["dx12"]),
+    // Experimental - Heap Compression Support (oculta; prova: perfis predefinidos 1):
+    // COMPRESS_ON_ADDITIONAL_MAPPING = 0x1, "Compress as and when resources are placed
+    // inside heap depending on CBC Heuristic". O wgpu 30 cria texturas e render targets como
+    // placed resources.
+    lote(
+        "drs-00acfcc0-1",
+        "Heap Compression Support: COMPRESS_ON_ADDITIONAL_MAPPING (perfil global; só DX12)",
+        &[fixo(0x00AC_FCC0, None, 0x1)],
+    )
+    .nas_apis(&["dx12"]),
+];
+
 /// `Win32PrioritySeparation` (quantum e impulso do primeiro plano), DWORD em HKLM.
 const PRIORITY_CONTROL: &str = r"SYSTEM\CurrentControlSet\Control\PriorityControl";
 
@@ -546,30 +621,36 @@ pub(crate) const LOTES: &[Lote] = &[
         nome: "lote-5",
         tema: "(4) filtragem e LOD, (5) ocultas de jogos competitivos",
         candidatos: LOTE_5,
-        medido: false,
+        medido: true,
     },
     Lote {
         nome: "lote-6",
         tema: "(5) ocultas de jogos competitivos e (6) resto",
         candidatos: LOTE_6,
-        medido: false,
+        medido: true,
     },
     Lote {
         nome: "lote-7",
         tema: "(6) resto",
         candidatos: LOTE_7,
-        medido: false,
+        medido: true,
     },
     Lote {
         nome: "lote-8",
         tema: "auditoria da triagem E1: shader, ocultas combinadas, ring buffer do DX11 e bind de CBV do DX12",
         candidatos: LOTE_8,
-        medido: false,
+        medido: true,
     },
     Lote {
         nome: "lote-r",
         tema: "valores nomeados do `Reference.xml` (política de fonte): Silk, shader cache, fila e present do DX11",
         candidatos: LOTE_R,
+        medido: false,
+    },
+    Lote {
+        nome: "lote-r2",
+        tema: "retriagem dos valores nomeados do `Reference.xml`: present do Vulkan, shader, barreiras e memória do DX12",
+        candidatos: LOTE_R2,
         medido: false,
     },
     Lote {
@@ -583,7 +664,7 @@ pub(crate) const LOTES: &[Lote] = &[
 /// Maior número de candidatos num lote (PRD §7.E2).
 pub(crate) const MAXIMO_POR_LOTE: usize = 8;
 
-/// Candidatos de um lote pelo nome (`lote-3`, `LOTE_3`, `lote-r`, `lote-w1`…).
+/// Candidatos de um lote pelo nome (`lote-3`, `LOTE_3`, `lote-r`, `lote-r2`, `lote-w1`…).
 pub(crate) fn lote_por_nome(nome: &str) -> Option<&'static [Candidato]> {
     let n = nome.to_ascii_lowercase().replace('_', "-");
     LOTES.iter().find(|l| l.nome == n).map(|l| l.candidatos)

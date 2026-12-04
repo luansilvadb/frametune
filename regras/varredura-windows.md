@@ -108,7 +108,7 @@ também eliminam o ajuste aparecem entre parênteses.
 | Desfecho | Linhas |
 |---|---|
 | já medido (W8, fase D) | 2 |
-| pendente (lote W1) | 2 |
+| pendente (lote W1) — não medido neste ciclo | 2 |
 | consultar | 0 |
 | não alcançado (W3) | 16 |
 | descartado: W0 | 21 |
@@ -161,7 +161,7 @@ nas linhas 19, 20, 30, 44, 45, 64, 73, 85 e 86.
 - **Fase D:** a linha 22 deixou de ser `pendente` e virou `já medido`; as
   linhas 1 e 11 confirmam `não alcançado` (`game-mode-off`, `owg-on`).
 
-**Lote W1 (pendente).** `win32ps-16` e `win32ps-28`, HKLM
+**Lote W1 (pendente: não medido neste ciclo).** `win32ps-16` e `win32ps-28`, HKLM
 `SYSTEM\CurrentControlSet\Control\PriorityControl` → `Win32PrioritySeparation`
 (DWORD, global, cenário `livre`, com o simulador em primeiro plano; valor atual
 0x26). A chave não está em `CHAVES_PERMITIDAS`: uma promoção passaria pelo E5.
@@ -176,7 +176,26 @@ a passada que fechar o lote W1 os reconsidera.
 
 **Convergência.** A varredura converge quando o lote W1 estiver decidido
 (linhas 55 e 56 com desfecho final) e uma passada nova pelas fontes não achar
-ajuste alcançável. Em 04/12 ela **não convergiu**: há 2 linhas pendentes.
+ajuste alcançável. Em 04/12 ela **não convergiu**: há 2 linhas pendentes. O
+ciclo fechou antes do lote W1, a pedido do usuário, com a medição parada no
+lote r do driver; nada do lote foi gravado no Windows, e
+`Win32PrioritySeparation` segue 0x26. Para completar, num terminal de
+administrador na raiz, com o FrameTune instalado desligado e fechado, o PC
+sem uso e `estado` = nada aplicado:
+
+```powershell
+reg query HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl /v Win32PrioritySeparation
+cargo run --release -p nvt-medir -- checar lote-w1 --sim bevy
+cargo run --release -p nvt-medir -- auto lote-w1 --sim bevy
+cargo run --release -p nvt-medir -- auto lote-w1 --apis dx11
+cargo run --release -p nvt-medir -- decidir <execução bevy>:dx12,vulkan <execução nvt-sim>:dx11
+cargo run --release -p nvt-medir -- estado
+reg query HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl /v Win32PrioritySeparation
+```
+
+O valor lido no fim tem de ser igual ao do começo (0x26). Uma promoção sai do
+`decidir` como `PROMOVER-WINDOWS` e entra à mão (E5: chave nova em
+`CHAVES_PERMITIDAS`, `[[sistema]]` e regra).
 
 ## Registro
 
@@ -236,8 +255,8 @@ ajuste alcançável. Em 04/12 ela **não convergiu**: há 2 linhas pendentes.
 | 52 | SysMain, indexação, Windows Search | serviços | serviço | global | — | descartado: W4 | [A1] |
 | 53 | Cache do sistema / kernel paginável | HKLM\…\Session Manager\Memory Management → `LargeSystemCache`, `DisablePagingExecutive` | DWORD | global | 0/1 ([M2] expõe `LargeSystemCache`) | descartado: W1 | [M2] |
 | 54 | Divisão do svchost | HKLM\SYSTEM\CurrentControlSet\Control → `SvcHostSplitThresholdInKB` | DWORD | global | ([A8]) | descartado: W2 (também W1) | [A8] |
-| 55 | Separação de prioridade: quantum longo e variável, primeiro plano 3:1 | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x16 (22): 36/6 na tabela de [P1]; "smoothest" em [P13]; vale sem reinício ([P1], [P3]) | **pendente (lote W1)**: `win32ps-16` | [P1], [P2], [P3], [P13] |
-| 56 | Separação de prioridade: quantum curto e fixo, sem impulso | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x28 (40): 18/18 em [P1] (0x29 e 0x2A equivalem); "snappiest" em [P13]; vale sem reinício ([P1], [P3]) | **pendente (lote W1)**: `win32ps-28` | [P1], [P2], [P3], [P13] |
+| 55 | Separação de prioridade: quantum longo e variável, primeiro plano 3:1 | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x16 (22): 36/6 na tabela de [P1]; "smoothest" em [P13]; vale sem reinício ([P1], [P3]) | **pendente (lote W1) — não medido neste ciclo**: `win32ps-16` | [P1], [P2], [P3], [P13] |
+| 56 | Separação de prioridade: quantum curto e fixo, sem impulso | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x28 (40): 18/18 em [P1] (0x29 e 0x2A equivalem); "snappiest" em [P13]; vale sem reinício ([P1], [P3]) | **pendente (lote W1) — não medido neste ciclo**: `win32ps-28` | [P1], [P2], [P3], [P13] |
 | 57 | FPS mínimo do DWM para overlay | HKLM\SOFTWARE\Microsoft\Windows\Dwm → `OverlayMinFPS` | DWORD | global | 0 ([P4]) | não alcançado (W3): só importa a swap chain de FPS baixo; o Bevy DX12 já está em plano de overlay e o `nvt-sim` em flip independente | [P4] |
 | 58 | Bits do FSE aprimorado | HKCU\System\GameConfigStore → `GameDVR_EFSEFeatureFlags` | DWORD | global | bits sem documentação ([P5]) | descartado: W0 (também W3) | [P5], [A5] |
 | 59 | "Lembrar que é um jogo" | HKCU\System\GameConfigStore\Children\{GUID} → `MatchedExeFullPath`, `Flags`… | chave por GUID, exe num valor | por exe | escrito pelo Game Bar | descartado: W4 | — |

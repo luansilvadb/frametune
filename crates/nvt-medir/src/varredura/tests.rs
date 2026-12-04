@@ -244,7 +244,15 @@ fn desfecho_pendente_pelo_nome_do_lote() {
 #[test]
 fn lotes_medidos_e_saidas_da_auditoria() {
     let medidos: Vec<&str> = LOTES.iter().filter(|l| l.medido).map(|l| l.nome).collect();
-    assert_eq!(medidos, ["lote-1", "lote-2", "lote-3", "lote-4"]);
+    assert_eq!(
+        medidos,
+        [
+            "lote-1", "lote-2", "lote-3", "lote-4", "lote-5", "lote-6", "lote-7", "lote-8"
+        ]
+    );
+    // Os lotes extras e o do Windows ficam definidos e sem medir (ciclo de 04/12 fechado).
+    let pendentes: Vec<&str> = LOTES.iter().filter(|l| !l.medido).map(|l| l.nome).collect();
+    assert_eq!(pendentes, ["lote-r", "lote-r2", "lote-w1"]);
     // Saíram dos lotes 5 e 7 (auditoria E1) e não voltam a nenhum lote.
     for nome in [
         "drs-00ead189-0",
@@ -299,11 +307,16 @@ fn apis_restritas_pela_fonte() {
     assert!(candidatos::vale_para("drs-001abc0f-40000000", "dx12"));
     assert!(!candidatos::vale_para("drs-001abc0f-40000000", "vulkan"));
     assert!(candidatos::vale_para("drs-000bc863-1", "vulkan"));
-    // Lote 8 e lote r.
+    // Lote 8, lote r e lote r2.
     for (nome, api) in [
         ("drs-00110999-1000", "dx11"),
         ("drs-00035aed-1", "dx12"),
         ("drs-0005f512-89624578", "dx11"),
+        ("drs-208845ac-2", "vulkan"),
+        ("drs-20c0def0-2", "vulkan"),
+        ("drs-0049c741-8", "dx12"),
+        ("drs-00132a94-1", "dx12"),
+        ("drs-00acfcc0-1", "dx12"),
     ] {
         for outra in ["dx11", "dx12", "vulkan"] {
             assert_eq!(
@@ -324,6 +337,12 @@ fn apis_restritas_pela_fonte() {
                 .iter()
                 .all(|a| candidatos::vale_para(nome, a))
         );
+    }
+    // D3D só (DX11 e DX12), do lote r2.
+    for nome in ["drs-0092d8ba-2", "drs-00313536-1000"] {
+        assert!(candidatos::vale_para(nome, "dx11"), "{nome}");
+        assert!(candidatos::vale_para(nome, "dx12"), "{nome}");
+        assert!(!candidatos::vale_para(nome, "vulkan"), "{nome}");
     }
 }
 
@@ -356,6 +375,11 @@ fn lote_pelo_nome() {
     assert_eq!(lote_por_nome("LOTE_7").map(<[_]>::len), Some(LOTE_7.len()));
     assert_eq!(lote_por_nome("lote-8").map(<[_]>::len), Some(4));
     assert_eq!(lote_por_nome("LOTE_R").map(<[_]>::len), Some(6));
+    assert_eq!(lote_por_nome("lote-r2").map(<[_]>::len), Some(7));
+    assert_eq!(
+        lote_por_nome("LOTE_R2").map(<[_]>::len),
+        Some(LOTE_R2.len())
+    );
     assert_eq!(lote_por_nome("LOTE_W1").map(<[_]>::len), Some(2));
     assert!(lote_por_nome("lote-99").is_none());
     assert!(lote_por_nome("sem-sync").is_none());
