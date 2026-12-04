@@ -2,8 +2,10 @@
 //! tempo), com o que o `nvt-bevy` desenha em cada uma.
 
 /// Draw calls separadas por quadro na fase presa na CPU (como os
-/// `LOTES_CPU` do `nvt-sim`).
-pub const DRAWS_CPU: u32 = 4096;
+/// `LOTES_CPU` do `nvt-sim`). No Bevy cada uma custa ~4 µs de GPU (draw
+/// indireta): com 4096 a fase ficava presa na GPU (fase B,
+/// `regras/candidatos-drs.md`).
+pub const DRAWS_CPU: u32 = 2048;
 
 /// Luzes pontuais na carga mais pesada (o máximo da cena).
 pub const LUZES_MAX: u32 = 32;
@@ -46,9 +48,11 @@ impl Fase {
     }
 }
 
-/// Carga pesada na GPU.
+/// Carga pesada na GPU (com 96 amostras a GPU leva 7–8 ms por quadro, perto
+/// do dobro do custo de CPU do quadro nas duas APIs; com 24 o DX12 com DXC
+/// ficava preso na CPU).
 pub const PESADA: Carga = Carga {
-    amostras: 24.0,
+    amostras: 96.0,
     trabalho_cpu: 50_000,
     draws: None,
     luzes: LUZES_MAX,
@@ -62,10 +66,11 @@ pub const LEVE: Carga = Carga {
     luzes: 4,
 };
 
-/// Carga presa na CPU.
+/// Carga presa na CPU (o trabalho do quadro passa do tempo de GPU das
+/// [`DRAWS_CPU`] draws).
 pub const CPU: Carga = Carga {
     amostras: 1.0,
-    trabalho_cpu: 2_000_000,
+    trabalho_cpu: 10_000_000,
     draws: Some(DRAWS_CPU),
     luzes: 4,
 };

@@ -18,16 +18,19 @@ use crate::candidatos::Cenario;
 use crate::relatorio::Grupo;
 
 /// Cópia de `nvt_cena::CENA_BEVY`: muda junto com o campo `cena` do contrato
-/// (fase B5).
-pub const CENA_BEVY: &str = "nvt-bevy 1 (cidade procedural, semente 1)";
+/// (fixada na fase B5: DX12 com DXC, pipeline desligado, latência 2).
+pub const CENA_BEVY: &str = "nvt-bevy 2 (cidade procedural, semente 1)";
 /// Latência máxima de quadros da cena fixada (`nvt_cena::LATENCIA_PADRAO`).
 pub const LATENCIA_BEVY: u32 = 2;
 /// Pipelined rendering da cena fixada (`nvt_cena::PIPELINE_PADRAO`).
 pub const PIPELINE_BEVY: bool = false;
 
 /// Grupos fora das decisões do Bevy, por API: onde o controle positivo não
-/// passou (PRD §6.3). Fixada na fase B5; vazia até lá.
-pub const MASCARA_BEVY: &[(&str, Grupo)] = &[];
+/// passou (PRD §6.3). Fixada na fase B5 (execução `20261204-131454`): no
+/// DX12 o `sem-baixa-latencia` não muda a entrada→tela (o modo de baixa
+/// latência só age em DX9/DX11), e a latência sai das decisões; no Vulkan o
+/// controle passou (entrada→tela média +14,5 % e +13,6 %).
+pub const MASCARA_BEVY: &[(&str, Grupo)] = &[("dx12", Grupo::Latencia)];
 
 pub const EXE_SIM: &str = "nvt-sim.exe";
 pub const EXE_SIM_JOGO: &str = "nvt-sim-jogo.exe";
@@ -297,6 +300,9 @@ mod testes {
             assert_ne!(*g, Grupo::Informativa);
         }
         assert!(Simulador::NvtSim.mascara().is_empty());
+        // Controle da fase B5: DX12 sem latência; Vulkan sem máscara.
+        assert_eq!(Simulador::Bevy.mascara(), [("dx12", Grupo::Latencia)]);
+        assert!(MASCARA_BEVY.iter().all(|(api, _)| *api != "vulkan"));
     }
 
     #[test]

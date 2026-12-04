@@ -1,15 +1,18 @@
-//! Montagem do `App`: plugins do Bevy (backend pela API, pipelined
-//! rendering só com `--pipeline`, compilação de pipelines em paralelo no
-//! preparo), materiais, cena e os sistemas do simulador.
+//! Montagem do `App`: plugins do Bevy (backend pela API, compilador de
+//! shaders do DX12, pipelined rendering só com `--pipeline`, compilação de
+//! pipelines em paralelo no preparo), materiais, cena e os sistemas do
+//! simulador.
+
+use std::path::{Path, PathBuf};
 
 use bevy::app::{TaskPoolOptions, TaskPoolPlugin, TaskPoolThreadAssignmentPolicy};
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
-use bevy::render::settings::{RenderCreation, WgpuSettings};
+use bevy::render::settings::{Dx12Compiler, RenderCreation, WgpuSettings};
 use bevy::tasks::available_parallelism;
 use bevy::winit::WinitSettings;
-use nvt_cena::Opcoes;
+use nvt_cena::{Api, Opcoes};
 
 use crate::registro::{self, Comum};
 use crate::{cena, fases, janela, material};
@@ -28,7 +31,7 @@ fn exatas(n: usize) -> TaskPoolThreadAssignmentPolicy {
 /// Pools de tarefas para `nucleos` threads lógicas: IO e compute (o que roda
 /// durante a medição) com os tamanhos padrão do Bevy; o pool de computação
 /// assíncrona, onde as pipelines compilam, com uma thread por núcleo (só
-/// trabalha no preparo; no DX12 o FXC leva segundos por shader PBR).
+/// trabalha no preparo, onde cada shader PBR pode levar segundos).
 pub fn pools(nucleos: usize) -> TaskPoolOptions {
     let nucleos = nucleos.max(1);
     // A conta do Bevy: 25 % dos núcleos, de 1 a 4, para IO e para async.
@@ -51,8 +54,53 @@ pub fn pools(nucleos: usize) -> TaskPoolOptions {
     }
 }
 
+/// Variável de ambiente com o caminho do `dxcompiler.dll` (opcional; sem ela,
+/// o do Windows SDK mais novo).
+pub const VAR_DXC: &str = "NVT_DXC";
+
+/// Compilador de shaders do DX12: sempre o DXC (`dxcompiler.dll`, Shader
+/// Model 6, o dos jogos DX12 atuais). Com o FXC, padrão do wgpu quando não há
+/// `dxcompiler.dll` na pasta atual, o PBR do Bevy custa ~2,5× mais tempo de
+/// GPU que no Vulkan e o DX12 fica preso na GPU em todas as fases (fase B,
+/// `regras/candidatos-drs.md`). Sem DXC o DX12 não roda (nunca cai calado no
+/// FXC: a cena mudaria). O Vulkan não usa.
+pub fn compilador_dx12(api: Api) -> Result<Dx12Compiler, String> {
+    if api != Api::Dx12 {
+        return Ok(Dx12Compiler::Fxc);
+    }
+    let dxc = match std::env::var_os(VAR_DXC) {
+        Some(p) => Some(PathBuf::from(p)),
+        None => std::env::var_os("ProgramFiles(x86)")
+            .and_then(|pf| dxc_do_sdk(&Path::new(&pf).join("Windows Kits/10/bin"))),
+    };
+    match dxc.filter(|p| p.is_file()) {
+        Some(p) => Ok(Dx12Compiler::DynamicDxc {
+            dxc_path: p.to_string_lossy().into_owned(),
+        }),
+        None => Err(format!(
+            "dxcompiler.dll não encontrado: instale o Windows SDK (Windows Kits/10/bin/<versão>/x64) ou aponte {VAR_DXC} para ele"
+        )),
+    }
+}
+
+/// O `x64/dxcompiler.dll` da versão mais nova em `bin` do Windows SDK.
+fn dxc_do_sdk(bin: &Path) -> Option<PathBuf> {
+    let mut versoes: Vec<(Vec<u32>, PathBuf)> = std::fs::read_dir(bin)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let nome = e.file_name().to_string_lossy().into_owned();
+            let versao: Option<Vec<u32>> = nome.split('.').map(|n| n.parse().ok()).collect();
+            let dll = e.path().join("x64").join("dxcompiler.dll");
+            versao.filter(|_| dll.is_file()).map(|v| (v, dll))
+        })
+        .collect();
+    versoes.sort();
+    versoes.pop().map(|(_, dll)| dll)
+}
+
 /// O `App` do simulador.
-pub fn montar(o: &Opcoes, comum: &Comum) -> App {
+pub fn montar(o: &Opcoes, comum: &Comum, dx12: Dx12Compiler) -> App {
     let plugins = DefaultPlugins
         .set(TaskPoolPlugin {
             task_pool_options: pools(available_parallelism()),
@@ -64,6 +112,7 @@ pub fn montar(o: &Opcoes, comum: &Comum) -> App {
         .set(RenderPlugin {
             render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
                 backends: Some(janela::backends(o.api)),
+                dx12_shader_compiler: dx12,
                 ..default()
             })),
             // Em paralelo: o preparo espera toda variante ficar pronta e nada
@@ -133,6 +182,38 @@ mod testes {
             );
             assert_eq!(p.min_total_threads, p.max_total_threads);
         }
+    }
+
+    #[test]
+    fn dxc_da_versao_mais_nova_do_sdk() {
+        let bin = std::env::temp_dir().join(format!("nvt-bevy-dxc-{}", std::process::id()));
+        for (versao, com_dll) in [
+            ("10.0.22621.0", true),
+            ("10.0.26100.0", true),
+            ("10.0.99999.0", false),
+            ("x64", true),
+        ] {
+            let x64 = bin.join(versao).join("x64");
+            std::fs::create_dir_all(&x64).unwrap();
+            if com_dll {
+                std::fs::write(x64.join("dxcompiler.dll"), b"").unwrap();
+            }
+        }
+        let achado = dxc_do_sdk(&bin);
+        let _ = std::fs::remove_dir_all(&bin);
+        assert_eq!(
+            achado,
+            Some(bin.join("10.0.26100.0").join("x64").join("dxcompiler.dll"))
+        );
+        assert_eq!(dxc_do_sdk(&bin.join("nada")), None);
+    }
+
+    #[test]
+    fn vulkan_nao_precisa_de_dxc() {
+        assert!(matches!(
+            compilador_dx12(Api::Vulkan),
+            Ok(Dx12Compiler::Fxc)
+        ));
     }
 
     #[test]

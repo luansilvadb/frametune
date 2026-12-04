@@ -6,8 +6,8 @@
 //!   `VARIANTE`, uma pipeline por variante; a cena tem ≤ 16).
 //! - [`MaterialVariante`]: as variantes além das da cena (`--variantes` > 16),
 //!   só no preparo, num material leve (o pixel shader do `nvt-sim`, sem o PBR,
-//!   `variante.wesl`): no DX12 o wgpu compila com o FXC, que leva segundos por
-//!   shader PBR.
+//!   `variante.wesl`): compilar o PBR inteiro por variante leva segundos por
+//!   shader (com o FXC, no DX12, ainda mais; a cena usa o DXC, veja `app`).
 
 use bevy::asset::uuid_handle;
 use bevy::mesh::MeshVertexBufferLayoutRef;

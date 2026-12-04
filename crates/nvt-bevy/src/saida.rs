@@ -60,7 +60,7 @@ pub fn cena(o: &Opcoes) -> String {
         CENA_BEVY.into()
     } else {
         format!(
-            "nvt-bevy 1 (cidade procedural, semente {}, latência {}, pipeline {})",
+            "nvt-bevy 2 (cidade procedural, semente {}, latência {}, pipeline {})",
             o.semente,
             o.latencia,
             if o.pipeline { "ligado" } else { "desligado" }

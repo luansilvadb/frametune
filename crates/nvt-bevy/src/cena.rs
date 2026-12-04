@@ -1,8 +1,8 @@
 //! Cidade procedural (0 bytes de asset, determinística pela semente): chão
 //! com mips e amostrador anisotrópico 16×, 20 000 prédios instanciados,
 //! ≤ 16 materiais ([`nvt_cena::sorteio::MATERIAIS`]), luz direcional com
-//! sombras em cascata, luzes pontuais animadas e câmera com tonemapper sem
-//! LUT.
+//! sombras em [`CASCATAS`] cascatas, luzes pontuais animadas e câmera com
+//! tonemapper sem LUT.
 //!
 //! Além da cena medida:
 //! - [`LoteCpu`]: cópias (por dentro) de prédios espalhados, cada uma numa
@@ -48,6 +48,10 @@ pub const ESCALA_TEXTURA: f32 = 0.25;
 /// As cópias da fase da CPU ficam por dentro do prédio (sem briga de
 /// profundidade; o custo é o da draw, não o dos pixels).
 const ESCALA_LOTE: f32 = 0.97;
+
+/// Cascatas de sombra da luz direcional (com 4, o recorte e a fila de cada
+/// cascata deixavam a fase leve presa na CPU perto do Hz; fase B).
+pub const CASCATAS: usize = 2;
 
 /// Câmera da cena.
 #[derive(Component, Debug, Clone, Copy, Default)]
@@ -250,7 +254,7 @@ pub fn montar(
             ..default()
         },
         CascadeShadowConfigBuilder {
-            num_cascades: 4,
+            num_cascades: CASCATAS,
             first_cascade_far_bound: 20.0,
             maximum_distance: 400.0,
             ..default()

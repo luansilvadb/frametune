@@ -1,7 +1,7 @@
 // Material leve das variantes de shader além das da cena (só no preparo do
 // nvt-bevy): o pixel shader do nvt-sim (`cena.wgsl`), sem o PBR do Bevy. Exercita
 // a compilação e o cache de shaders do driver sem o custo do PBR inteiro por
-// variante (no DX12 o wgpu compila com o FXC, segundos por shader PBR).
+// variante (o PBR inteiro leva segundos por shader para compilar).
 //
 // `constants::VARIANTE` vem do shader def que o `material.rs` põe em cada
 // pipeline.

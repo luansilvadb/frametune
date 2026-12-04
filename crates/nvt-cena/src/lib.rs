@@ -28,14 +28,18 @@ pub use texturas::texturas;
 /// latência, pipeline e semente. Muda junto com o campo `cena` de
 /// `contrato/resumo-bevy.json` e com a cópia `sim::CENA_BEVY` do `nvt-medir`
 /// (fixado na fase B5); execuções com cenas diferentes não se comparam.
-pub const CENA_BEVY: &str = "nvt-bevy 1 (cidade procedural, semente 1)";
+///
+/// Versão 2 (fase B5): DX12 com o DXC, pesada com 96 amostras, fase da CPU
+/// com 2048 draws e 10 M passos de trabalho, 2 cascatas de sombra
+/// (`regras/candidatos-drs.md`, "Simulador Bevy").
+pub const CENA_BEVY: &str = "nvt-bevy 2 (cidade procedural, semente 1)";
 
 /// Latência máxima de quadros padrão (`--latencia`), a de [`CENA_BEVY`].
-/// Provisória até a fase B5.
+/// Fixada na fase B5 (com 1 a fase pesada perde ~30 % sem baixar a latência).
 pub const LATENCIA_PADRAO: u32 = 2;
 
-/// Pipelined rendering padrão (`--pipeline`), o de [`CENA_BEVY`]. Provisório
-/// até a fase B5.
+/// Pipelined rendering padrão (`--pipeline`), o de [`CENA_BEVY`]. Fixado
+/// desligado na fase B5 (ligado, soma um quadro à amostra→present).
 pub const PIPELINE_PADRAO: bool = false;
 
 /// Semente padrão do layout (`--semente`), a de [`CENA_BEVY`].

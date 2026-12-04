@@ -184,3 +184,117 @@ Execução `20261203-211038`: RTX 2060 SUPER, driver 621.40, 1920×1080, cena
 não tinha como melhorar nenhuma métrica: a regra fica. Nos cortes da
 filtragem, o frametime p99 sem a regra já estava cerca de 20% pior nas três
 APIs, como na medição anterior.
+
+## Simulador Bevy
+
+**Arquitetura.** O `nvt-bevy` (Bevy 0.20.1, wgpu 30.0.2, fora do workspace,
+com lock e CI próprios) desenha uma cidade procedural sem assets: 20 000
+prédios instanciados com 16 materiais PBR (o `StandardMaterial` com o laço de
+amostras de textura do `nvt-sim`), chão com textura anisotrópica 16×, luz
+direcional com sombra em 2 cascatas e até 32 luzes pontuais. As fases, a
+câmera e as texturas vêm do `nvt-cena`, com a mesma função do tempo do
+`nvt-sim`. O DX12 roda em janela sem borda (*Hardware: Independent Flip*) e
+o Vulkan em tela cheia exclusiva (*Hardware: Legacy Flip*), os dois em
+`Immediate`. O simulador marca a leitura da entrada e o início de cada quadro
+em QPC, e o `nvt-medir` casa isso com o PresentMon como no `nvt-sim`. No DX12
+os shaders são compilados com o **DXC** do Windows SDK (`dxcompiler.dll`, ou
+o caminho em `NVT_DXC`); sem ele o DX12 não roda.
+
+**Ambiente.** A base de toda sessão são as regras do repositório
+(`regras/settings.toml` + `regras/base.toml`), aplicadas pelo próprio
+`nvt-medir` com o motor do FrameTune e desfeitas no fim com o DRS comparado
+ao de antes. O FrameTune instalado fica desligado (Desfazer tudo) e fechado,
+conferido antes de cada sessão. O portão (fase A6) passou: `ambiente plano`,
+`ambiente ida-e-volta` com o DRS e o registro iguais aos de antes (Bevy e
+`nvt-sim`), `calibrar --sim bevy --sessoes 2` legível nas duas APIs
+(`calibracao-20261204-123228`, cena 1) e `checar` do `nvt-sim` com
+`SyncInterval 0` e `AllowsTearing 1` em 100 % das linhas nas três APIs
+(`checagem-20261204-125418`).
+
+**Configuração fixada: cena `nvt-bevy 2`, pipelined rendering desligado,
+latência máxima de quadros 2, semente 1.** A cena 1 não servia como carga: o
+DX12 ficava em ~85 FPS em todas as fases. O PresentMon mostrou o porquê: a
+GPU ocupada 11–12 ms por quadro no DX12 contra 2,4–4,2 ms no Vulkan, com a
+mesma cena. Era o compilador: o wgpu usa o FXC quando não acha o
+`dxcompiler.dll`, e o código que ele gera para o PBR do Bevy é 2,4–3,8× mais
+lento; com o DXC a
+GPU cai para 4,9 ms (pesada) e 2,9 ms (leve), como no Vulkan, e o preparo
+dos shaders de 8,6 s para 1,3 s. Os jogos DX12 de hoje usam o DXC. As outras
+mudanças da cena 2 vieram da mesma análise (GPU e CPU ocupadas por fase):
+
+| Mudança | Cena 1 | Cena 2 | Por quê |
+|---|---|---|---|
+| Compilador do DX12 | FXC | DXC | o FXC prendia o DX12 na GPU em todas as fases |
+| Amostras na fase pesada | 24 | 96 | com o DXC a pesada ficava presa na CPU |
+| Draws da fase da CPU | 4096 | 2048 | cada draw custa ~4 µs de GPU no Bevy: com 4096 a fase ficava presa na GPU (18 ms) |
+| Trabalho de CPU da fase da CPU | 2 M passos | 10 M passos | a fase passa a esperar a CPU (GPU ociosa 12–14 ms por quadro) |
+| Cascatas de sombra | 4 | 2 | o recorte e a fila de cada cascata prendiam a fase leve na CPU (Vulkan 243 → 273 FPS, DX12 142 → 186) |
+
+Na cena 2, em sessões de 12 s: a fase pesada é presa na GPU nas duas APIs
+(GPU 7,3 ms no Vulkan e 8,3 ms no DX12, sem esperar a CPU), a da CPU é presa na CPU
+(GPU ocupada ~10 ms de 22–24 ms) e a leve é presa na CPU acima do Hz no Vulkan
+(272 FPS) e abaixo dele no DX12 (186 FPS). **O DX12 não passa de 240 Hz na
+fase leve**: o custo de CPU por quadro do wgpu no DX12 (~5 ms) é maior que
+no Vulkan (~3,6 ms), e isso não muda com a carga. A medição continua válida
+porque a trava exige `SyncInterval 0` e `AllowsTearing 1`; o FPS médio do
+DX12 fica em ~73 % do Vulkan (123 contra 168 no B3).
+
+**B1: as quatro configurações com a trava** (`checar --sim bevy`, sessões de
+4 s, base de `livre`; FPS por fase pelos `.quadros`, amostra→present = da
+leitura da entrada ao present do quadro). Todas as 64 sessões passaram a
+trava: junção ≥ 98,7 %, `SyncInterval 0` e `AllowsTearing 1` em 100 %, DX12
+*Independent Flip*, Vulkan *Legacy Flip*, primeiro plano 1,00 e prioridade
+0x80 no `prioridade-alta-jogo`.
+
+| Configuração | Execução | API | Pesada | Leve | CPU | Amostra→present p50 / p99 |
+|---|---|---|---|---|---|---|
+| pipeline desligado, latência 2 (fixada) | `checagem-20261204-125925` | DX12 | 127 | 184 | 38 | 5,4 / 25,6 ms |
+| | | Vulkan | 145 | 283 | 43 | 3,4 / 22,8 ms |
+| pipeline desligado, latência 1 | `checagem-20261204-130149` | DX12 | 91 | 179 | 38 | 5,5 / 26,2 ms |
+| | | Vulkan | 115 | 281 | 42 | 3,4 / 22,9 ms |
+| pipeline ligado, latência 2 | `checagem-20261204-130412` | DX12 | 125 | 219 | 60 | 8,9 / 32,0 ms |
+| | | Vulkan | 140 | 367 | 59 | 5,1 / 30,2 ms |
+| pipeline ligado, latência 1 | `checagem-20261204-130634` | DX12 | 91 | 182 | 52 | 10,8 / 47,3 ms |
+| | | Vulkan | 114 | 280 | 59 | 6,7 / 37,1 ms |
+
+A fixada tem a menor latência: o pipeline ligado soma um quadro à
+amostra→present (e é o único jeito de o DX12 chegar perto do Hz na fase leve),
+e a latência 1 tira ~30 % da fase pesada sem baixar a latência.
+
+**B2: calibração** (`calibracao-20261204-130928`, 8 bases de 12 s por API,
+nenhuma recusada). Coeficiente de variação entre sessões:
+
+| Métrica | DX12 | Vulkan |
+|---|---|---|
+| oscilação | 3,96 % | 2,67 % |
+| frametime p99 | 3,23 % | 0,35 % |
+| 1% low | 2,66 % | 0,66 % |
+| entrada→tela média | 0,90 % | 0,37 % |
+| entrada→tela p99 | 2,96 % | 0,41 % |
+| CPU→tela média | 1,34 % | 0,69 % |
+| CPU→tela p99 | 2,22 % | 0,35 % |
+| FPS médio | 1,53 % | 0,90 % |
+
+Contra o ganho mínimo de 1 % da rodada limítrofe (8×8): no Vulkan só a
+oscilação varia mais que 1 %; no DX12 só a entrada→tela média varia menos.
+Ganhos de 1–2 % no DX12 dificilmente se separam do ruído.
+
+**B3: controle positivo** (execução `20261204-131454`, estratos `livre/dx12`
+e `livre/vulkan`, `--controle`: 4×4 sem corte e 4×4 de confirmação, 48
+sessões, nenhuma recusada, 14 min 35 s).
+
+| API | `sem-baixa-latencia`: entrada→tela média (descoberta / confirmação) | Controle |
+|---|---|---|
+| DX12 | +0,56 % / +0,57 % (ruído) | não passou (previsto: o modo de baixa latência só age em DX9/DX11) |
+| Vulkan | +14,47 % / +13,62 % (pior, p ≤ 1/20) | **passou** |
+
+No Vulkan, sem a regra a oscilação cai (−6,5 % e −9,4 %) e o 1% low sobe
+(+2,0 % e +2,7 %), como no DX11 do `nvt-sim`: a fila mais funda alisa o ritmo
+à custa de latência. O informativo `sem-filtragem-alto-desempenho` piora nas
+duas APIs (FPS −3,6 a −5,3 %, entrada→tela média +4,0 a +6,5 %): a regra
+`filtragem-alto-desempenho` segue confirmada.
+
+**Máscara** (`MASCARA_BEVY` em `crates/nvt-medir/src/sim.rs`, copiada para o
+`meta.json` de cada execução): no **DX12 o grupo latência** (entrada→tela,
+CPU→tela, entrada→fóton) sai das decisões do Bevy; estabilidade e FPS
+continuam valendo. No Vulkan nada é mascarado.

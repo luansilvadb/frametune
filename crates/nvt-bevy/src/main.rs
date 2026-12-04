@@ -62,8 +62,9 @@ fn main() -> ExitCode {
 
 /// Roda o `App` até o fim da medição e devolve a linha do resumo.
 fn rodar(o: &Opcoes) -> Result<String, String> {
+    let dx12 = app::compilador_dx12(o.api)?;
     let comum = Comum(Arc::new(Dados::novo(o.segundos)));
-    let mut app = app::montar(o, &comum);
+    let mut app = app::montar(o, &comum, dx12);
     let _ = app.run();
     saida::concluir(o, &comum)
 }
