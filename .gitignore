@@ -1,5 +1,7 @@
 # Build do Cargo
 /target/
+# nvt-bevy fora do workspace (o build usa --target-dir target/nvt-bevy)
+/crates/nvt-bevy/target/
 **/*.rs.bk
 *.pdb
 

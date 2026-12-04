@@ -1,0 +1,62 @@
+[package]
+name = "nvt-bevy"
+description = "Simulador Bevy (DirectX 12 e Vulkan) para medir candidatos sem jogo: cidade procedural com entrada até a tela (só desenvolvimento; não entra no MSI)"
+version = "0.12.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT"
+authors = ["nv-tuner contributors"]
+publish = false
+
+# Fora do workspace do FrameTune (PRD D4): workspace, lock e CI próprios
+# (.github/workflows/bevy.yml). Compilar com --target-dir target/nvt-bevy.
+[workspace]
+
+[dependencies]
+# Conjunto enxuto: render 3D (PBR) + janela, sem áudio, UI, texto, glTF nem
+# tabelas de tonemapper (licenças e assets: LICENCAS.md).
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_winit",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_mesh",
+    "bevy_image",
+    "bevy_camera",
+    "bevy_light",
+    "bevy_material",
+    "bevy_shader",
+    "bevy_color",
+] }
+nvt-cena = { path = "../nvt-cena" }
+# Mesma versão que o bevy_window já traz: só para ler o HWND da janela.
+raw-window-handle = { version = "0.6", default-features = false }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Gaming",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Equivalentes aos [workspace.lints] do Cargo.toml raiz.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Mesmo perfil release do workspace.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+debug = 0

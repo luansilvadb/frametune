@@ -1,0 +1,65 @@
+name: Bevy
+
+# Simulador nvt-bevy (crates/nvt-bevy): fora do workspace Cargo, com workspace,
+# Cargo.lock e MSRV (1.97.1) próprios; por isso tem job próprio, com filtro de
+# caminhos (o nvt-cena herda campos e dependências do Cargo.toml raiz).
+#
+# NÃO é obrigatório na proteção da branch: com o filtro de caminhos ele não roda
+# nos PRs que não tocam o simulador e ficaria pendente para sempre.
+#
+# Só dev: o build release (thin LTO, cgu 1) roda na máquina de medição, pelo
+# nvt-medir. Os mesmos comandos valem localmente.
+#
+# Actions fixadas por SHA de commit; a versão correspondente fica no comentário.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/nvt-bevy/**'
+      - 'crates/nvt-cena/**'
+      - 'Cargo.toml'
+      - 'rustfmt.toml'
+      - '.github/workflows/bevy.yml'
+  pull_request:
+    paths:
+      - 'crates/nvt-bevy/**'
+      - 'crates/nvt-cena/**'
+      - 'Cargo.toml'
+      - 'rustfmt.toml'
+      - '.github/workflows/bevy.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bevy-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bevy:
+    name: fmt, clippy, testes e build (nvt-bevy)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/nvt-bevy -> ../../target/nvt-bevy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Formatação
+        run: cargo fmt --manifest-path crates/nvt-bevy/Cargo.toml -- --check
+      - name: Clippy
+        run: cargo clippy --manifest-path crates/nvt-bevy/Cargo.toml --all-targets --locked --target-dir target/nvt-bevy -- -D warnings
+      - name: Testes
+        run: cargo test --manifest-path crates/nvt-bevy/Cargo.toml --locked --target-dir target/nvt-bevy
+      - name: Build (dev)
+        run: cargo build --manifest-path crates/nvt-bevy/Cargo.toml --locked --target-dir target/nvt-bevy
