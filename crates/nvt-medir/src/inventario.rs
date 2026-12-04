@@ -17,7 +17,9 @@
 //! - Universo = união das listas (`.h` e cada `CustomSettingNames.xml`) + **ocultas**: IDs
 //!   que o driver conhece (pela enumeração de IDs ou por valor predefinido num perfil
 //!   predefinido) fora das listas, e os das listas que a NVAPI pública recusa (-160). O
-//!   `Reference.xml` só dá nomes (de settings e de valores), nunca valor citável.
+//!   `Reference.xml` dá nomes (de settings e de valores) e, pela política de fonte da
+//!   triagem E1, seus valores **nomeados** contam como citáveis (fonte `ref`); valor cujo
+//!   nome é só o número não conta ([`valor_nomeado`]).
 //! - Filtros mecânicos: F0 (nenhuma prova no driver) e F1 (nenhum valor de fonte), as duas
 //!   travas; F10 e F11 pelo que o repositório já mediu (`regras/base.toml` + catálogo,
 //!   `regras/candidatos-drs.md` e `candidatos.rs`); F2–F9 vêm da pré-triagem como
@@ -49,6 +51,8 @@ const JOGOS_TOML: &str = "regras/jogos.toml";
 const CANDIDATOS_DRS: &str = "regras/candidatos-drs.md";
 /// Seções de `candidatos-drs.md` que contam como "medido neste ciclo" (F10).
 const CICLO: &str = "ciclo de 04/12";
+/// Início da referência das linhas que saíram do F1 pela política de fonte da E1.
+const REVISAO_FONTE: &str = "E1 (revisão da fonte)";
 /// Máximo de valores por ID na triagem (PRD §7.E: "no máximo 3 por ID").
 const VALORES_POR_ID: usize = 3;
 /// Valores só de perfis exibidos por linha (os demais são resumidos).
@@ -1063,7 +1067,19 @@ impl Entradas {
     }
 }
 
-/// Nome de valor pelas fontes (listas, depois o `Reference.xml`, só como nome).
+/// Valor do `Reference.xml` com nome ou semântica (política de fonte da E1): o nome não é
+/// só o número (`0x00000001`, `5`, `0.60`, `Value 0x00000004`, `50 [Default]`).
+fn valor_nomeado(nome: &str) -> bool {
+    let n = limpa(nome);
+    let mut t = n.as_str();
+    if t.to_ascii_lowercase().ends_with("[default]") {
+        t = t[..t.len() - "[default]".len()].trim_end();
+    }
+    let t = t.strip_prefix("Value ").unwrap_or(t).trim();
+    !t.is_empty() && hex_u32(t).is_none() && t.parse::<f64>().is_err()
+}
+
+/// Nome de valor pelas fontes (listas, depois o `Reference.xml`).
 fn nome_do_valor(e: &Entradas, id: u32, v: &Valor) -> String {
     e.listas
         .iter()
@@ -1195,6 +1211,15 @@ fn linha(e: &Entradas, d: &Driver, id: u32, listas: &BTreeSet<u32>) -> Linha {
             cita(&mut citados, v, &l.rotulo, limpa(n));
         }
     }
+    // Valores nomeados do Reference.xml (política de fonte da E1: fonte identificável
+    // citada, com commit e sha-256 no cabeçalho); valor só com o número não conta.
+    if let Some(r) = &e.referencia {
+        for (v, n) in r.entradas.get(&id).into_iter().flat_map(|x| &x.valores) {
+            if valor_nomeado(n) {
+                cita(&mut citados, v, &r.rotulo, limpa(n));
+            }
+        }
+    }
     if let Some(Resposta::Valores { valores, .. }) = d.respostas.get(&id) {
         for v in valores {
             cita(&mut citados, v, "drv", String::new());
@@ -1278,12 +1303,13 @@ fn linha(e: &Entradas, d: &Driver, id: u32, listas: &BTreeSet<u32>) -> Linha {
             .and_then(|r| r.entradas.get(&id))
             .map_or(0, |x| x.valores.len());
         let mut r = "mecânico: F1 — sem valor de fonte (nem enum do .h, nem XML, nem \
-                     EnumAvailableSettingValues, nem valor predefinido em perfil predefinido)"
+                     EnumAvailableSettingValues, nem valor predefinido em perfil predefinido, \
+                     nem valor nomeado do Reference.xml)"
             .to_string();
         if n_ref > 0 {
             let _ = write!(
                 r,
-                "; o Reference.xml lista {n_ref} valor(es), só para nomes"
+                "; o Reference.xml lista {n_ref} valor(es) só com o número, sem nome: não contam"
             );
         }
         ("descartada: F1".to_string(), r)
@@ -1580,9 +1606,19 @@ fn render(
          `NvAPI_DRS_EnumAvailableSettingValues` = `0x2EC39F90` em `nvapi_interface.h` \
          (NVIDIA/nvapi `51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e`, linhas 534–535); a entrada \
          interna da enumeração de IDs, `0xE5DE48E5`, é a do NPI 3.0.2.3 (`NvapiDrsWrapper.cs`, \
-         `2994194abe61f6807a3ea2015cdd875f6e1fc67b`). Os nomes e valores do `Reference.xml` \
-         servem só para nomear: nenhum valor dele conta como citável (§7.E). Perfis de jogos = \
-         perfis predefinidos com o exe de um jogo de `{JOGOS_TOML}`.\n"
+         `2994194abe61f6807a3ea2015cdd875f6e1fc67b`). Perfis de jogos = perfis predefinidos \
+         com o exe de um jogo de `{JOGOS_TOML}`.\n"
+    );
+    let _ = writeln!(
+        w,
+        "**Política de fonte** (decisão do líder na triagem E1, 2026-12-04): valor **nomeado** \
+         do `Reference.xml` (com nome ou semântica; fonte `ref` acima, com commit e sha-256) \
+         conta como fonte identificável citada, como manda a spec (decisão 2: \"valor de fonte \
+         identificável citada\"). A restrição do PRD §7.E0 (\"`Reference.xml` só para nomes\") \
+         era mais estrita que a spec e deixou de valer. Valor do `Reference.xml` cujo nome é só \
+         o número (`0x00000001`, `5`, `Value 0x00000004`, `50 [Default]`) não conta; o padrão \
+         que o `Reference.xml` anuncia (`[Default]`, `OverrideDefault`) não substitui o do \
+         driver, mas fica no nome do valor.\n"
     );
 
     let _ = writeln!(w, "## Contagens\n");
@@ -1610,7 +1646,7 @@ fn render(
     if let Some(r) = &e.referencia {
         let _ = writeln!(
             w,
-            "| `ref` (`Reference.xml`, só nomes) | {} ({} fora das listas sem prova no driver: fora do universo) |",
+            "| `ref` (`Reference.xml`: nomes e valores nomeados) | {} ({} fora das listas sem prova no driver: fora do universo) |",
             r.entradas.len(),
             ref_sem_prova
         );
@@ -1732,34 +1768,79 @@ fn render(
         .iter()
         .filter(|d_| d_.starts_with("pendente"))
         .count();
-    let lotes_drs: Vec<&varredura::Lote> = varredura::LOTES
+    // Candidato DRS pendente = todo ID dele `pendente` no registro, no lote dele.
+    let desfecho_de: BTreeMap<u32, &str> = linhas
         .iter()
-        .filter(|l| l.candidatos.iter().any(|c| !c.settings_drs().is_empty()))
+        .zip(&desfechos)
+        .map(|(l, d_)| (l.id, d_.as_str()))
         .collect();
-    let pares_lotes: usize = lotes_drs.iter().map(|l| l.candidatos.len()).sum();
+    let pendente_em = |c: &candidatos::Candidato, lote: &str| {
+        let s = c.settings_drs();
+        !s.is_empty()
+            && s.iter().all(|(id, _, _)| {
+                desfecho_de
+                    .get(id)
+                    .is_some_and(|d_| varredura::lotes_pendentes(d_).iter().any(|x| x == lote))
+            })
+    };
+    let mut pares_pendentes: BTreeSet<(u32, u32)> = BTreeSet::new();
+    let mut candidatos_pendentes = 0usize;
+    for l in varredura::LOTES {
+        for c in l.candidatos.iter().filter(|c| pendente_em(c, l.nome)) {
+            candidatos_pendentes += 1;
+            pares_pendentes.extend(
+                c.settings_drs()
+                    .into_iter()
+                    .filter_map(|(id, v, _)| v.map(|v| (id, v))),
+            );
+        }
+    }
+    let n_pares = pares_pendentes.len();
     let _ = writeln!(
         w,
-        "| Pendentes (`pendente (lote N)`; pares = candidatos nos lotes de `{VARREDURA_RS}`) | {pendentes} | {pares_lotes} | {pares_lotes} |"
+        "| Pendentes (`pendente (lote …)`; pares distintos dos {candidatos_pendentes} candidatos pendentes nos lotes de `{VARREDURA_RS}`) | {pendentes} | {n_pares} | {n_pares} |"
     );
 
     let _ = writeln!(w, "\n### Lotes (E2)\n");
     let _ = writeln!(
         w,
         "Até {MAXIMO_POR_LOTE} candidatos por lote, um valor por candidato, na ordem do §7.E2; rodam pelo \
-         nome (`nvt-medir checar lote-N --sim bevy`, `nvt-medir auto lote-N --sim bevy`) e ficam fora do \
-         `auto` padrão. Nome dos candidatos DRS: `drs-<id>-<valor>` (`-jogo` no perfil de teste).\n"
+         nome (`nvt-medir checar lote-N --sim bevy`, `nvt-medir auto lote-N --sim bevy`; também \
+         `lote-r`) e ficam fora do `auto` padrão. Nome dos candidatos DRS: `drs-<id>-<valor>` \
+         (`-jogo` no perfil de teste); o candidato combinado (chave e parâmetro gravados juntos) \
+         é `drs-<id1>-<id2>`. Lote medido fica na lista (os nomes valem para o `decidir`); a \
+         situação de cada candidato vem do desfecho no registro.\n"
     );
-    let _ = writeln!(w, "| Lote | Tema | Candidatos |");
-    let _ = writeln!(w, "|---|---|---|");
+    let _ = writeln!(w, "| Lote | Tema | Situação | Candidatos |");
+    let _ = writeln!(w, "|---|---|---|---|");
     for l in varredura::LOTES {
         let nomes: Vec<String> = l
             .candidatos
             .iter()
             .map(|c| format!("`{}`", c.nome))
             .collect();
+        let drs = l
+            .candidatos
+            .iter()
+            .filter(|c| !c.settings_drs().is_empty())
+            .count();
+        let n = l
+            .candidatos
+            .iter()
+            .filter(|c| pendente_em(c, l.nome))
+            .count();
+        let situacao = if l.medido {
+            "medido".to_string()
+        } else if drs == 0 {
+            "pendente (Windows: `regras/varredura-windows.md`)".to_string()
+        } else if n == l.candidatos.len() {
+            "pendente".to_string()
+        } else {
+            format!("pendente: {n} de {}", l.candidatos.len())
+        };
         let _ = writeln!(
             w,
-            "| `{}` | {} | {} |",
+            "| `{}` | {} | {situacao} | {} |",
             l.nome,
             cel(l.tema),
             nomes.join(", ")
@@ -1803,14 +1884,16 @@ fn render(
     let _ = writeln!(
         w,
         "- **Valores citáveis**: enum do `.h` (`h`), valores do `CustomSettingNames.xml` \
-         (`csn-…`), `EnumAvailableSettingValues` (`drv`) e valores predefinidos em perfis \
-         predefinidos (`perfis n`, `jogos n`); nome do valor pela fonte ou pelo `Reference.xml`. \
-         Até {VALORES_DE_PERFIL_EXIBIDOS} valores só de perfis por linha; o resto fica resumido."
+         (`csn-…`), `EnumAvailableSettingValues` (`drv`), valores predefinidos em perfis \
+         predefinidos (`perfis n`, `jogos n`) e, pela política de fonte, valores nomeados do \
+         `Reference.xml` (`ref`); nome do valor pela fonte ou pelo `Reference.xml`. Até \
+         {VALORES_DE_PERFIL_EXIBIDOS} valores só de perfis por linha; o resto fica resumido."
     );
     let _ = writeln!(
         w,
         "- **F0** (trava, mecânico): nenhuma prova → `descartada: F0`.\n\
-         - **F1** (trava, mecânico): existe, mas nenhum valor citável → `descartada: F1`.\n\
+         - **F1** (trava, mecânico): existe, mas nenhum valor citável (nem valor nomeado do \
+         `Reference.xml`) → `descartada: F1`.\n\
          - **F2–F9**: da pré-triagem (`pretriagem.csv`, só fontes) como `triagem: provável Fn`, \
          confirmadas ou corrigidas na triagem manual (E1). F3 não descarta nada: o AtlasOS não \
          aplica setting do driver (`local/inspector/atlas-nvidia.md`). F7 não descarta: medir só \
@@ -1824,26 +1907,75 @@ fn render(
          overlays, flags de correção visual, recurso que a base já fixa ou que os simuladores não \
          usam) → `descartada: F12`, só com justificativa concreta na referência; na dúvida, a \
          linha **não** é descartada.\n\
-         - **F13 — correção de compatibilidade específica de aplicativo**: valor oculto que só \
-         aparece em perfis de poucos jogos ou apps para contornar defeito de um motor, sem efeito \
-         de desempenho esperado em outros; aplicar no global arrisca a compatibilidade (restrição \
-         dura) → `descartada: F13`, com a evidência (valor, contagem e perfis, lidos por \
-         `nvt-medir inventario … --usos <arq.csv>`). Regra da E1: oculta sem nome nem semântica com \
-         todo valor em até 3 perfis predefinidos; settings com nome de contorno (WAR, hack, \
-         validação, emulação, desligar recurso) só em perfis de um título ou motor; valores só em \
-         apps que não são jogos ou em benchmarks. Jogo competitivo que já tem o valor no próprio \
-         perfil não ganha nada com uma regra por jogo; no global, só o risco.\n\
+         - **F13 — correção de compatibilidade específica de aplicativo**: o valor é correção \
+         pontual (contorna defeito de um motor ou app, sem efeito de desempenho esperado em \
+         outros) e aplicá-lo no global só arrisca a compatibilidade (restrição dura) → \
+         `descartada: F13`, com a evidência (valor, contagem e perfis, lidos por `nvt-medir \
+         inventario … --usos <arq.csv>`). O que sustenta o F13 é a **evidência de correção \
+         pontual**, não a contagem: o risco de compatibilidade no global vale para qualquer \
+         oculta, e a spec autoriza promover ocultas. Sinais de correção pontual: setting com \
+         nome de contorno (WAR, hack, validação, emulação, desligar recurso) com o valor em \
+         perfis de um título ou motor; valor só em apps que não são jogos ou em benchmarks. O \
+         corte \"oculta sem nome nem semântica com todo valor em até 3 perfis predefinidos\" é \
+         **heurística declarada** da E1 (arbitrária: as ocultas sem nome dos lotes em mais \
+         perfis carregam o mesmo risco); para cada oculta promovida, registrar o risco residual \
+         e exigir que ela sobreviva à validação cumulativa (fase F) nas duas APIs. Jogo \
+         competitivo que já tem o valor no próprio perfil não ganha nada com uma regra por jogo; \
+         no global, só o risco. Exceção registrada: `0x00C63A79 = 2` (High Command Queue, só no \
+         perfil RemoteFX) ficou no lote 1 apesar do F13 de apps que não são jogos (mecanismo de \
+         fila direto, custo baixo; auditoria, achado 7).\n\
          - **E1** (`E1: …` na referência): toda linha `triagem: …` vira `descartada: F<n>`, \
-         `já medida` ou `pendente (lote N)`. Ocultas são tratadas como as documentadas. Valores \
-         por ID: só os citados por fonte, fora do padrão do driver e da base, no máximo \
-         {VALORES_POR_ID}, priorizando o mais usado em perfis de jogos e o que a fonte associa a \
-         desempenho ou latência; energia/clock só na forma por jogo (F7).\n\
+         `já medida` ou `pendente (lote …)` (`pendente (lotes 5 e 8)` quando dois lotes têm \
+         candidato do ID). Ocultas são tratadas como as documentadas. Valores por ID: só os \
+         citados por fonte, fora do padrão do driver e da base, no máximo {VALORES_POR_ID} \
+         (contando os já medidos), priorizando o mais usado em perfis de jogos e o que a fonte \
+         associa a desempenho ou latência; energia/clock só na forma por jogo (F7). A auditoria \
+         independente da triagem (`local/varredura/auditoria-e1.md`) corrigiu desfechos sem \
+         medir (`E1 (auditoria, achado n)` na referência) e abriu o `lote-8`.\n\
+         - **E2** (medição): `medida: <decisão> — <execuções; decidir>`, com a decisão do \
+         `decidir` (`Descartar` = fora: piora; `SemEfeito` = fora: sem ganho medido; \
+         `Consultar` e o que o líder decidiu). Quando outro valor do mesmo ID ainda está num \
+         lote, o desfecho fica `pendente (lote …)` e a referência guarda o que já foi medido \
+         (`E2 (lote n): <candidato> …`). Execuções e Δ em `local/varredura/lotes.md`.\n\
          - Linhas sem filtro: `triagem: candidata (lote sugerido, interesse)` da pré-triagem, ou \
          `triagem: sem pré-triagem` (ID só do driver).\n\
          - **Mescla ao regerar**: linhas com desfecho `triagem: …` ou referência `mecânico: …` \
          são recalculadas; qualquer outro desfecho (escrito na triagem ou na medição) é \
          preservado com a referência, por ID. No fim da fase E nenhuma linha fica em `triagem:` \
          nem `pendente`."
+    );
+    // Revisão das F1 pela política de fonte (referência `E1 (revisão da fonte): …`).
+    let revistas: Vec<&str> = linhas
+        .iter()
+        .zip(&desfechos)
+        .filter(|(l, _)| {
+            anteriores_
+                .get(&l.id)
+                .is_some_and(|(_, r, _)| r.starts_with(REVISAO_FONTE))
+        })
+        .map(|(_, d_)| d_.split(" — ").next().unwrap_or(d_))
+        .collect();
+    let f1 = desfechos
+        .iter()
+        .filter(|d_| *d_ == "descartada: F1")
+        .count();
+    let por_rev: Vec<String> = contar(revistas.iter().copied())
+        .iter()
+        .map(|(k, n)| format!("{} {n}", cel_crua(k)))
+        .collect();
+    let _ = writeln!(
+        w,
+        "- **Revisão das F1 pela política de fonte** (E1, 2026-12-04): toda linha `descartada: F1` \
+         foi revista com a regra nova. As que passaram a ter valor nomeado citável no \
+         `Reference.xml` saíram do F1 mecânico e passaram de novo por F2–F13, com a referência \
+         `{REVISAO_FONTE}: …` ({}{}); as que seguem sem valor nomeado ficam `descartada: F1` \
+         ({f1}, com o motivo na referência).",
+        revistas.len(),
+        if por_rev.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", por_rev.join("; "))
+        }
     );
 
     let _ = writeln!(w, "\n## Registro\n");

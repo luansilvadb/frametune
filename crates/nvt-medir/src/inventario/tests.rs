@@ -99,8 +99,30 @@ const REF: &str = r#"<CustomSettingNames><Settings>
       <HexSettingID>0x0000BBBB</HexSettingID>
       <SettingValues>
         <CustomSettingValue>
-          <UserfriendlyName>Y</UserfriendlyName>
+          <UserfriendlyName>0x00000003</UserfriendlyName>
           <HexValue>0x00000003</HexValue>
+        </CustomSettingValue>
+        <CustomSettingValue>
+          <UserfriendlyName>50 [Default]</UserfriendlyName>
+          <HexValue>0x00000032</HexValue>
+        </CustomSettingValue>
+      </SettingValues>
+    </CustomSetting>
+    <CustomSetting>
+      <UserfriendlyName>Com valor nomeado so no ref</UserfriendlyName>
+      <HexSettingID>0x0000DDDD</HexSettingID>
+      <SettingValues>
+        <CustomSettingValue>
+          <UserfriendlyName>Low [Default]</UserfriendlyName>
+          <HexValue>0x00000000</HexValue>
+        </CustomSettingValue>
+        <CustomSettingValue>
+          <UserfriendlyName>Value 0x00000004</UserfriendlyName>
+          <HexValue>0x00000004</HexValue>
+        </CustomSettingValue>
+        <CustomSettingValue>
+          <UserfriendlyName>Off</UserfriendlyName>
+          <HexValue>0x00000005</HexValue>
         </CustomSettingValue>
       </SettingValues>
     </CustomSetting>
@@ -444,10 +466,8 @@ fn universo_provas_e_filtros_mecanicos() {
     assert_eq!(oc.citados[0].perfis, 2);
     assert_eq!(oc.citados[0].jogos, vec!["Counter-Strike 2".to_string()]);
     assert_eq!(oc.citados[0].nome, "Ligado pelo ref");
-    assert!(
-        oc.citados[0].fontes.is_empty(),
-        "o ref não é fonte de valor"
-    );
+    // Valor nomeado do Reference.xml: fonte citável `ref` (política de fonte da E1).
+    assert_eq!(oc.citados[0].fontes, vec!["ref".to_string()]);
     assert_eq!(oc.desfecho, "triagem: sem pré-triagem");
     assert_eq!((oc.pares, oc.pares_prioritarios), (2, 2));
 
@@ -471,16 +491,61 @@ fn universo_provas_e_filtros_mecanicos() {
 #[test]
 fn f1_quando_existe_sem_valor_citavel() {
     let mut d = driver();
-    // 0x0000BBBB passa a ter prova (nome), mas valor só do usuário e só no ref.
+    // 0x0000BBBB passa a ter prova (nome), mas valor só do usuário e, no ref, só com o
+    // número como nome (nem `50 [Default]` conta).
     d.nomes.insert(0x0000_BBBB, "Sem valor".into());
     let v = montar(&entradas(), &d);
     let l = achar(&v, 0x0000_BBBB);
     assert!(l.existe && l.oculta);
     assert_eq!(l.desfecho, "descartada: F1");
+    assert!(l.referencia.contains("nem valor nomeado do Reference.xml"));
     assert!(
         l.referencia
-            .contains("o Reference.xml lista 1 valor(es), só para nomes")
+            .contains("o Reference.xml lista 2 valor(es) só com o número, sem nome: não contam")
     );
+}
+
+#[test]
+fn valor_nomeado_do_reference_xml_conta_como_fonte() {
+    let mut d = driver();
+    // 0x0000DDDD só no ref, com prova no driver (nome): os valores nomeados saem do F1.
+    d.nomes.insert(0x0000_DDDD, "Com valor".into());
+    let v = montar(&entradas(), &d);
+    let l = achar(&v, 0x0000_DDDD);
+    assert_eq!(l.desfecho, "triagem: sem pré-triagem");
+    let citados: Vec<(Valor, &str, Vec<&str>)> = l
+        .citados
+        .iter()
+        .map(|c| {
+            (
+                c.valor.clone(),
+                c.nome.as_str(),
+                c.fontes.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    // `Value 0x00000004` é só o número: fica de fora.
+    assert_eq!(
+        citados,
+        vec![
+            (Valor::Dword(0), "Low [Default]", vec!["ref"]),
+            (Valor::Dword(5), "Off", vec!["ref"]),
+        ]
+    );
+    for (nome, nomeado) in [
+        ("Off", true),
+        ("High Command Queue", true),
+        ("0 FPS", true),
+        ("Low [Default]", true),
+        ("0x00000001", false),
+        ("5", false),
+        ("0.60", false),
+        ("Value 0x00000004", false),
+        ("50 [Default]", false),
+        ("", false),
+    ] {
+        assert_eq!(valor_nomeado(nome), nomeado, "{nome:?}");
+    }
 }
 
 #[test]

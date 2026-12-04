@@ -7,13 +7,20 @@
 //!   no mesmo lote). Ordem do plano: (1) fila, apresentação e threads; (2) energia e clock
 //!   por jogo (F7, lote próprio, cenário `jogo`, perfil de teste); (3) shader e compilação;
 //!   (4) filtragem, texturas e LOD; (5) ocultas com valor em perfis predefinidos de jogos
-//!   competitivos; (6) resto.
-//! - Nome `drs-<id>-<valor>` (hex minúsculo; `-jogo` no cenário `jogo`). O valor vem só
-//!   de fonte citada no comentário (enum do `.h`, `CustomSettingNames.xml`,
-//!   `EnumAvailableSettingValues` ou valor predefinido pela NVIDIA em perfis
-//!   predefinidos, com a contagem e os perfis lidos por `nvt-medir inventario --usos`);
-//!   nada de valor inventado. Setting sem nome no driver usa `nome_contem = None`, e o
+//!   competitivos; (6) resto. Depois da auditoria da triagem (`lote-8`) e da política de
+//!   fonte do `Reference.xml` (`lote-r`), lotes extras na mesma forma.
+//! - Nome `drs-<id>-<valor>` (hex minúsculo; `-jogo` no cenário `jogo`). Exceção: o
+//!   candidato **combinado** grava chave e parâmetro juntos (IDs vizinhos com os mesmos
+//!   perfis, auditoria E1, achado 4) e se chama `drs-<id1>-<id2>`, com o valor de cada um
+//!   do perfil predefinido. O valor vem só de fonte citada no comentário (enum do `.h`,
+//!   `CustomSettingNames.xml`, `EnumAvailableSettingValues`, valor predefinido pela NVIDIA
+//!   em perfis predefinidos, com a contagem e os perfis lidos por `nvt-medir inventario
+//!   --usos`, ou valor **nomeado** do `Reference.xml`, pela política de fonte da E1); nada
+//!   de valor inventado. Setting sem nome no driver usa `nome_contem = None`, e o
 //!   comentário dá a prova de existência do registro.
+//! - Lote medido ([`Lote::medido`]) fica na lista: os nomes dos candidatos continuam
+//!   valendo para o `decidir` e para reler as execuções; o desfecho de cada um está no
+//!   registro (`medida: …`).
 //! - Todos ficam fora do `auto` padrão ([`Candidato::por_pedido`]): rodam pelo nome do
 //!   lote (`nvt-medir auto lote-1 --sim bevy`, `checar lote-1 --sim bevy`) ou pelos nomes
 //!   dos candidatos. Nenhum tem modelo de regra: um "Promover" sai como "PROMOVIDO À MÃO"
@@ -24,8 +31,9 @@
 use crate::candidatos::{Candidato, Drs, Raiz, Registro, drs, fixo, no_teste};
 
 /// Só DRS no perfil base, cenário `livre`, todas as APIs, fora do `auto` padrão. `d` tem
-/// uma setting só (um valor por candidato); o nome do driver, quando há, é conferido
-/// antes de gravar (`fixo(id, Some(trecho), valor)`).
+/// uma setting só (um valor por candidato), salvo o candidato combinado (chave e
+/// parâmetro gravados juntos); o nome do driver, quando há, é conferido antes de gravar
+/// (`fixo(id, Some(trecho), valor)`).
 const fn lote(nome: &'static str, descricao: &'static str, d: &'static [Drs]) -> Candidato {
     drs(nome, descricao, d).por_pedido()
 }
@@ -204,21 +212,11 @@ pub(crate) const LOTE_4: &[Candidato] = &[
     ),
 ];
 
-// ── Lote 5 — (3) shader (fim), (4) filtragem e LOD, (5) ocultas de jogos competitivos ──
+// ── Lote 5 — (4) filtragem e LOD, (5) ocultas de jogos competitivos ─────────────────────
+// A auditoria da triagem tirou `drs-00ead189-0`, `drs-00ead189-3` (compilação com o PC
+// ocioso: teste nulo; o 3 custa CPU e disco fora do jogo) e `drs-005d35de-2` (só age com o
+// SCG de apps legados ligado): `descartada: F12` no registro.
 pub(crate) const LOTE_5: &[Candidato] = &[
-    // Shader Cache - Pre-compile Shader Options (oculta: a NVAPI pública recusa; prova:
-    // enum interna, nome): Disabled = 0 (CustomSettingNames.xml 3.0.2.1 e 3.0.2.3).
-    lote(
-        "drs-00ead189-0",
-        "Pre-compile Shader Options: Disabled (perfil global)",
-        &[fixo(0x00EA_D189, Some("pre-compile shader"), 0)],
-    ),
-    // High = 3 (CustomSettingNames.xml).
-    lote(
-        "drs-00ead189-3",
-        "Pre-compile Shader Options: High (perfil global)",
-        &[fixo(0x00EA_D189, Some("pre-compile shader"), 3)],
-    ),
     // Texture filtering - Negative LOD bias: PS_TEXFILTER_NO_NEG_LODBIAS_ON = 1 (`.h`;
     // CustomSettingNames.xml; EnumAvailableSettingValues). Volta pelo F11 (`lod-bias-clamp`).
     lote(
@@ -253,15 +251,6 @@ pub(crate) const LOTE_5: &[Candidato] = &[
         "Oculta 0x000C0584 = 0x37299934 (perfil global; valor do perfil de Marvel Rivals)",
         &[fixo(0x000C_0584, None, 0x3729_9934)],
     ),
-    // Dispatch Helper - Flags (oculta; prova: perfis predefinidos 5):
-    // DISABLE_CORE_DISPATCH_FOR_DX11_AUTO_SCG = 2 ("pre-DX12 devices") predefinido em 5
-    // perfis (Rainbow Six Siege, Monster Hunter World, Nioh, The Anacrusis, The Ascent).
-    lote(
-        "drs-005d35de-2",
-        "Dispatch Helper - Flags: DISABLE_CORE_DISPATCH_FOR_DX11_AUTO_SCG (perfil global; DX11)",
-        &[fixo(0x005D_35DE, None, 2)],
-    )
-    .nas_apis(&["dx11"]),
 ];
 
 // ── Lote 6 — (5) ocultas de jogos competitivos e (6) resto ─────────────────────────────
@@ -327,6 +316,8 @@ pub(crate) const LOTE_6: &[Candidato] = &[
 ];
 
 // ── Lote 7 — (6) resto ───────────────────────────────────────────────────────────────────
+// `drs-00e942fe-1` saiu: os 7 perfis com 0x00E942FE = 1 são todos de rBAR Enable
+// (0x000F00BA) = 1, e a RTX 2060 SUPER não tem rBAR (`descartada: F9` no registro).
 pub(crate) const LOTE_7: &[Candidato] = &[
     // 0x0069367A (oculta, sem nome; prova: perfis predefinidos 13): 0 predefinido em 13
     // perfis (Arc Raiders, F1 23/24, Forza Horizon 6, MSFS 2024…).
@@ -348,13 +339,6 @@ pub(crate) const LOTE_7: &[Candidato] = &[
         "drs-00db3858-100000",
         "CPU To GPU Upload Buffer Size: Large Upload Buffer (perfil global)",
         &[fixo(0x00DB_3858, None, 0x0010_0000)],
-    ),
-    // 0x00E942FE (oculta, sem nome; prova: perfis predefinidos 7): 1 predefinido em 7
-    // perfis (Cyberpunk 2077, Hitman 3, Horizon Forbidden West, Metro Exodus, RDR2…).
-    lote(
-        "drs-00e942fe-1",
-        "Oculta 0x00E942FE = 1 (perfil global)",
-        &[fixo(0x00E9_42FE, None, 1)],
     ),
     // 0x10255BB7 (oculta, sem nome; prova: perfis predefinidos 6): 1 predefinido em 6
     // perfis (A Plague Tale: Requiem, F1 23/24/25, MSFS, NARAKA).
@@ -378,6 +362,105 @@ pub(crate) const LOTE_7: &[Candidato] = &[
         "Oculta 0x10D949E1 = 0 (perfil global)",
         &[fixo(0x10D9_49E1, None, 0)],
     ),
+];
+
+// ── Lote 8 — correções da auditoria da triagem E1 (`local/varredura/auditoria-e1.md`) ──
+pub(crate) const LOTE_8: &[Candidato] = &[
+    // PS Async Shader Scheduler Flags (oculta; prova: perfis predefinidos 11):
+    // LIMIT_OPTIMIZED_SHADER_RECOMPILE_TO_ONE_THREAD = 0x400 ("Limit number of spawned threads
+    // to one (rather than the number of cores) for optimized shader recompiles", nome do
+    // Reference.xml) predefinido em 2 perfis (Immortals Fenyx Rising e a demo). Achado 1: o
+    // valor que a fonte associa a desempenho (recompilações em segundo plano disputam CPU
+    // com o jogo); o 0x800 foi medido no lote 4 (SemEfeito).
+    lote(
+        "drs-00313536-400",
+        "PS Async Shader Scheduler Flags: LIMIT_OPTIMIZED_SHADER_RECOMPILE_TO_ONE_THREAD (perfil global)",
+        &[fixo(0x0031_3536, None, 0x400)],
+    ),
+    // Combinado (achado 4): 0x000C0584 = 0x37299934 (perfis predefinidos 4: Marvel Rivals,
+    // Ghost Recon: Advanced Warfighter, Starfield, Tekken 8) e 0x000C0585 = 0x18 (perfis
+    // predefinidos 3: os mesmos, sem Tekken 8). Ocultas sem nome, IDs vizinhos com os
+    // mesmos perfis: padrão de chave e parâmetro, gravados juntos como no perfil de Marvel
+    // Rivals. O 0x000C0584 sozinho fica no lote 5.
+    lote(
+        "drs-000c0584-000c0585",
+        "Ocultas 0x000C0584 = 0x37299934 e 0x000C0585 = 0x18 juntas (perfil global; valores do perfil de Marvel Rivals)",
+        &[
+            fixo(0x000C_0584, None, 0x3729_9934),
+            fixo(0x000C_0585, None, 0x18),
+        ],
+    ),
+    // Experimental - The number of bytes in ring buffer per D3D11 immediate context
+    // (oculta; prova: perfis predefinidos 2): 0x1000 predefinido em Battlefield V e Star
+    // Wars: Battlefront II (2017). Achado 6: o nome não é de contorno, e o nvt-sim faz
+    // `UpdateSubresource` de constant buffer a cada draw, que passa por esse ring.
+    lote(
+        "drs-00110999-1000",
+        "Ring buffer por contexto imediato do D3D11: 0x1000 bytes (perfil global; só DX11)",
+        &[fixo(0x0011_0999, None, 0x1000)],
+    )
+    .nas_apis(&["dx11"]),
+    // Experimental - Way to choose CBV bind mechanism (oculta; prova: perfis predefinidos
+    // 2): DX12_CBV_BIND_MODE_LEGACY = 1 predefinido em Cyberpunk 2077 e The Division 2 (dois
+    // motores). Achado 6: custo de CPU por draw no DX12; o Bevy DX12 tem muitas draws.
+    lote(
+        "drs-00035aed-1",
+        "CBV bind mechanism: DX12_CBV_BIND_MODE_LEGACY (perfil global; só DX12)",
+        &[fixo(0x0003_5AED, None, 1)],
+    )
+    .nas_apis(&["dx12"]),
+];
+
+// ── Lote R — valores nomeados do Reference.xml (política de fonte da E1) ────────────────
+// Fonte dos valores: `Reference.xml` do NVIDIA Profile Inspector (Orbmu2k, tag `v3.0.2.3`,
+// commit `2994194abe61f6807a3ea2015cdd875f6e1fc67b`, sha-256 no cabeçalho do registro):
+// valor com nome e semântica conta como fonte identificável citada (spec, decisão 2).
+pub(crate) const LOTE_R: &[Candidato] = &[
+    // Silk Smoothness Strength (oculta; prova: enum interna, nome "SILK Smoothness"):
+    // "Silk reduces stutters in games caused by variable CPU or GPU workloads". Off = 4 (o
+    // Reference.xml dá Low = 0 como padrão).
+    lote(
+        "drs-00987251-4",
+        "Silk Smoothness: Off (perfil global; padrão Low)",
+        &[fixo(0x0098_7251, Some("silk smoothness"), 4)],
+    ),
+    // High = 2.
+    lote(
+        "drs-00987251-2",
+        "Silk Smoothness: High (perfil global; padrão Low)",
+        &[fixo(0x0098_7251, Some("silk smoothness"), 2)],
+    ),
+    // Ultra = 3.
+    lote(
+        "drs-00987251-3",
+        "Silk Smoothness: Ultra (perfil global; padrão Low)",
+        &[fixo(0x0098_7251, Some("silk smoothness"), 3)],
+    ),
+    // Shader Cache Control Flags (oculta; prova: enum interna, nome "shader cache control
+    // flags"): DISABLE_OPTIONAL_COMPILES = 2, "Disables optional compiles to the cache" (os
+    // outros bits nomeados são de depuração ou de formato do cache).
+    lote(
+        "drs-00f4889b-2",
+        "Shader Cache Control Flags: DISABLE_OPTIONAL_COMPILES (perfil global)",
+        &[fixo(0x00F4_889B, Some("shader cache control flags"), 2)],
+    ),
+    // Max GPU CMD Size (oculta; prova: perfis predefinidos 1): Low Command Queue = 1 ("Limit
+    // max number of pending command buffers (per context) in software queue"). Achado 7: é
+    // o valor de fila curta (latência); o 2 (High) foi medido no lote 1 (SemEfeito).
+    lote(
+        "drs-00c63a79-1",
+        "Max GPU CMD Size: Low Command Queue (perfil global)",
+        &[fixo(0x00C6_3A79, None, 1)],
+    ),
+    // Present Mode Async Dx10 (oculta; prova: enum interna, perfis predefinidos 1):
+    // "On - Async Call" = 0x89624578 ("Force DX10 present to async or sync call"; padrão
+    // Auto = 0). O "On - Sync Call" foi medido no lote 1 (Descartar: piora). Só DX10/DX11.
+    lote(
+        "drs-0005f512-89624578",
+        "Present Mode Async Dx10: On - Async Call (perfil global; só DX10/DX11)",
+        &[fixo(0x0005_F512, None, 0x8962_4578)],
+    )
+    .nas_apis(&["dx11"]),
 ];
 
 /// `Win32PrioritySeparation` (quantum e impulso do primeiro plano), DWORD em HKLM.
@@ -422,12 +505,15 @@ pub(crate) const LOTE_W1: &[Candidato] = &[
     .por_pedido(),
 ];
 
-/// Um lote: o nome que o `auto` e o `checar` aceitam, o tema (ordem do plano) e os
-/// candidatos.
+/// Um lote: o nome que o `auto` e o `checar` aceitam, o tema (ordem do plano), os
+/// candidatos e se já foi medido.
 pub(crate) struct Lote {
     pub(crate) nome: &'static str,
     pub(crate) tema: &'static str,
     pub(crate) candidatos: &'static [Candidato],
+    /// Medido e decidido (desfechos no registro; execuções em `local/varredura/lotes.md`):
+    /// nenhum candidato dele fica `pendente` no registro.
+    pub(crate) medido: bool,
 }
 
 /// Os lotes, na ordem de medição.
@@ -436,48 +522,68 @@ pub(crate) const LOTES: &[Lote] = &[
         nome: "lote-1",
         tema: "(1) fila, apresentação e threads: DX11 e geral",
         candidatos: LOTE_1,
+        medido: true,
     },
     Lote {
         nome: "lote-2",
         tema: "(1) apresentação do Vulkan",
         candidatos: LOTE_2,
+        medido: true,
     },
     Lote {
         nome: "lote-3",
         tema: "(2) energia e clock por jogo (F7, cenário `jogo`)",
         candidatos: LOTE_3,
+        medido: true,
     },
     Lote {
         nome: "lote-4",
         tema: "(3) shader e compilação",
         candidatos: LOTE_4,
+        medido: true,
     },
     Lote {
         nome: "lote-5",
-        tema: "(3) shader (fim), (4) filtragem e LOD, (5) ocultas de jogos competitivos",
+        tema: "(4) filtragem e LOD, (5) ocultas de jogos competitivos",
         candidatos: LOTE_5,
+        medido: false,
     },
     Lote {
         nome: "lote-6",
         tema: "(5) ocultas de jogos competitivos e (6) resto",
         candidatos: LOTE_6,
+        medido: false,
     },
     Lote {
         nome: "lote-7",
         tema: "(6) resto",
         candidatos: LOTE_7,
+        medido: false,
+    },
+    Lote {
+        nome: "lote-8",
+        tema: "auditoria da triagem E1: shader, ocultas combinadas, ring buffer do DX11 e bind de CBV do DX12",
+        candidatos: LOTE_8,
+        medido: false,
+    },
+    Lote {
+        nome: "lote-r",
+        tema: "valores nomeados do `Reference.xml` (política de fonte): Silk, shader cache, fila e present do DX11",
+        candidatos: LOTE_R,
+        medido: false,
     },
     Lote {
         nome: "lote-w1",
         tema: "Windows: Win32PrioritySeparation (busca aberta, N1)",
         candidatos: LOTE_W1,
+        medido: false,
     },
 ];
 
 /// Maior número de candidatos num lote (PRD §7.E2).
 pub(crate) const MAXIMO_POR_LOTE: usize = 8;
 
-/// Candidatos de um lote pelo nome (`lote-3`, `LOTE_3`, `lote-w1`…).
+/// Candidatos de um lote pelo nome (`lote-3`, `LOTE_3`, `lote-r`, `lote-w1`…).
 pub(crate) fn lote_por_nome(nome: &str) -> Option<&'static [Candidato]> {
     let n = nome.to_ascii_lowercase().replace('_', "-");
     LOTES.iter().find(|l| l.nome == n).map(|l| l.candidatos)
@@ -486,6 +592,29 @@ pub(crate) fn lote_por_nome(nome: &str) -> Option<&'static [Candidato]> {
 /// Todos os candidatos dos lotes, na ordem dos lotes.
 pub(crate) fn candidatos() -> impl Iterator<Item = &'static Candidato> {
     LOTES.iter().flat_map(|l| l.candidatos.iter())
+}
+
+/// Lotes de um desfecho pendente do registro, pelo nome (`pendente (lote 8)` → `lote-8`;
+/// `pendente (lotes 5 e 8)` → `lote-5`, `lote-8`; `pendente (lote r)` → `lote-r`). Vazio
+/// se o desfecho não é pendente.
+pub(crate) fn lotes_pendentes(desfecho: &str) -> Vec<String> {
+    let Some(dentro) = desfecho
+        .strip_prefix("pendente (")
+        .and_then(|r| r.split(')').next())
+    else {
+        return Vec::new();
+    };
+    let Some(lista) = dentro
+        .strip_prefix("lotes ")
+        .or_else(|| dentro.strip_prefix("lote "))
+    else {
+        return Vec::new();
+    };
+    lista
+        .split([',', ' '])
+        .filter(|x| !x.is_empty() && *x != "e")
+        .map(|x| format!("lote-{}", x.to_ascii_lowercase()))
+        .collect()
 }
 
 #[cfg(test)]
