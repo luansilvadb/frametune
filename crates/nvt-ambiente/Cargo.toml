@@ -1,0 +1,26 @@
+[package]
+name = "nvt-ambiente"
+description = "Ambiente do kit de medição: aplica e desfaz as regras do repositório com o motor do nv_tuner, sem a janela (só desenvolvimento; não entra no MSI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Só a biblioteca (avaliador e motor), sem a GPUI da janela.
+nv-tuner = { path = "../nv-tuner", default-features = false }
+nvt-drs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Power",
+    "Win32_System_Diagnostics_ToolHelp",
+] }
+
+[lints]
+workspace = true

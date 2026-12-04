@@ -1,0 +1,18 @@
+[package]
+name = "nvt-cena"
+description = "Lógica pura da cena do nvt-bevy: fases de carga, câmera, sorteio, texturas, opções e contrato de saída (só desenvolvimento; não entra no MSI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

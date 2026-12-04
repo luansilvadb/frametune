@@ -4410,6 +4410,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvt-ambiente"
+version = "0.12.0"
+dependencies = [
+ "nv-tuner",
+ "nvt-drs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "nvt-assinar"
 version = "0.12.0"
 dependencies = [
@@ -4426,6 +4438,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "nvt-cena"
+version = "0.12.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

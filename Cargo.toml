@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/nv-tuner", "crates/nvt-drs", "crates/nvt-atualizacao", "crates/nvt-assinar", "crates/nvt-medir", "crates/nvt-sim"]
+members = ["crates/nv-tuner", "crates/nvt-drs", "crates/nvt-atualizacao", "crates/nvt-assinar", "crates/nvt-medir", "crates/nvt-sim", "crates/nvt-cena", "crates/nvt-ambiente"]
+# Fora do workspace: lock e CI próprios (Bevy; MSRV 1.97.1).
+exclude = ["crates/nvt-bevy"]
 
 [workspace.package]
 version = "0.12.0"
