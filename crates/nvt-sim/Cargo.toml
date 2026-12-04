@@ -32,6 +32,9 @@ windows = { version = "0.58", features = [
 ash = "0.38"
 # WGSL → SPIR-V em Rust puro, sem compilador externo.
 naga = { version = "30", features = ["wgsl-in", "spv-out"] }
+# Fases, câmera e texturas da cena (as mesmas do nvt-bevy; equivalência
+# bit a bit conferida em `equivalencia.rs`).
+nvt-cena = { path = "../nvt-cena" }
 
 [lints]
 workspace = true

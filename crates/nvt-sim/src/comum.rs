@@ -1,10 +1,17 @@
 //! O que a cena tem de igual em todas as APIs: carga de cada fase, câmera,
 //! texturas e o contrato de cada backend.
+//!
+//! A fase de cada instante, a câmera e as texturas vêm do `nvt-cena` (as
+//! mesmas do `nvt-bevy`), idênticas bit a bit às que o `nvt-sim` tinha antes
+//! (conferido em `equivalencia.rs`); a carga de cada fase é a do `nvt-sim`.
+
+use nvt_cena::Fase;
+
+pub use nvt_cena::texturas::{CAMADAS, TEXTURA, mips, texturas};
+pub use nvt_cena::{Mat, camera};
 
 /// Chão + prédios.
 pub const INSTANCIAS: u32 = 1 + 200 * 100;
-pub const TEXTURA: u32 = 1024;
-pub const CAMADAS: u32 = 4;
 /// Draw calls pedidas por quadro na fase presa na CPU (saem 4001: lotes
 /// iguais de 5 instâncias). Cada uma troca de pixel shader e de constantes,
 /// como um jogo com muitos objetos pequenos.
@@ -34,8 +41,8 @@ const CPU: Carga = Carga {
     lotes: Some(LOTES_CPU),
 };
 
-/// Carga no instante `t`, num ciclo de `ciclo` segundos que se repete. Fases,
-/// cada uma um quarto do ciclo:
+/// Carga no instante `t`, num ciclo de `ciclo` segundos que se repete
+/// (fase de [`nvt_cena::fase`]). Fases, cada uma um quarto do ciclo:
 /// 1. pesada e estável (GPU);
 /// 2. leve e estável (FPS alto, fila de frames em evidência);
 /// 3. presa na CPU (muitas draw calls pequenas: custo do driver);
@@ -44,20 +51,10 @@ const CPU: Carga = Carga {
 ///
 /// Com o ciclo igual à duração da sessão, cada fase ocupa um quarto dela.
 pub fn carga(t: f32, ciclo: f32) -> Carga {
-    let ciclo = ciclo.max(0.1);
-    let dentro = t.rem_euclid(ciclo);
-    match ((dentro / ciclo * 4.0) as u32).min(3) {
-        0 => PESADA,
-        1 => LEVE,
-        2 => CPU,
-        _ => {
-            let troca = (ciclo / 8.0).min(1.0);
-            if ((t / troca) as u32) % 2 == 0 {
-                PESADA
-            } else {
-                LEVE
-            }
-        }
+    match nvt_cena::fase(t, ciclo) {
+        Fase::Pesada => PESADA,
+        Fase::Leve => LEVE,
+        Fase::Cpu => CPU,
     }
 }
 
@@ -96,134 +93,11 @@ pub trait Render {
     fn tearing(&self) -> bool;
 }
 
+/// FNV-1a de 64 bits (chaves do cache de shaders).
 pub fn fnv1a(b: &[u8]) -> u64 {
     b.iter().fold(0xcbf2_9ce4_8422_2325, |h, x| {
         (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3)
     })
-}
-
-/// Quatro camadas 1024×1024 procedurais com a cadeia de mips completa, na
-/// ordem (camada, mip) de cada nível, RGBA8.
-pub fn texturas() -> Vec<Vec<u8>> {
-    let mips = TEXTURA.ilog2() + 1;
-    let mut niveis: Vec<Vec<u8>> = Vec::new();
-    for camada in 0..CAMADAS {
-        let mut base = vec![0u8; (TEXTURA * TEXTURA * 4) as usize];
-        for y in 0..TEXTURA {
-            for x in 0..TEXTURA {
-                let xadrez = ((x / (16 << camada)) + (y / (16 << camada))) % 2;
-                let ruido =
-                    (fnv1a(&[(x & 0xff) as u8, (y & 0xff) as u8, camada as u8]) & 0x3f) as u8;
-                let i = ((y * TEXTURA + x) * 4) as usize;
-                // Dá a volta em 256, como o build release sempre fez.
-                let v = (if xadrez == 0 { 40u8 } else { 200 }).wrapping_add(ruido);
-                base[i] = v;
-                base[i + 1] = v.wrapping_add((camada * 30) as u8);
-                base[i + 2] = 255 - v;
-                base[i + 3] = 255;
-            }
-        }
-        let mut atual = base;
-        let mut lado = TEXTURA;
-        for _ in 0..mips {
-            niveis.push(atual.clone());
-            if lado == 1 {
-                break;
-            }
-            let novo_lado = lado / 2;
-            let mut proximo = vec![0u8; (novo_lado * novo_lado * 4) as usize];
-            for y in 0..novo_lado {
-                for x in 0..novo_lado {
-                    for c in 0..4 {
-                        let p =
-                            |xx: u32, yy: u32| atual[((yy * lado + xx) * 4 + c) as usize] as u32;
-                        let s = p(2 * x, 2 * y)
-                            + p(2 * x + 1, 2 * y)
-                            + p(2 * x, 2 * y + 1)
-                            + p(2 * x + 1, 2 * y + 1);
-                        proximo[((y * novo_lado + x) * 4 + c) as usize] = (s / 4) as u8;
-                    }
-                }
-            }
-            atual = proximo;
-            lado = novo_lado;
-        }
-    }
-    niveis
-}
-
-/// Número de mips da textura.
-pub fn mips() -> u32 {
-    TEXTURA.ilog2() + 1
-}
-
-pub type Mat = [[f32; 4]; 4];
-
-fn mul(a: &Mat, b: &Mat) -> Mat {
-    let mut r = [[0.0; 4]; 4];
-    for (i, linha) in r.iter_mut().enumerate() {
-        for (j, v) in linha.iter_mut().enumerate() {
-            *v = (0..4).map(|k| a[i][k] * b[k][j]).sum();
-        }
-    }
-    r
-}
-
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cruz(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn ponto(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn normal(a: [f32; 3]) -> [f32; 3] {
-    let l = ponto(a, a).sqrt();
-    [a[0] / l, a[1] / l, a[2] / l]
-}
-
-/// Câmera no instante `t` (só depende do tempo): voo baixo sobre a cidade,
-/// olhando à frente e um pouco para baixo. Matriz por linhas, para
-/// `clip = M · v`; profundidade 0..1, mão esquerda.
-pub fn camera(t: f32, aspecto: f32) -> Mat {
-    let z = (t * 25.0) % 700.0;
-    let olho = [(t * 0.1).sin() * 300.0, 6.0 + (t * 0.5).sin() * 3.0, z];
-    let alvo = [
-        olho[0] + (t * 0.1 + 0.3).sin() * 10.0,
-        olho[1] - 3.0,
-        z + 30.0,
-    ];
-    let f = normal(sub(alvo, olho));
-    let s = normal(cruz([0.0, 1.0, 0.0], f));
-    let u = cruz(f, s);
-    let vista = [
-        [s[0], s[1], s[2], -ponto(s, olho)],
-        [u[0], u[1], u[2], -ponto(u, olho)],
-        [f[0], f[1], f[2], -ponto(f, olho)],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let (perto, longe) = (0.5, 3000.0);
-    let fy = 1.0 / (60f32.to_radians() / 2.0).tan();
-    let proj = [
-        [fy / aspecto, 0.0, 0.0, 0.0],
-        [0.0, fy, 0.0, 0.0],
-        [
-            0.0,
-            0.0,
-            longe / (longe - perto),
-            -perto * longe / (longe - perto),
-        ],
-        [0.0, 0.0, 1.0, 0.0],
-    ];
-    mul(&proj, &vista)
 }
 
 /// Constantes de um quadro, iguais em todas as APIs (80 bytes).

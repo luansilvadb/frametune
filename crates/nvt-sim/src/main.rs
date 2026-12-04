@@ -41,6 +41,8 @@
 mod comum;
 mod d3d11;
 mod d3d12;
+#[cfg(test)]
+mod equivalencia;
 mod hlsl;
 mod janela;
 mod vulkan;

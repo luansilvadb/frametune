@@ -4474,6 +4474,7 @@ version = "0.12.0"
 dependencies = [
  "ash",
  "naga",
+ "nvt-cena",
  "windows 0.58.0",
 ]
 
