@@ -2,22 +2,25 @@
 //! Windows e rejulgamento das regras atuais) e como ligá-los e voltá-los.
 //!
 //! Cada candidato pertence a um **cenário** do simulador:
-//! - `livre`: o simulador como é, com o FrameTune aplicado (a base);
+//! - `livre`: o simulador como é, sobre a base (as regras do repositório,
+//!   aplicadas pelo `nvt-ambiente`; veja `ambiente.rs`);
 //! - `jogo`: o simulador como um jogo competitivo, com outro nome de exe
-//!   (`nvt-sim-jogo.exe` ou `nvt-bevy-jogo.exe`, veja `sim.rs`) e um perfil
-//!   DRS de teste com o que o FrameTune dá a esses jogos (energia em
-//!   desempenho máximo);
+//!   (`nvt-sim-jogo.exe` ou `nvt-bevy-jogo.exe`, veja `sim.rs`) no perfil DRS
+//!   de teste, preparado pelo `nvt-ambiente`; a base dá a ele o que as regras
+//!   dão a um jogo competitivo (ex.: energia em desempenho máximo);
 //! - `legado`: DirectX 11 com a swap chain no modelo antigo (blt), como um
 //!   jogo antigo em janela.
 //!
 //! Antes de gravar, o nome de cada setting é conferido no próprio driver: se
 //! o ID não for o esperado, nada é gravado. O original vai para
-//! `originais.json` antes de qualquer gravação, e `voltar` o restaura. O
-//! preparo do cenário `jogo` fica em `preparo.json` e também volta.
+//! `originais.json` antes de qualquer gravação, e `voltar_candidato` o
+//! restaura. Os compostos (`ciclo-final*`, M15) não gravam nada aqui: trocam o
+//! conjunto de regras inteiro pelo ambiente ([`Tipo::Regras`]).
 
 use std::path::{Path, PathBuf};
 
 use crate::sim::Simulador;
+use nvt_ambiente::PERFIL_TESTE;
 use nvt_drs::{NvApi, Profile, Session, SettingValue};
 use serde::{Deserialize, Serialize};
 use winreg::RegKey;
@@ -28,10 +31,8 @@ const CLASSE_VIDEO: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
 const PSTATE: &str = "DisableDynamicPstate";
 
-/// Perfil DRS de teste do cenário `jogo`.
-const PERFIL_TESTE: &str = "nvt-medir: jogo de teste";
-/// Energia (Power management mode) e o valor que o FrameTune grava nos jogos
-/// competitivos (`energia-desempenho-maximo-por-jogo`).
+/// Energia (Power management mode) e o valor que a regra
+/// `energia-desempenho-maximo-por-jogo` grava nos jogos competitivos.
 const ENERGIA: u32 = 0x1057_EB71;
 const ENERGIA_MAXIMA: u32 = 1;
 
@@ -76,7 +77,7 @@ impl Cenario {
 enum Valor {
     Fixo(u32),
     /// Volta ao padrão do driver (tira o valor próprio do perfil). Serve para
-    /// rejulgar uma regra: mede o FrameTune sem ela.
+    /// rejulgar uma regra: mede a base sem ela.
     Padrao,
 }
 
@@ -173,10 +174,38 @@ pub fn eh_composto(nome: &str) -> bool {
     COMPOSTOS.contains(&nome)
 }
 
+/// O que ligar um candidato faz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tipo {
+    /// Grava as settings DRS e os valores do registro do candidato (originais
+    /// em `originais.json`).
+    Ajustes,
+    /// Composto (M15): aplica um conjunto de regras inteiro pelo ambiente
+    /// (`Ambiente::aplicar`); voltar = aplicar de novo as regras da base
+    /// (`--base-de`).
+    Regras(Fonte),
+}
+
+/// De onde vem o conjunto de regras de um composto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fonte {
+    /// `regras/` da árvore de trabalho.
+    Arvore,
+}
+
+/// Conjunto de regras que o composto aplica; `None` = não é composto.
+pub fn fonte_composto(nome: &str) -> Option<Fonte> {
+    match candidato(nome)?.tipo {
+        Tipo::Regras(f) => Some(f),
+        Tipo::Ajustes => None,
+    }
+}
+
 pub struct Candidato {
     pub nome: &'static str,
     descricao: &'static str,
     pub cenario: Cenario,
+    pub tipo: Tipo,
     drs: &'static [Drs],
     registro: &'static [Registro],
     /// APIs do simulador em que o candidato pode mudar algo (vazio = todas as
@@ -207,6 +236,7 @@ const fn drs(nome: &'static str, descricao: &'static str, drs: &'static [Drs]) -
         nome,
         descricao,
         cenario: Cenario::Livre,
+        tipo: Tipo::Ajustes,
         drs,
         registro: &[],
         apis: &[],
@@ -471,6 +501,28 @@ const CANDIDATOS: &[Candidato] = &[
             "sem-energia-por-jogo",
             "Sem a regra de energia por jogo: Power management mode no padrão do driver no perfil do jogo",
             &[no_teste(padrao(ENERGIA, Some("power management")))],
+        )
+    },
+    // ── Compostos da validação cumulativa (PRD §6.5, M15) ────────────────────
+    // A base vem de `--base-de <rev>`; ligar aplica as regras da árvore pelo
+    // ambiente e voltar aplica de novo as da base. Sem corte, nunca promovidos.
+    Candidato {
+        tipo: Tipo::Regras(Fonte::Arvore),
+        so_pedido: true,
+        ..drs(
+            "ciclo-final",
+            "Conjunto final: as regras da árvore de trabalho contra as da base (--base-de), no perfil global",
+            &[],
+        )
+    },
+    Candidato {
+        cenario: Cenario::Jogo,
+        tipo: Tipo::Regras(Fonte::Arvore),
+        so_pedido: true,
+        ..drs(
+            "ciclo-final-jogo",
+            "Conjunto final no jogo de teste: as regras da árvore contra as da base (--base-de), no global, no perfil de teste e no Windows",
+            &[],
         )
     },
 ];
@@ -794,6 +846,9 @@ pub fn conferir(sim: Simulador) -> Result<(), String> {
             if c.arquivado { ", arquivado" } else { "" },
             c.descricao
         );
+        if let Tipo::Regras(Fonte::Arvore) = c.tipo {
+            println!("  aplica as regras da árvore pelo ambiente (só com --base-de <rev>)");
+        }
         for d in c.drs {
             let nome = s.api().setting_name(d.id).unwrap_or_else(|| "?".into());
             let ok = match d.nome_contem {
@@ -847,6 +902,14 @@ pub fn conferir(sim: Simulador) -> Result<(), String> {
             }
         }
     }
+    drop(s);
+    match nvt_ambiente::apps_do_perfil_de_teste()? {
+        None => {
+            println!("perfil “{PERFIL_TESTE}”: não existe (o cenário `jogo` não está preparado)")
+        }
+        Some(apps) if apps.is_empty() => println!("perfil “{PERFIL_TESTE}”: existe, sem apps"),
+        Some(apps) => println!("perfil “{PERFIL_TESTE}”: {}", apps.join(", ")),
+    }
     Ok(())
 }
 
@@ -855,6 +918,11 @@ pub fn conferir(sim: Simulador) -> Result<(), String> {
 pub fn ligar(pasta: &Path, nome: &str, dica: bool, sim: Simulador) -> Result<(), String> {
     let c = candidato(nome)
         .ok_or_else(|| format!("candidato desconhecido “{nome}”: {}", nomes().join(", ")))?;
+    if c.tipo != Tipo::Ajustes {
+        return Err(format!(
+            "“{nome}” é composto (troca o conjunto de regras inteiro): só no `auto {nome} --base-de <rev>`"
+        ));
+    }
     if let Some(o) = ler_originais(pasta)? {
         return Err(format!(
             "“{}” já está ligado: rode `nvt-medir voltar` antes",
@@ -990,7 +1058,8 @@ fn tirar_proprio(s: &Session<'_>, p: Profile<'_>, id: u32) -> Result<(), String>
     }
 }
 
-/// Volta o candidato ligado (se houver). Não mexe no preparo do cenário.
+/// Volta o candidato ligado (se houver). Não mexe nas regras nem no preparo
+/// (isso é do ambiente: `ambiente::voltar` faz as três etapas).
 pub fn voltar_candidato(pasta: &Path) -> Result<Option<String>, String> {
     let Some(o) = ler_originais(pasta)? else {
         return Ok(None);
@@ -1031,99 +1100,6 @@ pub fn voltar_candidato(pasta: &Path) -> Result<Option<String>, String> {
         reiniciar_driver()?;
     }
     Ok(Some(o.candidato))
-}
-
-/// Volta tudo: o candidato ligado e o preparo dos cenários.
-pub fn voltar(pasta: &Path) -> Result<(), String> {
-    let c = voltar_candidato(pasta)?;
-    let p = desfazer_preparo(pasta)?;
-    match (c, p) {
-        (None, false) => println!("nada a voltar."),
-        (Some(c), _) => println!("voltou ao original: {c}"),
-        (None, true) => println!("preparo dos cenários desfeito."),
-    }
-    Ok(())
-}
-
-// ── Preparo do cenário `jogo` ───────────────────────────────────────────────
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct Preparo {
-    /// O kit criou o perfil de teste (e o apaga no fim).
-    perfil_criado: bool,
-    /// Cópia do simulador com o nome do jogo.
-    exe: Option<PathBuf>,
-}
-
-fn arquivo_preparo(pasta: &Path) -> PathBuf {
-    pasta.join("preparo.json")
-}
-
-/// Prepara o cenário `jogo`: copia o simulador para o exe de teste
-/// (`exe_jogo`) e cria o perfil de teste com o exe e a energia em
-/// desempenho máximo (o que o FrameTune dá a um jogo competitivo).
-/// Parte 2 (M3): sai daqui para o `nvt-ambiente`.
-pub fn preparar_jogo(pasta: &Path, sim: &Path, exe_jogo: &str) -> Result<(), String> {
-    if arquivo_preparo(pasta).exists() {
-        desfazer_preparo(pasta)?;
-    }
-    let exe = sim.with_file_name(exe_jogo);
-    let api = NvApi::load().map_err(texto)?;
-    let s = Session::open(&api).map_err(texto)?;
-    if let Some((p, _)) = s.find_application(exe_jogo).map_err(texto)? {
-        let nome = s.profile_info(p).map_err(texto)?.name;
-        if nome != PERFIL_TESTE {
-            return Err(format!(
-                "{exe_jogo} já está no perfil “{nome}” do driver: tire-o antes"
-            ));
-        }
-    }
-    let mut preparo = Preparo {
-        perfil_criado: false,
-        exe: Some(exe.clone()),
-    };
-    let existe = s.find_profile_by_name(PERFIL_TESTE).map_err(texto)?;
-    preparo.perfil_criado = existe.is_none();
-    std::fs::create_dir_all(pasta).map_err(|e| e.to_string())?;
-    let json = serde_json::to_vec_pretty(&preparo).map_err(|e| e.to_string())?;
-    std::fs::write(arquivo_preparo(pasta), json).map_err(|e| format!("preparo.json: {e}"))?;
-
-    std::fs::copy(sim, &exe).map_err(|e| format!("copiar o simulador: {e}"))?;
-    let p = match existe {
-        Some(p) => p,
-        None => s.create_profile(PERFIL_TESTE).map_err(texto)?,
-    };
-    if s.find_application(exe_jogo).map_err(texto)?.is_none() {
-        s.create_application(p, exe_jogo, None).map_err(texto)?;
-    }
-    s.set_setting_u32(p, ENERGIA, ENERGIA_MAXIMA)
-        .map_err(texto)?;
-    s.save().map_err(texto)?;
-    Ok(())
-}
-
-/// Desfaz o preparo: apaga o perfil de teste (se o kit o criou) e a cópia do
-/// simulador. `true` se havia algo a desfazer.
-pub fn desfazer_preparo(pasta: &Path) -> Result<bool, String> {
-    let Ok(b) = std::fs::read(arquivo_preparo(pasta)) else {
-        return Ok(false);
-    };
-    let p: Preparo =
-        serde_json::from_slice(&b).map_err(|e| format!("preparo.json ilegível: {e}"))?;
-    if p.perfil_criado {
-        let api = NvApi::load().map_err(texto)?;
-        let s = Session::open(&api).map_err(texto)?;
-        if let Some(perfil) = s.find_profile_by_name(PERFIL_TESTE).map_err(texto)? {
-            s.delete_profile(perfil).map_err(texto)?;
-            s.save().map_err(texto)?;
-        }
-    }
-    if let Some(exe) = &p.exe {
-        let _ = std::fs::remove_file(exe);
-    }
-    std::fs::remove_file(arquivo_preparo(pasta))
-        .map_err(|e| format!("apagar preparo.json: {e}"))?;
-    Ok(true)
 }
 
 /// Reinicia o driver de vídeo da NVIDIA (`pnputil /restart-device`) para ele
@@ -1304,6 +1280,35 @@ mod testes {
                 .iter()
                 .all(|c| candidato(c).is_none() || eh_composto(c))
         );
+    }
+
+    #[test]
+    fn compostos() {
+        for (nome, cenario) in [
+            ("ciclo-final", Cenario::Livre),
+            ("ciclo-final-jogo", Cenario::Jogo),
+        ] {
+            let c = candidato(nome).unwrap();
+            assert_eq!(c.cenario, cenario, "{nome}");
+            assert_eq!(c.tipo, Tipo::Regras(Fonte::Arvore), "{nome}");
+            assert_eq!(fonte_composto(nome), Some(Fonte::Arvore));
+            assert!(c.so_pedido && c.regra.is_none() && c.rejulga.is_none());
+            assert!(c.drs.is_empty() && c.registro.is_empty());
+            assert!(eh_composto(nome));
+            assert!(crate::auto::isento_do_corte(nome, false, false));
+            assert!(!nomes_auto(true).contains(&nome));
+        }
+        // Todo composto é do tipo Regras, e só eles.
+        for c in CANDIDATOS {
+            assert_eq!(
+                eh_composto(c.nome),
+                matches!(c.tipo, Tipo::Regras(_)),
+                "{}",
+                c.nome
+            );
+        }
+        assert_eq!(fonte_composto("sem-sync"), None);
+        assert_eq!(fonte_composto("nao-existe"), None);
     }
 
     #[test]

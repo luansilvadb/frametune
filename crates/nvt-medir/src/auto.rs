@@ -25,6 +25,19 @@
 //! - Passadas 5–8: confirmação, com sessões novas de base e candidato, para
 //!   quem melhorou (com `--controle`, para todos).
 //!
+//! **Base** (PRD §4, `ambiente.rs`). As regras do repositório (da árvore, ou
+//! de `--base-de <rev>`), aplicadas pelo kit com o motor do `nv_tuner`; o
+//! FrameTune instalado fica desligado e fechado. Antes de cada sessão, com o
+//! candidato desligado, o FrameTune é conferido e a base é replanejada (tem de
+//! estar exatamente como as regras pedem); na troca de API as regras são
+//! aplicadas de novo. No fim, sempre (também em erro ou Ctrl+C), candidato →
+//! regras → preparo voltam e o DRS é comparado com o de antes.
+//!
+//! **Compostos** (M15). `ciclo-final` (`livre`) e `ciclo-final-jogo`
+//! (`jogo`), só com `--base-de <rev>`: ligar = aplicar as regras da árvore,
+//! voltar = aplicar de novo as da base. Sem corte, nunca promovidos; a
+//! execução serve ao `decidir --validacao`.
+//!
 //! **Instável** (M16). Candidato cuja sessão derruba o simulador (código ≠ 0)
 //! ou o trava (mais de [`FATOR_TRAVADO`]× a duração prevista; o processo é
 //! encerrado) sai da execução e fica em `instaveis.txt`; base que falha
@@ -50,7 +63,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::ambiente::Base;
+use crate::ambiente::{Base, interrupcao};
 use crate::candidatos::{self, Cenario};
 use crate::estatistica::{ALFA_CONFIRMA, ALFA_DANO, ALFA_DESCOBERTA, ainda_pode};
 use crate::quadros::{self, Trava};
@@ -213,6 +226,9 @@ pub struct Opcoes {
     pub controle: bool,
     /// `--sem-corte`.
     pub sem_corte: bool,
+    /// `--base-de <rev>`: a base são as regras dessa revisão (validação
+    /// cumulativa, M15); `None` = as da árvore.
+    pub base_de: Option<String>,
 }
 
 impl Opcoes {
@@ -392,6 +408,11 @@ fn rodar_simulador(exe: &Path, args: &[OsString], limite: Duration) -> Result<St
     let status = loop {
         match filho.try_wait() {
             Ok(Some(st)) => break Some(st),
+            Ok(None) if interrupcao::pedida() => {
+                let _ = filho.kill();
+                let _ = filho.wait();
+                break None;
+            }
             Ok(None) if inicio.elapsed() >= limite => {
                 let _ = filho.kill();
                 let _ = filho.wait();
@@ -406,6 +427,9 @@ fn rodar_simulador(exe: &Path, args: &[OsString], limite: Duration) -> Result<St
     };
     let saida = saida.join().unwrap_or_default();
     let erros = erros.join().unwrap_or_default();
+    // O Ctrl+C chega também ao simulador: a sessão não conta e o candidato
+    // não vira instável.
+    interrupcao::conferir().map_err(Falha::Erro)?;
     match status {
         None => Err(Falha::Instavel(format!(
             "{nome} passou de {} s ({FATOR_TRAVADO}× o previsto) e foi encerrado",
@@ -465,7 +489,8 @@ impl<'a> Rodada<'a> {
 
     /// Uma sessão do simulador. Grava `<sessão>.json` e o simulador grava
     /// `<sessão>.quadros`; o CSV do PresentMon chega no fim da passada.
-    /// Devolve o pid.
+    /// Devolve o pid. A base já foi conferida ([`Base::antes_da_sessao`],
+    /// com o candidato desligado).
     fn sessao(
         &mut self,
         c: Cenario,
@@ -474,7 +499,6 @@ impl<'a> Rodada<'a> {
         uteis: u32,
         aquecer: u32,
     ) -> Result<u32, Falha> {
-        self.base.antes_da_sessao(api)?;
         let exe = self.sim.with_file_name(self.o.sim.exe(c));
         let mut args: Vec<OsString> = [
             "--api",
@@ -512,8 +536,9 @@ impl<'a> Rodada<'a> {
             .ok_or_else(|| Falha::Erro("resumo do simulador sem pid".into()))
     }
 
-    /// Liga o candidato (se não for a base), roda a sessão e volta, mesmo com
-    /// erro na sessão. Base que falha aborta.
+    /// Confere a base (candidato desligado), liga o candidato (se não for a
+    /// base), roda a sessão e volta, mesmo com erro na sessão. Base que falha
+    /// aborta. O composto liga e volta pelo ambiente.
     fn sessao_rotulo(
         &mut self,
         e: &Estrato,
@@ -522,6 +547,7 @@ impl<'a> Rodada<'a> {
     ) -> Result<Feita, Falha> {
         let arquivo = relatorio::proxima_sessao(pasta, rotulo);
         let (uteis, sim) = (self.o.uteis, self.o.sim);
+        self.base.antes_da_sessao(&e.api)?;
         if rotulo == "base" {
             let pid = self
                 .sessao(e.cenario, &e.api, &arquivo, uteis, AQUECER_SESSAO)
@@ -533,10 +559,19 @@ impl<'a> Rodada<'a> {
                 hz_fim,
             });
         }
-        candidatos::ligar(Path::new(PASTA), rotulo, false, sim)?;
+        let composto = candidatos::fonte_composto(rotulo);
+        match composto {
+            Some(f) => self.base.ligar_composto(f, &e.api)?,
+            None => candidatos::ligar(Path::new(PASTA), rotulo, false, sim)?,
+        }
         let r = self.sessao(e.cenario, &e.api, &arquivo, uteis, AQUECER_SESSAO);
         let hz_fim = self.base.hz_agora();
-        candidatos::voltar_candidato(Path::new(PASTA))?;
+        match composto {
+            Some(_) => self.base.voltar_composto(&e.api)?,
+            None => {
+                candidatos::voltar_candidato(Path::new(PASTA))?;
+            }
+        }
         match r {
             Ok(pid) => Ok(Feita {
                 pid,
@@ -676,6 +711,7 @@ impl<'a> Rodada<'a> {
             };
             println!("aquecimento {} ({aquecer} s)", e.api);
             let tmp = self.pasta.join(format!("aquecimento-{}.csv", e.api));
+            self.base.antes_da_sessao(&e.api)?;
             self.sessao(Cenario::Livre, &e.api, &tmp, 1, aquecer)
                 .map_err(|f| format!("aquecimento: {}", f.texto()))?;
             let _ = std::fs::remove_file(tmp.with_extension("json"));
@@ -921,11 +957,16 @@ pub fn montar_meta(e: &EntradaMeta<'_>) -> Value {
         "pipeline": if bevy { json!(o.pipeline()) } else { Value::Null },
         "controle": o.controle,
         "sem_corte": o.sem_corte,
+        "base_de": o.base_de,
         "mascara": relatorio::mascara_json(o.sim.mascara()),
         "criterio": criterio(),
     });
     for k in CAMPOS_AMBIENTE {
         m[k] = e.ambiente.get(k).cloned().unwrap_or(Value::Null);
+    }
+    // Com --base-de: as regras da árvore, que os compostos ligam.
+    if let Some(v) = e.ambiente.get("regras_compostos") {
+        m["regras_compostos"] = v.clone();
     }
     m
 }
@@ -1051,6 +1092,13 @@ pub fn opcoes(args: &[String]) -> Result<Opcoes, String> {
             .duration_since(UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64),
     };
+    let base_de = match opcao(args, "--base-de") {
+        Some(v) if !v.starts_with("--") => Some(v),
+        _ if tem("--base-de") => {
+            return Err("--base-de precisa de uma revisão (ex.: 3eb74b8)".into());
+        }
+        _ => None,
+    };
     Ok(Opcoes {
         sim,
         uteis,
@@ -1061,7 +1109,18 @@ pub fn opcoes(args: &[String]) -> Result<Opcoes, String> {
         pipeline,
         controle: tem("--controle"),
         sem_corte: tem("--sem-corte"),
+        base_de,
     })
+}
+
+/// Compostos só fazem sentido contra outra revisão (`--base-de`).
+pub fn conferir_compostos(lista: &[&'static str], o: &Opcoes) -> Result<(), String> {
+    match lista.iter().find(|c| candidatos::eh_composto(c)) {
+        Some(c) if o.base_de.is_none() => Err(format!(
+            "“{c}” compara as regras da árvore com as de outra revisão: use --base-de <rev> (ex.: 3eb74b8)"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Nomes pedidos (argumentos antes da primeira opção).
@@ -1118,16 +1177,23 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
     } else {
         por_nome(&pedidos, o.sim)?
     };
+    conferir_compostos(&lista, &o)?;
     let estratos = estratos(&lista, &o.apis);
     let (sessoes_max, min_max, min_tipico) = estimativa(&estratos, &o);
 
     if args.iter().any(|a| a == "--plano") {
-        // Só a agenda: não compila o simulador nem confere o ambiente.
+        // Só a agenda: não compila o simulador nem lê ou grava o ambiente.
         println!(
             "simulador {} · cena “{}” · APIs {}",
             o.sim.nome(),
             o.cena(),
             o.apis.join(", ")
+        );
+        println!(
+            "base: regras {} aplicadas pelo kit (FrameTune instalado desligado e fechado)",
+            o.base_de
+                .as_deref()
+                .map_or_else(|| "da árvore de trabalho".to_owned(), |r| format!("de {r}"))
         );
         if o.controle {
             println!("controle: sem corte, confirmação sempre");
@@ -1145,10 +1211,19 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
     // Conferências antes de mexer em qualquer coisa.
     conferir_nada_ligado()?;
     let inicio = Instant::now();
-    let mut base = Base::abrir(o.sim)?;
-    let r = executar(&o, &lista, &estratos, &mut base, (min_tipico, min_max));
+    let mut base = Base::abrir(o.sim, o.base_de.as_deref())?;
+    let mut pasta_exec = None;
+    let r = executar(
+        &o,
+        &lista,
+        &estratos,
+        &mut base,
+        (min_tipico, min_max),
+        &mut pasta_exec,
+    );
     // A base volta sempre, também depois de erro.
     let fechado = base.fechar();
+    registrar_fim(pasta_exec.as_deref(), &r, &fechado);
     let execucao = r?;
     fechado?;
 
@@ -1160,21 +1235,28 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let arquivo = o.sim.arquivo_decisoes();
-    let mut decididos = ler_decisoes(arquivo);
-    for (c, d) in &decisoes {
-        decididos.insert(
-            c.clone(),
-            Decidido {
-                decisao: *d,
-                execucao: nome_exec.clone(),
-                cena: o.cena(),
-                cenas: Vec::new(),
-            },
-        );
+    if let Some(rev) = &o.base_de {
+        // A base não é a da árvore: nada vira decisão nem proposta.
+        texto.push_str(&format!(
+            "\n--base-de {rev}: decisões não gravadas e sem proposta; valide com `nvt-medir decidir {nome_exec}:<apis> --validacao`\n"
+        ));
+    } else {
+        let arquivo = o.sim.arquivo_decisoes();
+        let mut decididos = ler_decisoes(arquivo);
+        for (c, d) in &decisoes {
+            decididos.insert(
+                c.clone(),
+                Decidido {
+                    decisao: *d,
+                    execucao: nome_exec.clone(),
+                    cena: o.cena(),
+                    cenas: Vec::new(),
+                },
+            );
+        }
+        let _ = gravar_decisoes(arquivo, &decididos);
+        texto.push_str(&crate::promocao::gerar(&execucao, &decisoes)?);
     }
-    let _ = gravar_decisoes(arquivo, &decididos);
-    texto.push_str(&crate::promocao::gerar(&execucao, &decisoes)?);
     texto.push_str(&format!("\ntempo total: {}\n", tempo(inicio)));
     std::fs::write(execucao.join("relatorio.txt"), &texto)
         .map_err(|e| format!("relatorio.txt: {e}"))?;
@@ -1182,18 +1264,36 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Compila, cria a execução, prepara o cenário `jogo` e mede. Devolve a
-/// pasta da execução; um erro no meio fica em `erro.txt` dela.
+/// Registra no `erro.txt` da execução o motivo de um erro no meio e se o
+/// ambiente foi desfeito (o relatório da execução abortada).
+fn registrar_fim<T>(pasta: Option<&Path>, r: &Result<T, String>, fechado: &Result<(), String>) {
+    let (Some(p), Err(e)) = (pasta, r) else {
+        return;
+    };
+    let desfeito = match fechado {
+        Ok(()) => "ambiente desfeito: DRS e registro iguais aos de antes".to_owned(),
+        Err(f) => format!("o Desfazer falhou ({f}): rode `nvt-medir voltar`"),
+    };
+    let _ = std::fs::write(
+        p.join("erro.txt"),
+        format!("execução abortada: {e}\n{desfeito}\n"),
+    );
+}
+
+/// Compila, cria a execução (a pasta vai para `pasta_exec`), prepara o
+/// cenário `jogo` e mede. Devolve a pasta da execução.
 fn executar(
     o: &Opcoes,
     lista: &[&'static str],
     estratos: &[Estrato],
     base: &mut Base,
     (min_tipico, min_max): (f64, f64),
+    pasta_exec: &mut Option<PathBuf>,
 ) -> Result<PathBuf, String> {
     let sim = o.sim.compilar()?;
     let execucao = execucoes().join(carimbo());
     std::fs::create_dir_all(&execucao).map_err(|e| format!("{}: {e}", execucao.display()))?;
+    *pasta_exec = Some(execucao.clone());
     gravar_meta(&execucao, lista, o, base);
     println!(
         "execução {} · {} · {} estratos · típico ~{min_tipico:.0} min (pior caso ~{min_max:.0} min) · não use o PC até o fim",
@@ -1207,9 +1307,6 @@ fn executar(
     }
     if medido.is_ok() {
         medido = Rodada::nova(&sim, &execucao, o, base).medir(estratos);
-    }
-    if let Err(e) = &medido {
-        let _ = std::fs::write(execucao.join("erro.txt"), e);
     }
     medido.map(|_| execucao)
 }
@@ -1230,9 +1327,10 @@ pub fn checar(args: &[String]) -> Result<(), String> {
     } else {
         por_nome(&pedidos, o.sim)?
     };
+    conferir_compostos(&lista, &o)?;
     let estratos = estratos(&lista, &o.apis);
     conferir_nada_ligado()?;
-    let mut base = Base::abrir(o.sim)?;
+    let mut base = Base::abrir(o.sim, o.base_de.as_deref())?;
     let r = checar_com(&o, &lista, &estratos, &mut base);
     let fechado = base.fechar();
     let t = r?;
@@ -1353,7 +1451,7 @@ pub fn calibrar(args: &[String]) -> Result<(), String> {
         v.parse().map_err(|_| "--sessoes precisa ser um número")
     })?;
     conferir_nada_ligado()?;
-    let mut base = Base::abrir(o.sim)?;
+    let mut base = Base::abrir(o.sim, o.base_de.as_deref())?;
     let r = calibrar_com(&o, n, &mut base);
     let fechado = base.fechar();
     let t = r?;
@@ -1381,6 +1479,7 @@ fn calibrar_com(o: &Opcoes, n: u32, base: &mut Base) -> Result<String, String> {
     let mut rodada = Rodada::nova(&sim, &execucao, o, base);
     for e in &estratos {
         let tmp = execucao.join(format!("aquecimento-{}.csv", e.api));
+        rodada.base.antes_da_sessao(&e.api)?;
         rodada
             .sessao(Cenario::Livre, &e.api, &tmp, 1, 20)
             .map_err(|f| format!("aquecimento: {}", f.texto()))?;
@@ -1511,6 +1610,7 @@ mod testes {
             pipeline: false,
             controle: false,
             sem_corte: false,
+            base_de: None,
         }
     }
 
@@ -1709,6 +1809,41 @@ mod testes {
         assert_eq!(n.cena(), CENA);
         let c = opcoes(&args("--sim bevy --controle --sem-corte --semente 1")).unwrap();
         assert!(c.controle && c.sem_corte);
+        assert_eq!(c.base_de, None);
+        let r = opcoes(&args("--sim bevy --base-de 3eb74b8 --semente 1")).unwrap();
+        assert_eq!(r.base_de.as_deref(), Some("3eb74b8"));
+        assert!(opcoes(&args("--base-de")).is_err());
+        assert!(opcoes(&args("--base-de --sim bevy")).is_err());
+    }
+
+    #[test]
+    fn compostos_so_com_base_de() {
+        let lista = ["ciclo-final", "sem-sync"];
+        assert!(conferir_compostos(&lista, &o_bevy()).is_err());
+        let com = Opcoes {
+            base_de: Some("3eb74b8".into()),
+            ..o_bevy()
+        };
+        assert!(conferir_compostos(&lista, &com).is_ok());
+        assert!(conferir_compostos(&["sem-sync"], &o_bevy()).is_ok());
+        // Estratos: ciclo-final no `livre`, ciclo-final-jogo no `jogo`.
+        let e = estratos(&["ciclo-final", "ciclo-final-jogo"], &com.apis);
+        let por: Vec<(String, Vec<&str>)> = e
+            .iter()
+            .map(|x| (x.rotulo(), x.candidatos.clone()))
+            .collect();
+        assert_eq!(
+            por,
+            [
+                ("livre/dx12".to_owned(), vec!["ciclo-final"]),
+                ("livre/vulkan".to_owned(), vec!["ciclo-final"]),
+                ("jogo/dx12".to_owned(), vec!["ciclo-final-jogo"]),
+                ("jogo/vulkan".to_owned(), vec!["ciclo-final-jogo"]),
+            ]
+        );
+        // Pelo nome, no Bevy e no nvt-sim.
+        assert!(por_nome(&["ciclo-final-jogo".into()], Simulador::Bevy).is_ok());
+        assert!(por_nome(&["ciclo-final".into()], Simulador::NvtSim).is_ok());
     }
 
     fn sessao_com(osc: f64) -> Sessao {
@@ -1852,7 +1987,28 @@ mod testes {
         assert_eq!(m["criterio"]["GANHO_MINIMO"], 2.0);
         assert_eq!(m["criterio"]["DANO_MINIMO"], 1.0);
         assert_eq!(m["criterio"]["MIN_SESSOES"], 4);
-        // Sem o ambiente (hoje), os campos existem e ficam nulos.
+        assert!(m["base_de"].is_null());
+        assert!(m.get("regras_compostos").is_none());
+        // Com --base-de: a revisão e as regras dos compostos.
+        let com = Opcoes {
+            base_de: Some("3eb74b8".into()),
+            ..o_bevy()
+        };
+        let m = montar_meta(&EntradaMeta {
+            commit: "abc".into(),
+            driver: "621.40".into(),
+            gpu: "GPU".into(),
+            lista: &["ciclo-final"],
+            o: &com,
+            ambiente: json!({
+                "regras": {"origem": "3eb74b8", "sha_settings": "s", "sha_base": "a"},
+                "regras_compostos": {"origem": "arvore", "sha_settings": "s", "sha_base": "b"},
+            }),
+        });
+        assert_eq!(m["base_de"], "3eb74b8");
+        assert_eq!(m["regras"]["origem"], "3eb74b8");
+        assert_eq!(m["regras_compostos"]["origem"], "arvore");
+        // Sem o ambiente, os campos existem e ficam nulos.
         let m = montar_meta(&EntradaMeta {
             commit: String::new(),
             driver: String::new(),

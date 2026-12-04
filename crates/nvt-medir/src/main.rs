@@ -6,29 +6,39 @@
 //!
 //! ```text
 //! nvt-medir conferir [--sim X]       só lê: nome e valor atual de cada setting candidata
+//!                                    e os apps do perfil de teste
 //! nvt-medir ligar <candidato> [--sim X]
 //!                                    grava o candidato (guarda o original antes)
-//! nvt-medir voltar                   volta tudo ao original (candidato e cenários)
-//! nvt-medir estado                   mostra o candidato ligado
+//! nvt-medir voltar                   volta tudo ao original: candidato → regras → preparo,
+//!                                    comparando com o snapshot de antes
+//! nvt-medir estado                   candidato, regras e preparo do ambiente, exes de teste
+//!                                    no DRS e o perfil de teste ("nada aplicado" se vazio)
+//! nvt-medir ambiente plano|aplicar|ida-e-volta [--de <rev>] [--sim X]
+//!                                    a base (regras do repositório): o plano (só lê), aplicar
+//!                                    e deixar, ou aplicar e desfazer conferindo o snapshot
 //! nvt-medir capturar [rotulo]        uma sessão com o PresentMon (rótulo padrão: o candidato ligado ou "base")
 //! nvt-medir relatorio [pasta]        métricas por sessão e comparação com "base"
 //! nvt-medir auto [candidatos|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano]
 //!                [--apis …] [--uteis 12] [--ciclo 6] [--semente N] [--sem-corte] [--controle]
-//!                [--latencia 1|2] [--pipeline]
+//!                [--latencia 1|2] [--pipeline] [--base-de <rev>]
 //!                                    tudo sozinho com um simulador (veja `auto.rs`); nunca grava em regras/
-//! nvt-medir checar [candidatos] [--sim X] [--latencia 1|2] [--pipeline]
+//! nvt-medir checar [candidatos] [--sim X] [--latencia 1|2] [--pipeline] [--base-de <rev>]
 //!                                    uma sessão curta de cada candidato: cada ajuste pegou? a trava passa?
-//! nvt-medir calibrar [--sessoes 8] [--sim X]
+//! nvt-medir calibrar [--sessoes 8] [--sim X] [--base-de <rev>]
 //!                                    variação entre bases curtas, por API
 //! nvt-medir decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]
 //!                                    decisão conjunta (veja `promocao.rs`); só ele grava em regras/
 //! ```
 //!
 //! `--sim` escolhe o simulador: `nvt-sim` (padrão; DX11, DX12 e Vulkan) ou
-//! `bevy` (DX12 e Vulkan). Tudo fica em `local/medicao/` (fora do git): os
-//! CSVs do PresentMon, `originais.json`, `preparo.json`, as decisões
-//! (`decisoes.json`, `decisoes-bevy.json`, `decisoes-conjuntas.json`) e
-//! `decisoes/<carimbo>/` do `decidir`.
+//! `bevy` (DX12 e Vulkan). A base de toda sessão são as regras do repositório
+//! aplicadas pelo próprio kit (`ambiente.rs`), com o FrameTune instalado
+//! desligado (Desfazer tudo) e fechado; `--base-de <rev>` usa as regras de
+//! outra revisão (validação cumulativa, com os compostos `ciclo-final*`).
+//! Tudo fica em `local/medicao/` (fora do git): os CSVs do PresentMon,
+//! `originais.json` do candidato, `ambiente/` (originais das regras, snapshot
+//! e preparo), as decisões (`decisoes.json`, `decisoes-bevy.json`,
+//! `decisoes-conjuntas.json`) e `decisoes/<carimbo>/` do `decidir`.
 
 mod ambiente;
 mod auto;
@@ -60,13 +70,9 @@ fn main() -> ExitCode {
                 candidatos::nomes().join(", ")
             )),
         },
-        Some("voltar") => candidatos::voltar(Path::new(PASTA)),
-        Some("estado") => candidatos::estado(Path::new(PASTA)).map(|c| {
-            println!(
-                "{}",
-                c.unwrap_or_else(|| "nenhum candidato ligado (base)".into())
-            );
-        }),
+        Some("voltar") => ambiente::voltar(),
+        Some("estado") => ambiente::estado(),
+        Some("ambiente") => ambiente::comando(&args[1..]),
         Some("capturar") => capturar(&args[1..]),
         Some("relatorio") => {
             relatorio::imprimir(Path::new(args.get(1).map_or(PASTA, String::as_str)))
@@ -90,14 +96,15 @@ fn main() -> ExitCode {
 }
 
 const AJUDA: &str = "uso: nvt-medir conferir [--sim X] | ligar <candidato> [--sim X] | voltar | estado | \
+ambiente plano|aplicar|ida-e-volta [--de <rev>] [--sim X] | \n\
 capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \n\
 auto [candidatos|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano] [--apis …] [--uteis N] [--ciclo N] [--semente N] \
-[--sem-corte] [--controle] [--latencia 1|2] [--pipeline] | \n\
-checar [candidatos] [--sim X] | calibrar [--sessoes N] [--sim X] | \n\
+[--sem-corte] [--controle] [--latencia 1|2] [--pipeline] [--base-de <rev>] | \n\
+checar [candidatos] [--sim X] [--base-de <rev>] | calibrar [--sessoes N] [--sim X] [--base-de <rev>] | \n\
 decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]";
 
 /// `--sim` de um comando (padrão: `nvt-sim`).
-fn simulador_pedido(args: &[String]) -> Result<sim::Simulador, String> {
+pub(crate) fn simulador_pedido(args: &[String]) -> Result<sim::Simulador, String> {
     match opcao(args, "--sim") {
         Some(v) => sim::Simulador::de_nome(&v),
         None if args.iter().any(|a| a == "--sim") => Err("--sim precisa de um valor".into()),

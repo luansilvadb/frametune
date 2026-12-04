@@ -358,7 +358,8 @@ pub fn gerar(execucao: &Path, decisoes: &BTreeMap<String, Decisao>) -> Result<St
     let mut t = String::from("\n══ proposta (nada gravado em regras/) ══\n");
     let mut alguma = false;
     for (nome, dec) in decisoes {
-        if *dec != Decisao::Promover {
+        // Compostos nunca viram proposta (validação cumulativa).
+        if *dec != Decisao::Promover || candidatos::eh_composto(nome) {
             continue;
         }
         let Some(c) = candidatos::candidato(nome) else {

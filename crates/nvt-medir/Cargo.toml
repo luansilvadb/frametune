@@ -9,11 +9,13 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Ambiente de medição: a base de toda sessão são as regras do repositório,
+# aplicadas e desfeitas com o motor do nv_tuner (sem a janela).
+nvt-ambiente = { path = "../nvt-ambiente" }
 nvt-drs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Confere o texto das regras antes do `decidir --aplicar` gravar (já era
-# dependência de teste; o lock não muda).
+# Lê `regras/jogos.toml` no `decidir` (gatilho dos exes genéricos).
 toml.workspace = true
 winreg.workspace = true
 
