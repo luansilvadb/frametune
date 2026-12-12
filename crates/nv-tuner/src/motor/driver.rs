@@ -9,6 +9,9 @@ use nvt_drs::{
     Setting, SettingValue, Status,
 };
 
+use crate::deteccao;
+use crate::nucleo::EstadoHags;
+
 /// Perfil que contém um executável.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PerfilEncontrado {
@@ -64,6 +67,11 @@ pub trait DriverStore {
     /// desconhecido), para fontes sem NVAPI.
     fn exibicao(&self) -> InfoExibicao {
         InfoExibicao::default()
+    }
+    /// HAGS neste boot. Nunca falha: sem conseguir ler, é desconhecido (o
+    /// padrão, para fontes que não leem o Windows).
+    fn hags(&self) -> EstadoHags {
+        EstadoHags::default()
     }
 }
 
@@ -169,5 +177,14 @@ impl DriverStore for DrsReal<'_> {
 
     fn exibicao(&self) -> InfoExibicao {
         nvt_drs::ler_exibicao_principal(self.sessao.api())
+    }
+
+    fn hags(&self) -> EstadoHags {
+        match deteccao::hags::ler() {
+            Ok(Some(true)) => EstadoHags::Ligado,
+            Ok(Some(false)) => EstadoHags::Desligado,
+            Ok(None) => EstadoHags::SemSuporte,
+            Err(_) => EstadoHags::Desconhecido,
+        }
     }
 }

@@ -8,12 +8,14 @@
 //! - Fatos do jogo: [`facts::analisar_com_lista_de_processos`] levanta exe
 //!   principal, API gráfica, DLSS,
 //!   Reflex e anticheat ([`GameTraits`]), cada fato com [`Confianca`].
+//! - HAGS: [`hags::ler`] diz se a placa suporta e se está ligado neste boot.
 //!
 //! Os tipos aqui são independentes de [`crate::nucleo`] e do `nvt-drs`; a
 //! conversão fica em [`crate::motor::varredura`].
 
 pub mod arch;
 pub mod facts;
+pub mod hags;
 pub mod lacunas;
 pub mod launchers;
 pub mod model;

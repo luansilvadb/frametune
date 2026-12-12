@@ -161,7 +161,8 @@ impl Ambiente {
         let api = abrir_api()?;
         let d = DrsReal::abrir(&api).map_err(texto)?;
         let exibicao = registro.exibicao.map_or_else(|| d.exibicao(), Into::into);
-        let capacidades = varredura::capacidades_com_exibicao(&d, exibicao)?;
+        let d = DrsCongelado::com_exibicao(d, exibicao);
+        let capacidades = varredura::capacidades(&d)?;
         let gpu = d
             .gpus()
             .map_err(texto)?

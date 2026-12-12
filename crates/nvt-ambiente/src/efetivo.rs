@@ -6,17 +6,14 @@
 //! - VBS, HVCI e Credential Guard: `Win32_DeviceGuard`.
 //! - Mitigações de CPU: `NtQuerySystemInformation` 201 (Spectre v2) e 196
 //!   (Meltdown), as mesmas do módulo `SpeculationControl` da Microsoft.
-//! - HAGS: capacidades WDDM 2.7 do adaptador (`D3DKMTQueryAdapterInfo`).
+//! - HAGS: a leitura do app (`nv_tuner::deteccao::hags`).
 
 use std::process::Command;
 
+use nv_tuner::deteccao::hags;
 use nv_tuner::motor::sistema::Sistema;
 use nv_tuner::nucleo::catalogo::Raiz;
 use serde::{Deserialize, Serialize};
-use windows_sys::Wdk::Graphics::Direct3D::{
-    D3DKMT_ADAPTERINFO, D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2, D3DKMT_QUERYADAPTERINFO,
-    D3DKMTCloseAdapter, D3DKMTEnumAdapters2, D3DKMTQueryAdapterInfo, KMTQAITYPE_WDDM_2_7_CAPS,
-};
 use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 
@@ -77,7 +74,7 @@ impl Efetivo {
             credential_guard,
             spectre_v2: informacao(CLASSE_ESPECULACAO)? & 1 != 0,
             kva_shadow: informacao(CLASSE_KVA_SHADOW)? & 1 != 0,
-            hags: hags(&capacidades_wddm27()?)?,
+            hags: hags::ler()?,
         })
     }
 }
@@ -98,21 +95,6 @@ fn device_guard(json: &str) -> Result<(bool, bool, bool), String> {
     Ok((status == 2, servicos.contains(&2), servicos.contains(&1)))
 }
 
-/// HAGS pelas capacidades de cada adaptador: bit 0 = suporta, bit 1 = ligado.
-fn hags(capacidades: &[u32]) -> Result<Option<bool>, String> {
-    let mut ligados = capacidades
-        .iter()
-        .filter(|c| **c & 1 != 0)
-        .map(|c| c & 2 != 0);
-    let Some(primeiro) = ligados.next() else {
-        return Ok(None);
-    };
-    if ligados.any(|l| l != primeiro) {
-        return Err("HAGS ligado em uma placa e desligado em outra".into());
-    }
-    Ok(Some(primeiro))
-}
-
 fn informacao(classe: i32) -> Result<u32, String> {
     let mut dados = [0u32; 2];
     let mut lidos = 0u32;
@@ -131,52 +113,6 @@ fn informacao(classe: i32) -> Result<u32, String> {
     Err(format!(
         "NtQuerySystemInformation({classe}) falhou: {status:#010x}"
     ))
-}
-
-/// Capacidades WDDM 2.7 de cada adaptador que as responde.
-fn capacidades_wddm27() -> Result<Vec<u32>, String> {
-    let mut pedido = D3DKMT_ENUMADAPTERS2 {
-        NumAdapters: 0,
-        pAdapters: std::ptr::null_mut(),
-    };
-    // SAFETY: com `pAdapters` nulo a chamada só preenche `NumAdapters` (a
-    // quantidade máxima), num struct nosso.
-    let st = unsafe { D3DKMTEnumAdapters2(&mut pedido) };
-    if st < 0 {
-        return Err(format!("D3DKMTEnumAdapters2 falhou: {st:#010x}"));
-    }
-    let mut lista = vec![D3DKMT_ADAPTERINFO::default(); pedido.NumAdapters as usize];
-    pedido.pAdapters = lista.as_mut_ptr();
-    // SAFETY: `pAdapters` aponta para `NumAdapters` itens graváveis de
-    // `lista`, que não é realocada enquanto a chamada roda.
-    let st = unsafe { D3DKMTEnumAdapters2(&mut pedido) };
-    if st < 0 {
-        return Err(format!("D3DKMTEnumAdapters2 falhou: {st:#010x}"));
-    }
-    lista.truncate(pedido.NumAdapters as usize);
-    let mut v = Vec::new();
-    for a in &lista {
-        let mut caps = 0u32;
-        let mut consulta = D3DKMT_QUERYADAPTERINFO {
-            hAdapter: a.hAdapter,
-            Type: KMTQAITYPE_WDDM_2_7_CAPS,
-            pPrivateDriverData: (&raw mut caps).cast(),
-            PrivateDriverDataSize: size_of::<u32>() as u32,
-        };
-        // SAFETY: `hAdapter` veio da enumeração e só é fechado abaixo;
-        // `pPrivateDriverData` aponta para os 4 bytes graváveis de `caps`
-        // (D3DKMT_WDDM_2_7_CAPS é um u32 de bits).
-        let st = unsafe { D3DKMTQueryAdapterInfo(&mut consulta) };
-        if st >= 0 {
-            v.push(caps);
-        }
-        let fechar = D3DKMT_CLOSEADAPTER {
-            hAdapter: a.hAdapter,
-        };
-        // SAFETY: fecha uma vez o handle que a enumeração abriu para nós.
-        unsafe { D3DKMTCloseAdapter(&fechar) };
-    }
-    Ok(v)
 }
 
 /// Roda um comando de leitura no PowerShell do Windows.
@@ -301,14 +237,6 @@ mod testes {
         );
         assert!(device_guard("").is_err());
         assert!(device_guard(r#"{"VirtualizationBasedSecurityStatus":2}"#).is_err());
-    }
-
-    #[test]
-    fn hags_ignora_placa_sem_suporte_e_recusa_divergencia() {
-        assert_eq!(hags(&[0b1011, 0]), Ok(Some(true)));
-        assert_eq!(hags(&[0b0001]), Ok(Some(false)));
-        assert_eq!(hags(&[0, 0]), Ok(None));
-        assert!(hags(&[0b0011, 0b0001]).is_err());
     }
 
     #[test]

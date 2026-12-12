@@ -83,6 +83,9 @@ pub struct Capabilities {
     /// VRR do monitor principal (`NvAPI_Disp_GetVRRInfo`).
     #[serde(default)]
     pub vrr: EstadoVrr,
+    /// HAGS neste boot.
+    #[serde(default)]
+    pub hags: EstadoHags,
 }
 
 /// VRR (G-SYNC / G-SYNC Compatible) do monitor principal. `None` =
@@ -93,6 +96,30 @@ pub struct EstadoVrr {
     pub possivel: Option<bool>,
     /// `bIsVRREnabled`: VRR ligado no painel da NVIDIA.
     pub ativo: Option<bool>,
+}
+
+/// HAGS (agendamento de GPU acelerado por hardware) que vale neste boot, não
+/// o que o registro pede para o próximo.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoHags {
+    /// Não deu para ler; condições sobre ele nunca casam.
+    #[default]
+    Desconhecido,
+    SemSuporte,
+    Desligado,
+    Ligado,
+}
+
+impl EstadoHags {
+    /// A GPU e o driver suportam? `None` = desconhecido.
+    pub const fn suportado(self) -> Option<bool> {
+        match self {
+            Self::Desconhecido => None,
+            Self::SemSuporte => Some(false),
+            Self::Desligado | Self::Ligado => Some(true),
+        }
+    }
 }
 
 impl Capabilities {
@@ -136,6 +163,7 @@ impl Capabilities {
             driver_version: Versao::default(),
             refresh_mhz: None,
             vrr: EstadoVrr::default(),
+            hags: EstadoHags::default(),
         }
     }
 }
