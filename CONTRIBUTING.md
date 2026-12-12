@@ -68,8 +68,9 @@ português do Brasil, com acentuação correta.
 
 ### Laboratório
 
-Os crates de medição não entram no MSI nem no CI. Quem mexe neles roda os
-comandos desta seção.
+Os crates de medição não entram no MSI nem no CI. Rode os comandos desta
+seção quando mexer neles e também quando mudar a API do `nv-tuner` ou do
+`nvt-drs`: o laboratório usa os dois, e o CI não acusa a quebra.
 
 | Crate | Papel |
 |---|---|
@@ -187,7 +188,10 @@ pôr código na `main` ou criar uma tag `v*`. Três configurações fecham isso:
 1. **Environment `release`**: *Settings → Environments*, com *Selected branches
    and tags* e só a regra de **tag** `v*`. Hoje está **sem** revisores
    obrigatórios (decisão do mantenedor, 2026-11-26); com eles, cada lançamento
-   esperaria a aprovação antes de o job `msi` ler o secret. Pela CLI:
+   esperaria a aprovação antes de o job `msi` ler o secret. Risco que fica:
+   quem puder criar uma tag `v*` num commit da `main` com CI verde publica uma
+   release assinada sem aprovação; o workflow sozinho não fecha isso, o que
+   protege é a conta do mantenedor e os itens 2 e 3. Pela CLI:
 
    ```powershell
    gh api -X PUT repos/luansilvadb/frametune/environments/release -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"
