@@ -14,6 +14,7 @@
 
 pub mod arch;
 pub mod facts;
+pub mod lacunas;
 pub mod launchers;
 pub mod model;
 pub mod processos;
@@ -25,6 +26,7 @@ pub use facts::{
     AnaliseJogo, ApiGrafica, CandidatoExe, Confianca, DllNvidia, Fato, FatoAnticheat, FatosDlss,
     GameTraits, MotivoExe,
 };
+pub use lacunas::Lacunas;
 pub use launchers::{FalhaScanner, RelatorioVarredura};
 pub use model::{DetectedGame, Launcher, deduplicar, pasta_canonica};
 pub use processos::{

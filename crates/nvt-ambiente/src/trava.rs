@@ -2,19 +2,20 @@
 //! da CPU: nada é desligado se um jogo instalado exigir a proteção, e "não
 //! sei" conta como exigência.
 //!
-//! [`EXIGENCIAS`] diz, por anticheat, o que uma **fonte oficial** exige e o
-//! que ela mostra que não é exigido (lista oficial de requisitos que não cita
-//! a proteção). O que não está em nenhuma das duas colunas é "sem
-//! confirmação": a proteção fica ligada.
+//! Confirmar é uma **fonte oficial dizer que a proteção não é exigida**. Uma
+//! lista de requisitos que não a cita não diz isso, e até 2026-12-12 nenhuma
+//! fonte lida diz: por isso [`EXIGENCIAS`] não tem coluna de liberação, e
+//! qualquer anticheat instalado mantém toda proteção ligada. Para liberar
+//! uma, a tabela precisa antes da frase da fonte.
 //!
 //! [`levantar`] só lê: jogos instalados (nunca a pasta de um jogo aberto) e
 //! serviços registrados. Um anticheat instalado sem jogo conhecido também
-//! conta.
+//! conta, e o que a varredura não conseguiu ler trava como falha.
 
 use nv_tuner::deteccao::facts::analisar_com_lista_de_processos;
 use nv_tuner::deteccao::{
-    AnaliseJogo, DetectedGame, GameTraits, ProcessosDoSistema, ServicosSistema, listar_processos,
-    varrer_bibliotecas,
+    AnaliseJogo, DetectedGame, GameTraits, Lacunas, ProcessosDoSistema, RelatorioVarredura,
+    ServicosSistema, listar_processos, varrer_bibliotecas,
 };
 use nv_tuner::nucleo::BaseJogos;
 use nv_tuner::nucleo::jogos::Anticheat;
@@ -50,13 +51,11 @@ struct Exigencia {
     prefixos: &'static [&'static str],
     /// Exigido, segundo a fonte.
     exige: &'static [Protecao],
-    /// Fora da lista oficial de requisitos.
-    livre: &'static [Protecao],
-    /// Fonte oficial; vazia = nenhuma encontrada (tudo sem confirmação).
+    /// Fonte oficial dos requisitos; vazia = nenhuma encontrada.
     fonte: &'static str,
 }
 
-use Protecao::{Hvci, MitigacoesCpu, Vbs};
+use Protecao::{Hvci, Vbs};
 
 /// Lido nas fontes oficiais em 2026-12-12.
 const EXIGENCIAS: [Exigencia; 14] = [
@@ -65,7 +64,6 @@ const EXIGENCIAS: [Exigencia; 14] = [
         servicos: &["vgk", "vgc"],
         prefixos: &[],
         exige: &[Vbs, Hvci],
-        livre: &[MitigacoesCpu],
         fonte: "https://support.riotgames.com/en-us/riot/performance/vanguard-security-requirements",
     },
     Exigencia {
@@ -73,17 +71,14 @@ const EXIGENCIAS: [Exigencia; 14] = [
         servicos: &[],
         prefixos: &["FACEIT"],
         exige: &[Vbs],
-        livre: &[MitigacoesCpu],
         fonte: "https://support.faceit.com/hc/en-us/articles/23117181142556",
     },
-    // Os requisitos extras são ligados por cada jogo; a lista oficial de
-    // opções não cita as mitigações de CPU, e VBS/HVCI ficam em dúvida.
+    // Os requisitos extras são ligados por cada jogo: a fonte não diz quais.
     Exigencia {
         nome: "Easy Anti-Cheat",
         servicos: &["EasyAntiCheat", "EasyAntiCheat_EOS"],
         prefixos: &[],
         exige: &[],
-        livre: &[MitigacoesCpu],
         fonte: "https://easy.ac/support/articles/additional-security-requirements",
     },
     // "VBS Capable" e "HVCI Capable": não diz se precisam estar ligados.
@@ -92,7 +87,6 @@ const EXIGENCIAS: [Exigencia; 14] = [
         servicos: &["EAAntiCheatService"],
         prefixos: &[],
         exige: &[],
-        livre: &[MitigacoesCpu],
         fonte: "https://www.ea.com/games/battlefield/battlefield-6/news/get-ready-for-battlefield-6",
     },
     Exigencia {
@@ -100,7 +94,6 @@ const EXIGENCIAS: [Exigencia; 14] = [
         servicos: &[],
         prefixos: &[],
         exige: &[],
-        livre: &[Vbs, Hvci, MitigacoesCpu],
         fonte: "https://support.activision.com/articles/trusted-platform-module-and-secure-boot",
     },
     Exigencia {
@@ -108,7 +101,6 @@ const EXIGENCIAS: [Exigencia; 14] = [
         servicos: &[],
         prefixos: &[],
         exige: &[],
-        livre: &[Vbs, Hvci, MitigacoesCpu],
         fonte: "https://store.steampowered.com/app/2767030/Marvel_Rivals/",
     },
     sem_fonte("BattlEye", &["BEService", "BEDaisy"], &[]),
@@ -131,7 +123,6 @@ const fn sem_fonte(
         servicos,
         prefixos,
         exige: &[],
-        livre: &[],
         fonte: "",
     }
 }
@@ -199,13 +190,12 @@ impl Levantamento {
                     Some(e) if e.exige.contains(p) => {
                         v.push(format!("{onde} exige {nome}: {}", e.fonte));
                     }
-                    Some(e) if e.livre.contains(p) => {}
                     Some(e) if !e.fonte.is_empty() => v.push(format!(
-                        "{onde}: a fonte oficial não confirma que {nome} pode ser desligado: {}",
+                        "{onde}: a fonte oficial não diz que dá para desligar {nome}: {}",
                         e.fonte
                     )),
                     _ => v.push(format!(
-                        "{onde}: sem fonte oficial que confirme que {nome} pode ser desligado"
+                        "{onde}: sem fonte oficial que diga que dá para desligar {nome}"
                     )),
                 }
             }
@@ -266,11 +256,21 @@ fn somar_servicos(l: &mut Levantamento, servicos: &ServicosSistema) {
     }
 }
 
+/// O que a varredura não leu pode ser o jogo que exige a proteção.
+fn somar_falhas(l: &mut Levantamento, rel: &RelatorioVarredura) {
+    let falhas = rel.falhas.iter();
+    l.falhas
+        .extend(falhas.map(|f| format!("{}: {}", f.launcher, f.erro)));
+    l.falhas.extend_from_slice(&rel.lacunas);
+}
+
 /// Lê os jogos e serviços deste PC. Só lê, e nunca a pasta de um jogo aberto
 /// (que vira falha: sem ler, não dá para saber).
 pub fn levantar() -> Levantamento {
     let mut l = Levantamento::default();
-    let servicos = ServicosSistema::ler();
+    let lacunas = Lacunas::default();
+    let servicos = ServicosSistema::ler_com(&lacunas);
+    l.falhas.extend(lacunas.tomar());
     somar_servicos(&mut l, &servicos);
     let base = match BaseJogos::embutida() {
         Ok(b) => b,
@@ -280,11 +280,7 @@ pub fn levantar() -> Levantamento {
         }
     };
     let rel = varrer_bibliotecas();
-    l.falhas.extend(
-        rel.falhas
-            .iter()
-            .map(|f| format!("{}: {}", f.launcher, f.erro)),
-    );
+    somar_falhas(&mut l, &rel);
     let processos = match listar_processos() {
         Ok(p) => p,
         Err(e) => {
@@ -321,6 +317,7 @@ pub fn levantar() -> Levantamento {
 mod testes {
     use nv_tuner::deteccao::registro::Servico;
 
+    use super::Protecao::MitigacoesCpu;
     use super::*;
 
     const TODAS: [Protecao; 3] = [Vbs, Hvci, MitigacoesCpu];
@@ -344,22 +341,21 @@ mod testes {
     }
 
     #[test]
-    fn exigencia_ou_duvida_trava_e_so_fonte_oficial_libera() {
-        // Vanguard exige VBS e HVCI, e não lista as mitigações.
-        let l = com("Riot Vanguard");
-        for p in [Vbs, Hvci] {
-            let v = l.impedimentos(&[p]);
-            assert_eq!(v.len(), 1);
-            assert!(v[0].contains("exige") && v[0].contains("support.riotgames.com"));
+    fn todo_anticheat_trava_toda_protecao() {
+        // Nenhuma fonte diz que uma proteção não é exigida, e não citá-la não
+        // conta: nem para quem publica a lista de requisitos.
+        let nomes = EXIGENCIAS.iter().map(|e| e.nome);
+        for a in nomes.chain(["Anticheat fora da tabela"]) {
+            for p in TODAS {
+                assert_eq!(com(a).impedimentos(&[p]).len(), 1, "{a}: {}", p.nome());
+            }
         }
-        assert!(l.impedimentos(&[MitigacoesCpu]).is_empty());
-        // Fonte que não confirma, anticheat sem fonte e nome fora da tabela.
-        assert_eq!(com("EA Javelin").impedimentos(&[Vbs, Hvci]).len(), 2);
-        for a in ["BattlEye", "VAC", "Blizzard", "próprio do jogo", "Outro"] {
-            assert_eq!(com(a).impedimentos(&TODAS).len(), 3, "{a}");
-        }
-        // Lista oficial sem nenhuma das proteções; jogo sem anticheat.
-        assert!(com("Ricochet").impedimentos(&TODAS).is_empty());
+        // Exigido e sem confirmação não se confundem na mensagem.
+        let v = com("Riot Vanguard").impedimentos(&TODAS);
+        let exige: Vec<bool> = v.iter().map(|m| m.contains(" exige ")).collect();
+        assert_eq!(exige, [true, true, false]);
+        assert!(v.iter().all(|m| m.contains("support.riotgames.com")));
+        // Jogo sem anticheat não impede nada.
         assert!(Levantamento::default().impedimentos(&TODAS).is_empty());
     }
 
@@ -367,8 +363,17 @@ mod testes {
     fn o_que_nao_deu_para_conferir_trava_tudo() {
         let mut l = Levantamento::default();
         somar_servicos(&mut l, &ServicosSistema::default());
+        let rel = RelatorioVarredura {
+            falhas: vec![nv_tuner::deteccao::FalhaScanner {
+                launcher: nv_tuner::deteccao::Launcher::Steam,
+                erro: "negado".into(),
+            }],
+            lacunas: vec![r"E:\Jogos: unidade ausente".into()],
+            ..RelatorioVarredura::default()
+        };
+        somar_falhas(&mut l, &rel);
         for p in TODAS {
-            assert_eq!(l.impedimentos(&[p]).len(), 1);
+            assert_eq!(l.impedimentos(&[p]).len(), 3);
         }
         // Quem não desliga proteção (HAGS) não depende da trava.
         assert!(l.impedimentos(&[]).is_empty());

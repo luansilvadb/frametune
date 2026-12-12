@@ -3,6 +3,8 @@
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
 
+use crate::deteccao::lacunas::Lacunas;
+
 /// Hive de origem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hive {
@@ -10,29 +12,40 @@ pub enum Hive {
     Hkcu,
 }
 
-fn abrir(hive: Hive, caminho: &str) -> Option<RegKey> {
+fn abrir(hive: Hive, caminho: &str, lacunas: &Lacunas) -> Option<RegKey> {
     let raiz = match hive {
         Hive::Hklm => RegKey::predef(HKEY_LOCAL_MACHINE),
         Hive::Hkcu => RegKey::predef(HKEY_CURRENT_USER),
     };
-    raiz.open_subkey_with_flags(caminho, KEY_READ | KEY_WOW64_64KEY)
-        .ok()
+    lacunas.ler(
+        caminho,
+        raiz.open_subkey_with_flags(caminho, KEY_READ | KEY_WOW64_64KEY),
+    )
+}
+
+fn nomes_das_subchaves(k: &RegKey, caminho: &str, lacunas: &Lacunas) -> Vec<String> {
+    k.enum_keys()
+        .filter_map(|n| lacunas.ler(caminho, n))
+        .collect()
 }
 
 /// Lê um valor texto (REG_SZ/REG_EXPAND_SZ).
-pub fn texto(hive: Hive, caminho: &str, valor: &str) -> Option<String> {
-    abrir(hive, caminho)?.get_value::<String, _>(valor).ok()
+pub fn texto(hive: Hive, caminho: &str, valor: &str, lacunas: &Lacunas) -> Option<String> {
+    let k = abrir(hive, caminho, lacunas)?;
+    lacunas.ler(format_args!(r"{caminho}\{valor}"), k.get_value(valor))
 }
 
 /// Lê um valor DWORD.
 pub fn dword(hive: Hive, caminho: &str, valor: &str) -> Option<u32> {
-    abrir(hive, caminho)?.get_value::<u32, _>(valor).ok()
+    abrir(hive, caminho, &Lacunas::default())?
+        .get_value::<u32, _>(valor)
+        .ok()
 }
 
 /// Nomes das subchaves (vazio se a chave não existir).
-pub fn subchaves(hive: Hive, caminho: &str) -> Vec<String> {
-    abrir(hive, caminho)
-        .map(|k| k.enum_keys().filter_map(Result::ok).collect())
+pub fn subchaves(hive: Hive, caminho: &str, lacunas: &Lacunas) -> Vec<String> {
+    abrir(hive, caminho, lacunas)
+        .map(|k| nomes_das_subchaves(&k, caminho, lacunas))
         .unwrap_or_default()
 }
 
@@ -61,19 +74,19 @@ const UNINSTALL: [(Hive, &str); 3] = [
 ];
 
 /// Todas as entradas de desinstalação (HKLM 64/32 bits e HKCU).
-pub fn entradas_desinstalacao() -> Vec<EntradaDesinstalacao> {
+pub fn entradas_desinstalacao(lacunas: &Lacunas) -> Vec<EntradaDesinstalacao> {
     let mut out = Vec::new();
     for (hive, base) in UNINSTALL {
-        let Some(raiz) = abrir(hive, base) else {
+        let Some(raiz) = abrir(hive, base, lacunas) else {
             continue;
         };
-        for nome in raiz.enum_keys().filter_map(Result::ok) {
-            let Ok(k) = raiz.open_subkey_with_flags(&nome, KEY_READ) else {
+        for nome in nomes_das_subchaves(&raiz, base, lacunas) {
+            let Some(k) = lacunas.ler(&nome, raiz.open_subkey_with_flags(&nome, KEY_READ)) else {
                 continue;
             };
             let ler = |v: &str| {
-                k.get_value::<String, _>(v)
-                    .ok()
+                lacunas
+                    .ler(format_args!(r"{nome}\{v}"), k.get_value::<String, _>(v))
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
             };
@@ -110,13 +123,17 @@ pub struct ServicosSistema {
 
 impl ServicosSistema {
     pub fn ler() -> Self {
+        Self::ler_com(&Lacunas::default())
+    }
+
+    /// [`Self::ler`], anotando o que não deu para ler.
+    pub fn ler_com(lacunas: &Lacunas) -> Self {
         let base = r"SYSTEM\CurrentControlSet\Services";
-        let Some(raiz) = abrir(Hive::Hklm, base) else {
+        let Some(raiz) = abrir(Hive::Hklm, base, lacunas) else {
             return Self::default();
         };
-        let servicos = raiz
-            .enum_keys()
-            .filter_map(Result::ok)
+        let servicos = nomes_das_subchaves(&raiz, base, lacunas)
+            .into_iter()
             .map(|nome| {
                 let tipo = raiz
                     .open_subkey_with_flags(&nome, KEY_READ)
