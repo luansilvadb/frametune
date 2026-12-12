@@ -46,7 +46,7 @@ pub fn pasta_de_sistema(pasta: &Path) -> bool {
     raiz || program_files || s == windows || s.starts_with(&format!("{windows}\\"))
 }
 
-/// Classifica uma entrada; `sonda` decide pela pasta (injetável nos testes).
+/// Classifica uma entrada; `sonda` decide pela pasta.
 pub fn classificar(
     e: &EntradaDesinstalacao,
     sonda: impl Fn(&Path) -> bool,

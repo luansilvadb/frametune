@@ -57,8 +57,9 @@ cargo test -p nv-tuner -p nvt-drs -p nvt-atualizacao -p nvt-assinar --locked
 ```
 
 Os testes cobrem só o que protege o PC de quem usa: gravação no driver, na
-tela e no Windows (com a lista permitida), Desfazer tudo, atualização assinada
-e a carga das regras embutidas. Teste novo só se proteger uma dessas coisas.
+tela e no Windows (com a lista permitida), Desfazer tudo, a trava de jogo ou
+anticheat aberto, atualização assinada e a carga das regras e das tabelas de
+detecção embutidas. Teste novo só se proteger uma dessas coisas.
 Teste que precisa do driver NVIDIA ou de administrador é
 `#[ignore = "motivo"]`: o CI não tem GPU NVIDIA, e nada grava no DRS em teste
 não ignorado.
