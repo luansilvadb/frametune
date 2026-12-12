@@ -5,6 +5,9 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+- O app liga o agendamento de GPU acelerado por hardware do Windows, se estiver desligado.
+- Esse ajuste vale depois de reiniciar o PC e volta no Desfazer tudo.
+
 ## [0.12.1] - 2026-12-04
 
 - As regras foram revistas com um simulador novo, sem mudar o que o app aplica.
