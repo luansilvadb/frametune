@@ -2,8 +2,8 @@
 //! valores e chaves do Windows do catálogo passam.
 
 use nv_tuner::nucleo::{
-    Arquitetura, BaseJogos, Capabilities, Catalogo, ConjuntoRegras, ErroRegra, GameFacts,
-    Preferences, SETTINGS_TOML, Status, avaliar,
+    Arquitetura, BaseJogos, Capabilities, Catalogo, ConjuntoRegras, ErroRegra, EstadoHags,
+    GameFacts, Preferences, SETTINGS_TOML, Status, avaliar,
 };
 
 fn catalogo() -> Catalogo {
@@ -47,6 +47,24 @@ fn regras_e_jogos_embutidos_carregam() {
     assert!(r.regras.iter().all(|r| r.status == Status::Estavel));
     let b = BaseJogos::embutida().unwrap_or_else(|e| panic!("{e}"));
     assert!(!b.jogos().is_empty());
+}
+
+#[test]
+fn hags_so_entra_no_plano_com_suporte_confirmado() {
+    let r = ConjuntoRegras::embutido().unwrap();
+    for (hags, esperado) in [
+        (EstadoHags::Desligado, Some(2)),
+        // Já ligado continua no plano: sair dele faria o app voltar o original.
+        (EstadoHags::Ligado, Some(2)),
+        (EstadoHags::SemSuporte, None),
+        (EstadoHags::Desconhecido, None),
+    ] {
+        let mut caps = Capabilities::tipicas(Arquitetura::Turing);
+        caps.hags = hags;
+        let plano = avaliar(&caps, &[], &Preferences::default(), &r);
+        let pedido = plano.sistema_global.iter().find(|m| m.setting == "hags");
+        assert_eq!(pedido.map(|m| m.valor), esperado, "{hags:?}");
+    }
 }
 
 #[test]
@@ -189,4 +207,8 @@ valores = {{ on = 1 }}
     assert!(Catalogo::from_toml("s.toml", &toml(ifeo, "CpuPriorityClass", false)).is_err());
     // Debugger no IFEO desviaria o jogo para outro programa.
     assert!(Catalogo::from_toml("s.toml", &toml(ifeo, "Debugger", true)).is_err());
+    // Na chave do HAGS, só o valor dele.
+    let video = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
+    assert!(Catalogo::from_toml("s.toml", &toml(video, "HwSchMode", false)).is_ok());
+    assert!(Catalogo::from_toml("s.toml", &toml(video, "TdrLevel", false)).is_err());
 }

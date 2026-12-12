@@ -6,8 +6,8 @@ do crate `nv-tuner` e embutidas no binário.
 
 | Arquivo | Conteúdo |
 |---|---|
-| `settings.toml` | Catálogo de settings: nome simbólico → ID DRS e valores aceitos, e os ajustes do Windows (`[[sistema]]`) numa lista permitida de chaves do registro (também é a lista permitida de gravação) |
-| `base.toml` | Regras: baseline global, V-Sync e G-SYNC sempre desligados e override de DLSS |
+| `settings.toml` | Catálogo de settings: nome simbólico → ID DRS e valores aceitos, e os ajustes do Windows (`[[sistema]]`) numa lista permitida de lugares do registro (também é a lista permitida de gravação) |
+| `base.toml` | Regras: baseline global, V-Sync e G-SYNC sempre desligados, HAGS ligado no Windows e override de DLSS |
 | `jogos.toml` | Base de jogos competitivos: executáveis, anticheat e o que ajustar dentro de cada jogo |
 | `candidatos-atlas.md` | Itens do guia do AtlasOS medidos, com o protocolo da captura manual em jogo |
 | `candidatos-drs.md` | Settings DRS fora do guia do Atlas, rejulgamento das regras, os simuladores e o critério (estabilidade > latência > FPS) |
@@ -25,7 +25,10 @@ do crate `nv-tuner` e embutidas no binário.
   no perfil do jogo. Energia ou clock fora do jogo (perfil global ou ajuste
   do Windows sempre ativo) vai para decisão humana.
 - Toda regra tem motivo e evidência, sem dados pessoais.
-- Só regras `estavel`, com evidência medida, entram no app.
+- Só regras `estavel`, com evidência medida, entram no app. Exceção:
+  `hags-ligado` entrou por decisão do dono, com uma rodada só e sem a
+  confirmação que o critério pede
+  ([resultado](candidatos-sistema.md#resultado-do-hags-1-12122026)).
 - Regra só sai com piora medida: tirá-la melhora a medição, com
   confirmação, e nenhuma API piora. Sem ganho no simulador ela fica, e o `motivo` anota
   "sem evidência de ganho". Higiene (shader cache, indicadores, filtragem
@@ -36,7 +39,7 @@ do crate `nv-tuner` e embutidas no binário.
 - Ajuste que exige reiniciar o PC só entra medido com reinício, pela mesma
   régua ([Com reinício](candidatos-drs.md#com-reinício)). Proteção exigida por
   um jogo instalado, ou sem fonte oficial que confirme que ele não a exige,
-  fica ligada.
+  fica ligada. O app só grava o registro; quem reinicia o PC é o usuário.
 
 ## Medição
 
@@ -60,7 +63,8 @@ do crate `nv-tuner` e embutidas no binário.
 - **Com reinício.** VBS, HVCI, mitigações de CPU e HAGS só valem depois de
   reiniciar e são medidos pelo `nvt-medir reinicio`, que conta boots no lugar
   de sessões, sem rodada limítrofe. Ele só reinicia o PC com `--sozinho` e
-  não propõe regra.
+  não propõe regra. A regra `hags-ligado` não entra na base do `auto`: o
+  efeito dela só viria no boot seguinte.
 - **Protocolo antigo.** As 3 sessões de 60 s de
   [`candidatos-atlas.md`](candidatos-atlas.md) valem para a captura manual em
   jogo e explicam as execuções automáticas até 02/12. A "Medição automática"

@@ -131,7 +131,8 @@ nas linhas 19, 20, 30, 44, 45, 64, 73, 85 e 86.
 - **Reabertura** (12/12/2026, linhas 16, 32, 33 e 35). Descartadas por exigir
   reinício, sem medição; agora o `nvt-medir reinicio` mede entre boots. Fontes
   novas [M17] e [M18]. A linha 16 foi medida no mesmo dia (`hags-1`, campanha
-  `20261212-151048`), sem promoção; as outras três seguem pendentes.
+  `20261212-151048`), sem promoção; ligar o HAGS virou a regra `hags-ligado`
+  por decisão do dono. As outras três seguem pendentes.
 - **Busca aberta 1** (linhas 1–54). Fontes [M1]–[M16], [N1], [C1], [C2],
   [A1]–[A11]. Cobriu os recursos de jogo do Windows (Modo de Jogo, Game Bar e
   DVR, FSO, OWG, VRR, Auto HDR, preferência de GPU), agendamento de GPU e MPO,
@@ -224,7 +225,7 @@ O valor lido no fim tem de ser igual ao do começo (0x26). Uma promoção sai do
 | 13 | VRR do Windows para DX11 | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`VRROptimizeEnable`) | item de REG_SZ | global | 0/1 ([M7]) | descartado: W6 (VRR contra a regra `sync-desligado`; também W3) | [M7] |
 | 14 | Auto HDR | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`AutoHDREnable`) | item de REG_SZ | global | 0/1 ([M6]) | não alcançado (W3): exige tela HDR e jogo reconhecido; muda a cor | [M6] |
 | 15 | Preferência de GPU por app | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `<caminho do exe>` (`GpuPreference`) | item de REG_SZ, nome = caminho | por exe | 0 padrão / 1 economia / 2 alto desempenho ([M6]) | descartado: W7 (só há escolha com mais de uma GPU; também W4) | [M6] |
-| 16 | HAGS | HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers → `HwSchMode` | DWORD | global | 1 desligado / 2 ligado ([M9]) | já medido com reinício (W1 reaberto): `hags-1`, não promovido (DX11 piora, DX12 sem efeito, Vulkan melhora sem confirmação; [`candidatos-sistema.md`](candidatos-sistema.md#resultado-do-hags-1-12122026)); `hags-2` não se aplica a um PC com HAGS já ligado | [M9] |
+| 16 | HAGS | HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers → `HwSchMode` | DWORD | global | 1 desligado / 2 ligado ([M9]) | já medido com reinício (W1 reaberto): `hags-1`, não promovido (DX11 piora, DX12 sem efeito, Vulkan melhora sem confirmação; [`candidatos-sistema.md`](candidatos-sistema.md#resultado-do-hags-1-12122026)); `hags-2` não se aplica a um PC com HAGS já ligado; o ligado é a regra `hags-ligado`, por decisão do dono, com essa rodada só e sem confirmação | [M9] |
 | 17 | MPO desligado | HKLM\SOFTWARE\Microsoft\Windows\Dwm → `OverlayTestMode` | DWORD | global | 5 ([N1]) | descartado: W1 (o Bevy DX12 em plano de overlay seria alcançado) | [N1] |
 | 18 | MPO desligado (forma nova) | HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers → `DisableOverlays` | DWORD | global | 1, sem fonte | descartado: W0 (também W1) | — |
 | 19 | Power throttling desligado (global) | HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling → `PowerThrottlingOff` | DWORD | global | 1 ([M4]) | não alcançado (W3): o processo em primeiro plano com foco já roda em QoS alto ([M3]); também W5 | [M3], [M4] |

@@ -120,6 +120,27 @@ vsync = "force_off"
 gsync_global = "off"
 gsync_app_state = "forcar_off"
 
+# ── Windows ──────────────────────────────────────────────────────────────────
+# Entrou por decisão do dono, com uma rodada só e sem a confirmação que o
+# critério pede (candidatos-sistema.md). A condição é o suporte, não o estado:
+# com o HAGS já ligado, o app não grava nada.
+
+[[regra]]
+id = "hags-ligado"
+descricao = "Agendamento de GPU acelerado por hardware (HAGS) ligado no Windows"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "No DX11 medido, o HAGS ligado deu menos latência e mais FPS; no DX12 e no Vulkan foi um pouco pior em estabilidade. Entrou por decisão do dono, sem a rodada de confirmação. Vale no próximo reinício do PC; o app não reinicia."
+evidencia = "Uma rodada só, sem confirmação: nvt-medir reinicio, campanha 20261212-151048, 4 boots ligado e 4 desligado, 3 sessões de 12 s por API em cada um. Ligado contra desligado: DX11 (nvt-sim) CPU→tela média −3,75% e FPS médio +3,32%; DX12 (nvt-bevy) 1% low −1,50%, pior; Vulkan (nvt-bevy) oscilação +5,01%, pior. Só uma RTX 2060 SUPER, driver 621.40, em cenas de teste; sem medição em outra GPU nem em jogo."
+
+[regra.quando]
+hags_suportado = true
+
+[regra.aplicar]
+hags = "ligado"
+
 # ── DLSS ─────────────────────────────────────────────────────────────────────
 # Um preset por capacidade, em qualquer GPU RTX: sem FP8 nos Tensor Cores, o
 # modelo CNN (preset E); com FP8, o transformer que o driver recomenda. GPU sem
