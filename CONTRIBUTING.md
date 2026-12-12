@@ -136,6 +136,18 @@ decisão; com `--aplicar` e `regras/` limpo no git, grava o que passou em
 `regras/base.toml` (e em `regras/settings.toml`, se a setting for nova), com
 a evidência.
 
+VBS, HVCI, mitigações de CPU e HAGS só valem depois de reiniciar o PC. A
+campanha atravessa os reinícios e **nunca reinicia sozinha**: grava o próximo
+lado, avisa e espera você reiniciar e rodar o `continuar`.
+
+```powershell
+cargo run --release -p nvt-medir -- reinicio plano                # só lê: o que dá para medir, boots e tempo
+cargo run --release -p nvt-medir -- reinicio iniciar <candidato>  # grava o primeiro lado
+cargo run --release -p nvt-medir -- reinicio continuar            # depois de cada reinício
+```
+
+Antes, pause o Windows Update; até o fim, não mexa no repositório.
+
 Se algo falhar ou a execução for interrompida, volte tudo ao original e
 confira:
 
@@ -143,6 +155,11 @@ confira:
 cargo run --release -p nvt-medir -- voltar   # candidato, regras e preparo, comparando com o retrato de antes
 cargo run --release -p nvt-medir -- estado
 ```
+
+Numa campanha com reinício, o original só volta a valer no boot seguinte: rode
+o `voltar`, reinicie e rode o `voltar` de novo para conferir. Se o kit não
+rodar, importe o `voltar.reg` da pasta da campanha
+(`local/medicao/reinicio/<carimbo>/`; serve no modo de segurança) e reinicie.
 
 ## Chave de assinatura
 

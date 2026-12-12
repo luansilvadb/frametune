@@ -33,7 +33,7 @@ Windows. O resumo fica em [`candidatos-sistema.md`](candidatos-sistema.md).
 
 ## Fontes
 
-Todas acessadas em 04/12/2026. Nenhum valor do registro vem de fora delas.
+Todas acessadas em 04/12/2026, fora as com data própria. Nenhum valor do registro vem de fora delas.
 
 | Ref | Fonte | URL |
 |---|---|---|
@@ -53,6 +53,8 @@ Todas acessadas em 04/12/2026. Nenhum valor do registro vem de fora delas.
 | [M14] | Microsoft Q&A (comunidade): `CpuPriorityClass` alta = 3, acima do normal = 6 | https://learn.microsoft.com/en-us/answers/questions/4362251/how-to-permanently-set-priority-processes-using-re |
 | [M15] | Xbox Support, Game Mode | https://support.xbox.com/en-US/help/games-apps/game-setup-and-play/use-game-mode-gaming-on-pc |
 | [M16] | Microsoft Learn, `PRIORITY_HINT` | https://learn.microsoft.com/en-us/windows/win32/api/winbase/ne-winbase-priority_hint |
+| [M17] | Microsoft Support, KB4073119, mitigações de execução especulativa (acesso em 12/12/2026) | https://support.microsoft.com/help/4073119 |
+| [M18] | Riot Games, requisitos de segurança do Vanguard (acesso em 12/12/2026) | https://support.riotgames.com/en-us/riot/performance/vanguard-security-requirements |
 | [N1] | NVIDIA KB 5157 (MPO, `OverlayTestMode = 5`, reiniciar) | https://nvidia.custhelp.com/app/answers/detail/a_id/5157/ |
 | [C1] | Gist (comunidade) sobre `PerfOptions`: `IoPriority` 0–2, `PagePriority` 1–5, `CpuPriorityClass = 4` não honrado | https://gist.github.com/HelderMagalhaes/899766e74da8cd3923fd47c41c07b320 |
 | [C2] | Dump Analysis (2008), `IoPriority`/`PagePriority` em dumps | https://www.dumpanalysis.org/blog/index.php/2008/01/27/io-and-memory-priority-in-vista/ |
@@ -94,7 +96,7 @@ também eliminam o ajuste aparecem entre parênteses.
 | W | Filtro | Desfecho |
 |---|---|---|
 | W0 | sem fonte identificável do valor (**trava**: nada de valor inventado) | descartado |
-| W1 | exige reinício ou logoff (HAGS, MPO, resolução global do timer…) | descartado |
+| W1 | exige reinício ou logoff (MPO, resolução global do timer…) | descartado, fora as linhas reabertas para o `nvt-medir reinicio` |
 | W2 | o AtlasOS já aplica (no padrão ou numa opção da instalação marcada por padrão) | descartado |
 | W3 | inalcançável pelo `nvt-sim`/`nvt-bevy` (Game Mode e OWG sem jogo real) | não alcançado |
 | W4 | alvo que não é DWORD nem item de REG_SZ (plano de energia, serviço, tarefa, BCD, arquivo, API, nome de valor = caminho) | descartado (alvo novo) |
@@ -112,7 +114,8 @@ também eliminam o ajuste aparecem entre parênteses.
 | consultar | 0 |
 | não alcançado (W3) | 16 |
 | descartado: W0 | 21 |
-| descartado: W1 | 12 |
+| reaberto (W1): a medir com reinício | 4 |
+| descartado: W1 | 8 |
 | descartado: W2 | 8 |
 | descartado: W4 | 24 |
 | descartado: W6 | 1 |
@@ -124,6 +127,9 @@ nas linhas 19, 20, 30, 44, 45, 64, 73, 85 e 86.
 
 ## Passadas
 
+- **Reabertura** (12/12/2026, linhas 16, 32, 33 e 35). Descartadas por exigir
+  reinício, sem medição; agora o `nvt-medir reinicio` mede entre boots. Fontes
+  novas [M17] e [M18]. Desfecho pendente da medição.
 - **Busca aberta 1** (linhas 1–54). Fontes [M1]–[M16], [N1], [C1], [C2],
   [A1]–[A11]. Cobriu os recursos de jogo do Windows (Modo de Jogo, Game Bar e
   DVR, FSO, OWG, VRR, Auto HDR, preferência de GPU), agendamento de GPU e MPO,
@@ -216,7 +222,7 @@ O valor lido no fim tem de ser igual ao do começo (0x26). Uma promoção sai do
 | 13 | VRR do Windows para DX11 | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`VRROptimizeEnable`) | item de REG_SZ | global | 0/1 ([M7]) | descartado: W6 (VRR contra a regra `sync-desligado`; também W3) | [M7] |
 | 14 | Auto HDR | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`AutoHDREnable`) | item de REG_SZ | global | 0/1 ([M6]) | não alcançado (W3): exige tela HDR e jogo reconhecido; muda a cor | [M6] |
 | 15 | Preferência de GPU por app | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `<caminho do exe>` (`GpuPreference`) | item de REG_SZ, nome = caminho | por exe | 0 padrão / 1 economia / 2 alto desempenho ([M6]) | descartado: W7 (só há escolha com mais de uma GPU; também W4) | [M6] |
-| 16 | HAGS | HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers → `HwSchMode` | DWORD | global | 1 desligado / 2 ligado ([M9]) | descartado: W1 | [M9] |
+| 16 | HAGS | HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers → `HwSchMode` | DWORD | global | 1 desligado / 2 ligado ([M9]) | reaberto (W1): `hags-1` e `hags-2`, a medir com reinício | [M9] |
 | 17 | MPO desligado | HKLM\SOFTWARE\Microsoft\Windows\Dwm → `OverlayTestMode` | DWORD | global | 5 ([N1]) | descartado: W1 (o Bevy DX12 em plano de overlay seria alcançado) | [N1] |
 | 18 | MPO desligado (forma nova) | HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers → `DisableOverlays` | DWORD | global | 1, sem fonte | descartado: W0 (também W1) | — |
 | 19 | Power throttling desligado (global) | HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling → `PowerThrottlingOff` | DWORD | global | 1 ([M4]) | não alcançado (W3): o processo em primeiro plano com foco já roda em QoS alto ([M3]); também W5 | [M3], [M4] |
@@ -232,10 +238,10 @@ O valor lido no fim tem de ser igual ao do começo (0x26). Uma promoção sai do
 | 29 | Separação de prioridade, valor padrão | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x26 (38) = padrão do cliente, equivalente a 0x2 ([M2], [P1], [P2]); o Atlas grava o mesmo ([A3]) | descartado: W2 (outros valores: linhas 55 e 56) | [M2], [P1], [A3] |
 | 30 | Resolução global do timer | HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel → `GlobalTimerResolutionRequests` | DWORD | global | 1 ([A6]); comportamento em [M10] | descartado: W1 (também W3: os simuladores não pedem resolução de timer, [R2]; e W5) | [M10], [A6] |
 | 31 | Aceleração do mouse desligada | HKCU\Control Panel\Mouse → `MouseSpeed`, `MouseThreshold1`, `MouseThreshold2` | REG_SZ simples | global | "0" ([M13], [A4]) | descartado: W2 (também W1: gravado só no registro, vale após logoff; muda a UX) | [M13], [A4] |
-| 32 | VBS | HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard → `EnableVirtualizationBasedSecurity` | DWORD | global | 0/1 ([M11]) | descartado: W1 (também W2: opção da instalação do Atlas marcada por padrão, [A12]; reduz segurança) | [M11], [A7], [A12] |
-| 33 | Integridade de memória (HVCI) | HKLM\…\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity → `Enabled` | DWORD | global | 0/1 ([M11]) | descartado: W1 (também W2, [A12]; reduz segurança) | [M11], [A7], [A12] |
+| 32 | VBS | HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard → `EnableVirtualizationBasedSecurity` | DWORD | global | 0/1 ([M11]) | reaberto (W1): `vbs-0`, a medir com reinício (o Atlas a desliga na instalação por padrão, [A12], mas no PC de medição ela está ligada; reduz segurança: só sem anticheat que a exija, [M18]) | [M11], [M18], [A7], [A12] |
+| 33 | Integridade de memória (HVCI) | HKLM\…\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity → `Enabled` | DWORD | global | 0/1 ([M11]) | reaberto (W1): `hvci-0`, a medir com reinício (como a linha 32) | [M11], [M18], [A7], [A12] |
 | 34 | Isolamento de núcleo: pilha imposta por hardware no kernel, proteção LSA | HKLM\…\DeviceGuard\Scenarios\KernelShadowStacks → `Enabled`; HKLM\SYSTEM\CurrentControlSet\Control\Lsa → `RunAsPPL` | DWORD | global | sem valor conferido | descartado: W0 (também W1; reduz segurança) | — |
-| 35 | Mitigações de CPU (Spectre/Meltdown) | HKLM\…\Session Manager\Memory Management → `FeatureSettingsOverride`, `FeatureSettingsOverrideMask` | DWORD | global | 3 / 3 ([A10], que cita a Microsoft) | descartado: W1 (reduz segurança) | [A10] |
+| 35 | Mitigações de CPU (Spectre/Meltdown) | HKLM\…\Session Manager\Memory Management → `FeatureSettingsOverride`, `FeatureSettingsOverrideMask` | DWORD | global | 3 / 3 ([M17]) | reaberto (W1): `mitigacoes-cpu-0`, a medir com reinício (reduz segurança; os AMD não são vulneráveis ao Meltdown, [M17]) | [M17], [A10] |
 | 36 | Notificações (toasts) | HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications → `ToastEnabled` | DWORD | global | 0/1 | não alcançado (W3): nenhuma notificação durante a execução; muda a UX | — |
 | 37 | Não perturbe / assistente de foco | Cloud Data Store `Windows.Data.DoNotDisturb.QuietHoursSettings` | binário | global | ([M12]) | descartado: W4 | [M12] |
 | 38 | Transparência | HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize → `EnableTransparency` | DWORD | global | 0/1 ([M12]) | não alcançado (W3): o quadro dos simuladores não passa pela composição do DWM | [M12] |
