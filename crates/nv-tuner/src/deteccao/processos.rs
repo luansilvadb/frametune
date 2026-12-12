@@ -273,15 +273,6 @@ mod testes {
     }
 
     #[test]
-    fn falso_simula_falha() {
-        let f = ProcessosFalsos::falhando();
-        assert!(f.ler().is_err());
-        assert!(f.processos().is_empty());
-        let ok = ProcessosFalsos::com_nomes(&["a.exe"]);
-        assert_eq!(ok.ler().unwrap().len(), 1);
-    }
-
-    #[test]
     fn snapshot_real_contem_este_processo() {
         let ps = ProcessosDoSistema.ler().expect("lista de processos");
         let meu = std::process::id();

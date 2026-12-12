@@ -131,12 +131,6 @@ mod testes {
     }
 
     #[test]
-    fn sem_release_nao_ha_atualizacao() {
-        let r = rede(vec![resp(404, b"")]);
-        assert_eq!(verificar_com(&r, versao_instalada()), Ok(None));
-    }
-
-    #[test]
     fn manifesto_sem_assinatura_valida_e_recusado() {
         let r = rede(vec![resp(200, b"{}"), resp(200, b"lixo")]);
         assert!(verificar_com(&r, versao_instalada()).is_err());

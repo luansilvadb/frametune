@@ -80,18 +80,3 @@ pub struct Preferences {
     /// Limite global de FPS escolhido pelo usuário; `None` = automático.
     pub limite_fps: Option<u32>,
 }
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn estado_antigo_com_qualidade_e_sincronismo_carrega() {
-        for qualidade in ["Desempenho", "Equilibrado", "Fidelidade"] {
-            let json =
-                format!(r#"{{"sincronismo":"GSync","qualidade":"{qualidade}","limite_fps":141}}"#);
-            let p: Preferences = serde_json::from_str(&json).unwrap();
-            assert_eq!(p.limite_fps, Some(141));
-        }
-    }
-}

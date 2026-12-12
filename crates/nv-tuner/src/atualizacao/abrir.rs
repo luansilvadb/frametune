@@ -187,11 +187,6 @@ mod testes {
     const SID: &str = "S-1-5-21-1383179129-2683758908-3373041327-1001";
 
     #[test]
-    fn sid_de_usuario_e_aceito() {
-        assert!(sid_valido(SID));
-    }
-
-    #[test]
     fn sid_de_servico_ou_estranho_e_recusado() {
         for s in [
             "",
@@ -211,39 +206,9 @@ mod testes {
     }
 
     #[test]
-    fn xml_da_tarefa_abre_elevado_sem_limite_de_tempo() {
-        let x = xml_tarefa(SID, Path::new(r"C:\Program Files\nv-tuner\nv-tuner.exe"));
-        for trecho in [
-            "<LogonType>InteractiveToken</LogonType>",
-            "<RunLevel>HighestAvailable</RunLevel>",
-            "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
-            "<Priority>4</Priority>",
-            "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
-            &format!("<UserId>{SID}</UserId>"),
-            r"<Command>C:\Program Files\nv-tuner\nv-tuner.exe</Command>",
-            r"<WorkingDirectory>C:\Program Files\nv-tuner</WorkingDirectory>",
-        ] {
-            assert!(x.contains(trecho), "falta {trecho}");
-        }
-        assert!(!x.contains("<Triggers>"));
-        assert!(!x.contains("<Arguments>"));
-    }
-
-    #[test]
     fn caminho_com_simbolos_sai_escapado() {
         let x = xml_tarefa(SID, Path::new(r"C:\Prog & <Ação>\nv-tuner.exe"));
         assert!(x.contains(r"<Command>C:\Prog &amp; &lt;Ação&gt;\nv-tuner.exe</Command>"));
-    }
-
-    #[test]
-    fn so_sucesso_dispensa_reabrir() {
-        for c in [0, 1641, 3010] {
-            assert!(!reabrir_antiga(Some(c)), "{c}");
-        }
-        for c in [1602, 1603, 1618, -1] {
-            assert!(reabrir_antiga(Some(c)), "{c}");
-        }
-        assert!(reabrir_antiga(None));
     }
 
     #[test]

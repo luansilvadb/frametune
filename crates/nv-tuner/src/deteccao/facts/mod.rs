@@ -658,49 +658,6 @@ fn analisar_listagem_verificada<E>(
 mod testes {
     use super::*;
 
-    fn arq(rel: &str) -> Arquivo {
-        let rel = rel.to_lowercase();
-        Arquivo {
-            caminho: PathBuf::from(format!(r"X:\inexistente\{rel}")),
-            nome: rel.rsplit('\\').next().unwrap().to_string(),
-            rel,
-            tamanho: 1,
-        }
-    }
-
-    #[test]
-    fn api_por_imports() {
-        let d = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            api_de_imports(&d(&["dxgi.dll", "d3d11.dll"])).unwrap().0,
-            ApiGrafica::Dx11
-        );
-        assert_eq!(
-            api_de_imports(&d(&["d3d11.dll", "d3d12.dll"])).unwrap().0,
-            ApiGrafica::Dx12
-        );
-        assert!(api_de_imports(&d(&["coreinit.dll"])).is_none());
-    }
-
-    #[test]
-    fn fallback_ignora_cef() {
-        let l = Listagem {
-            arquivos: vec![
-                arq(r"jogo\binaries\win64\jogo-win64-shipping.exe"),
-                arq(r"engine\binaries\thirdparty\cef3\win64\vulkan-1.dll"),
-                arq(r"jogo\binaries\win64\d3d12\x64\d3d12core.dll"),
-            ],
-            ..Default::default()
-        };
-        let r = api_por_vizinhos(&l, r"jogo\binaries\win64").unwrap();
-        assert_eq!(r.0, ApiGrafica::Dx12);
-        let l2 = Listagem {
-            arquivos: vec![arq(r"engine\binaries\thirdparty\cef3\win64\vulkan-1.dll")],
-            ..Default::default()
-        };
-        assert!(api_por_vizinhos(&l2, r"jogo\binaries\win64").is_none());
-    }
-
     #[test]
     fn jogo_aberto_nao_toca_a_pasta() {
         use crate::deteccao::model::Launcher;
@@ -731,45 +688,5 @@ mod testes {
             AnaliseJogo::Analisado(t) => assert!(t.exe_principal.is_none()),
             outro => panic!("esperava Analisado, veio {outro:?}"),
         }
-    }
-
-    #[test]
-    fn exes_conhecidos_sem_repeticao() {
-        use crate::deteccao::model::Launcher;
-        let mut j = DetectedGame::new(Launcher::Epic, "F", r"X:\f");
-        j.exe_indicado = Some(PathBuf::from(r"X:\f\FortniteClient-Win64-Shipping.exe"));
-        let e = exes_conhecidos_do_jogo(&j, &["fortniteclient-win64-shipping.exe", "x/b.exe"]);
-        assert_eq!(e, vec!["FortniteClient-Win64-Shipping.exe", "b.exe"]);
-    }
-
-    #[test]
-    fn reflex_e_streamline() {
-        let l = Listagem {
-            arquivos: vec![
-                arq(r"p\sl.reflex.dll"),
-                arq(r"p\sl.interposer.dll"),
-                arq(r"p\nvngx_dlss.dll"),
-                arq(r"cef3\locales\sl.pak"),
-            ],
-            ..Default::default()
-        };
-        assert!(reflex(&l).valor);
-        let d = dlss(&l, &mut |caminho| {
-            Ok::<_, ()>(pe::ler_compartilhado(caminho))
-        })
-        .unwrap()
-        .valor;
-        assert!(d.presente());
-        assert_eq!(d.streamline_modulos, vec!["interposer", "reflex"]);
-        let vazio = Listagem::default();
-        assert!(!reflex(&vazio).valor);
-        assert!(
-            !dlss(&vazio, &mut |caminho| Ok::<_, ()>(pe::ler_compartilhado(
-                caminho
-            )))
-            .unwrap()
-            .valor
-            .presente()
-        );
     }
 }

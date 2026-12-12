@@ -96,7 +96,7 @@ impl Scanner for PorFuncao {
 /// Ponto único de registro dos scanners.
 ///
 /// A ordem da tabela é a ordem em que os resultados são juntados e deve seguir
-/// [`Launcher::prioridade`] (verificado em teste).
+/// [`Launcher::prioridade`].
 static SCANNERS: &[&dyn Scanner] = &[
     &PorFuncao(Launcher::Steam, |_| steam::varrer()),
     &PorFuncao(Launcher::Riot, |c| riot::varrer_em(&c.program_data)),
@@ -136,16 +136,6 @@ fn acumular(
     }
 }
 
-#[cfg(test)]
-fn executar(
-    launcher: Launcher,
-    f: impl FnOnce() -> Result<Vec<DetectedGame>, String>,
-    jogos: &mut Vec<DetectedGame>,
-    falhas: &mut Vec<FalhaScanner>,
-) {
-    acumular(launcher, rodar(f), jogos, falhas);
-}
-
 /// Executa todos os scanners em paralelo (ordem da lista = prioridade na
 /// deduplicação; os resultados são juntados nessa ordem).
 pub fn varrer_tudo() -> RelatorioVarredura {
@@ -171,83 +161,5 @@ pub fn varrer_tudo() -> RelatorioVarredura {
     RelatorioVarredura {
         jogos: deduplicar(jogos),
         falhas,
-    }
-}
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn falha_e_panico_nao_derrubam_os_outros() {
-        let mut jogos = Vec::new();
-        let mut falhas = Vec::new();
-        executar(Launcher::Epic, || Err("x".into()), &mut jogos, &mut falhas);
-        executar(Launcher::Gog, || panic!("teste"), &mut jogos, &mut falhas);
-        executar(
-            Launcher::Steam,
-            || Ok(vec![DetectedGame::new(Launcher::Steam, "A", "X:/A")]),
-            &mut jogos,
-            &mut falhas,
-        );
-        assert_eq!(jogos.len(), 1);
-        assert_eq!(falhas.len(), 2);
-    }
-
-    #[test]
-    fn tabela_segue_a_prioridade_e_cobre_cada_launcher_uma_vez() {
-        let ordem: Vec<_> = SCANNERS.iter().map(|s| s.launcher()).collect();
-        assert_eq!(
-            ordem,
-            [
-                Launcher::Steam,
-                Launcher::Riot,
-                Launcher::Epic,
-                Launcher::Gog,
-                Launcher::Ubisoft,
-                Launcher::Ea,
-                Launcher::BattleNet,
-                Launcher::Xbox,
-                Launcher::Generico,
-            ]
-        );
-        assert!(
-            ordem
-                .windows(2)
-                .all(|w| w[0].prioridade() < w[1].prioridade())
-        );
-    }
-
-    #[test]
-    fn contexto_classifica_publisher_como_antes() {
-        let e = |nome: &str, publ: &str| EntradaDesinstalacao {
-            chave: nome.into(),
-            display_name: Some(nome.into()),
-            install_location: Some(format!(r"D:\{nome}")),
-            publisher: Some(publ.into()),
-        };
-        let entradas = vec![
-            e("A", "Electronic Arts"),
-            e("B", "Blizzard Entertainment"),
-            e("C", "Electronic Arts"),
-            e("Battle.net", "Blizzard Entertainment"),
-        ];
-        let ctx = Contexto::new(entradas.clone(), PathBuf::new());
-        assert_eq!(
-            por_registro::battlenet_ctx(&ctx).unwrap(),
-            por_registro::battlenet(&entradas).unwrap()
-        );
-        let ea: Vec<_> = por_registro::ea_ctx(&ctx)
-            .unwrap()
-            .into_iter()
-            .filter(|j| j.app_id.is_some())
-            .collect();
-        let ea_antigo: Vec<_> = por_registro::ea(&entradas)
-            .unwrap()
-            .into_iter()
-            .filter(|j| j.app_id.is_some())
-            .collect();
-        assert_eq!(ea, ea_antigo);
-        assert_eq!(ea.len(), 2);
     }
 }

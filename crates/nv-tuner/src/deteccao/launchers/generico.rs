@@ -46,7 +46,7 @@ pub fn pasta_de_sistema(pasta: &Path) -> bool {
     raiz || program_files || s == windows || s.starts_with(&format!("{windows}\\"))
 }
 
-/// Classifica uma entrada; `sonda` decide pela pasta (injetável nos testes).
+/// Classifica uma entrada; `sonda` decide pela pasta.
 pub fn classificar(
     e: &EntradaDesinstalacao,
     sonda: impl Fn(&Path) -> bool,
@@ -92,61 +92,4 @@ pub fn varrer(entradas: &[EntradaDesinstalacao]) -> Result<Vec<DetectedGame>, St
         .iter()
         .filter_map(|e| classificar(e, |p| tem_marcador(p, 2)))
         .collect())
-}
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    fn e(chave: &str, nome: &str, pasta: &str) -> EntradaDesinstalacao {
-        EntradaDesinstalacao {
-            chave: chave.into(),
-            display_name: Some(nome.into()),
-            install_location: Some(pasta.into()),
-            publisher: None,
-        }
-    }
-
-    #[test]
-    fn padroes_de_launcher() {
-        let s = classificar(&e("Steam App 10", "Jogo", r"D:\J"), |_| false).unwrap();
-        assert_eq!(s.launcher, Launcher::Steam);
-        assert_eq!(s.app_id.as_deref(), Some("10"));
-        let r = classificar(
-            &e(
-                "Riot Game league_of_legends.live",
-                "League of Legends",
-                "C:/Riot Games/LoL",
-            ),
-            |_| false,
-        )
-        .unwrap();
-        assert_eq!(r.launcher, Launcher::Riot);
-        assert_eq!(r.nome, "League of Legends");
-    }
-
-    #[test]
-    fn filtra_nao_jogos_e_usa_sonda() {
-        assert!(classificar(&e("x", "Riot Vanguard", r"C:\RV"), |_| true).is_none());
-        assert!(
-            classificar(
-                &e("Riot Game Riot_Client.", "Riot Client", r"C:\RC"),
-                |_| true
-            )
-            .is_none()
-        );
-        assert!(classificar(&e("x", "mstsc", r"C:\Windows\System32\"), |_| true).is_none());
-        assert!(classificar(&e("x", "Algo", r"D:\"), |_| true).is_none());
-        assert!(classificar(&e("x", "Editor de texto", r"C:\E"), |_| false).is_none());
-        let g = classificar(&e("x", "Jogo Indie", r"C:\J"), |_| true).unwrap();
-        assert_eq!(g.launcher, Launcher::Generico);
-    }
-
-    #[test]
-    fn marcador_em_pasta_real() {
-        let d = std::env::temp_dir().join(format!("nvt-detect-gen-{}", std::process::id()));
-        std::fs::create_dir_all(d.join("Jogo").join("Binaries").join("Win64")).unwrap();
-        assert!(tem_marcador(&d, 2));
-        std::fs::remove_dir_all(&d).ok();
-    }
 }

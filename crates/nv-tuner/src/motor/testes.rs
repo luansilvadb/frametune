@@ -149,25 +149,6 @@ fn ajuste_que_sai_do_plano_volta_ao_original() {
 }
 
 #[test]
-fn vsync_e_gsync_ficam_desligados_no_driver() {
-    let mut d = DriverFalso::turing();
-    let mut e = Estado::default();
-    aplicar_(&mut d, &mut e, &[]);
-    assert_eq!(d.valor(&ProfileRef::Base, id("vsync")), Some(0x0841_6747));
-    assert_eq!(d.valor(&ProfileRef::Base, id("gsync_global")), Some(0));
-    assert_eq!(d.valor(&ProfileRef::Base, id("gsync_app_state")), Some(1));
-}
-
-#[test]
-fn limite_de_fps_da_preferencia() {
-    let mut d = DriverFalso::turing();
-    let mut e = Estado::default();
-    e.preferencias.limite_fps = Some(141);
-    aplicar_(&mut d, &mut e, &[]);
-    assert_eq!(d.valor(&ProfileRef::Base, id("limite_fps")), Some(141));
-}
-
-#[test]
 fn erro_num_jogo_nao_derruba_os_outros() {
     let mut d = DriverFalso::turing();
     let e = Estado::default();

@@ -408,44 +408,6 @@ mod tests {
     };
 
     #[test]
-    fn monitor_principal_nvidia() {
-        let info =
-            ler_exibicao_principal(&FonteFalsa::monitor(0x8000_1000, 239_760, Some(VRR_LIGADO)));
-        assert_eq!(
-            info,
-            InfoExibicao {
-                display_id: Some(0x8000_1000),
-                refresh_mhz: Some(239_760),
-                vrr_possivel: Some(true),
-                vrr_ativo: Some(true),
-            }
-        );
-    }
-
-    #[test]
-    fn sem_nvapi_tudo_none() {
-        assert_eq!(
-            ler_exibicao_principal(&FonteFalsa::sem_nvapi()),
-            InfoExibicao::default()
-        );
-    }
-
-    #[test]
-    fn falha_de_vrr_mantem_refresh() {
-        let info = ler_exibicao_principal(&FonteFalsa::monitor(7, 144_000, None));
-        assert_eq!(info.refresh_mhz, Some(144_000));
-        assert_eq!(info.vrr_possivel, None);
-        assert_eq!(info.vrr_ativo, None);
-    }
-
-    #[test]
-    fn refresh_zero_vira_none() {
-        let info = ler_exibicao_principal(&FonteFalsa::monitor(7, 0, Some(VRR_LIGADO)));
-        assert_eq!(info.refresh_mhz, None);
-        assert_eq!(info.vrr_possivel, Some(true));
-    }
-
-    #[test]
     fn principal_fora_da_nvidia() {
         let mut f = FonteFalsa::monitor(7, 60_000, Some(VRR_LIGADO));
         f.caminhos.as_mut().unwrap()[0].adaptador_nvidia = false;

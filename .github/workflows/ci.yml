@@ -18,12 +18,16 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # v1: o cache v0 foi compilado com o workspace inteiro e não serve
+          # para os quatro crates abaixo.
+          prefix-key: v1-rust
+      # Só os crates que vão no app e a ferramenta de assinatura. O laboratório
+      # (nvt-medir, nvt-sim, nvt-cena, nvt-ambiente, nvt-bevy) fica fora: quem
+      # mexe nele roda os comandos do CONTRIBUTING.md.
       - name: Formatação
-        run: cargo fmt --all -- --check
+        run: cargo fmt -p nv-tuner -p nvt-drs -p nvt-atualizacao -p nvt-assinar -- --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # Só o nvt-ambiente: o nv-tuner compila sem a feature `janela` (sem GPUI).
-      - name: Clippy da biblioteca sem a janela
-        run: cargo clippy -p nvt-ambiente --all-targets --locked -- -D warnings
+        run: cargo clippy -p nv-tuner -p nvt-drs -p nvt-atualizacao -p nvt-assinar --all-targets --locked -- -D warnings
       - name: Testes
-        run: cargo test --workspace --locked
+        run: cargo test -p nv-tuner -p nvt-drs -p nvt-atualizacao -p nvt-assinar --locked

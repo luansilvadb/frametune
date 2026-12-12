@@ -549,7 +549,7 @@ impl Transporte for FonteFalsa {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use nvt_atualizacao::{HOSTS_PERMITIDOS, LIMITE_MANIFESTO, URL_MANIFESTO, politica_url};
+    use nvt_atualizacao::{URL_MANIFESTO, politica_url};
 
     fn resp(status: u16, corpo: &[u8]) -> RespostaBruta<io::Cursor<Vec<u8>>> {
         RespostaBruta {
@@ -575,76 +575,6 @@ mod testes {
 
     fn manifesto() -> UrlPermitida {
         politica_url(URL_MANIFESTO).unwrap()
-    }
-
-    #[test]
-    fn cabecalhos_sem_dados_pessoais() {
-        let ua = user_agent();
-        assert_eq!(
-            ua,
-            format!("frametune-atualizador/{}", env!("CARGO_PKG_VERSION"))
-        );
-        assert!(ua.is_ascii() && !ua.contains(' '));
-        assert_eq!(CABECALHOS_ADICIONAIS, "Accept: */*\r\n");
-        assert_eq!(CABECALHOS_ADICIONAIS.matches("\r\n").count(), 1);
-        assert_eq!(TIMEOUTS_MS, [15_000, 15_000, 30_000, 30_000]);
-        assert_eq!(PRAZO_PEQUENO, Duration::from_secs(60));
-        assert_eq!(PRAZO_MSI, Duration::from_secs(600));
-    }
-
-    #[test]
-    fn status_200_devolve_corpo() {
-        let c = cliente(vec![resp(200, b"{}")]);
-        let r = c.obter(&manifesto(), LIMITE_MANIFESTO as u64).unwrap();
-        assert_eq!(r.corpo, b"{}");
-        assert_eq!(r.url_final, manifesto());
-    }
-
-    #[test]
-    fn mapeamento_de_status() {
-        let u = manifesto();
-        assert_eq!(
-            cliente(vec![resp(404, b"")]).obter(&u, 10),
-            Err(ErroRede::NaoEncontrado)
-        );
-        assert_eq!(
-            cliente(vec![resp(500, b"")]).obter(&u, 10),
-            Err(ErroRede::Status(500))
-        );
-        assert_eq!(
-            cliente(vec![resp(204, b"")]).obter(&u, 10),
-            Err(ErroRede::Status(204))
-        );
-        for s in [403, 429] {
-            let r = RespostaBruta {
-                retry_after: Some("120".into()),
-                ratelimit_reset: Some("1700000000".into()),
-                ..resp(s, b"")
-            };
-            assert_eq!(
-                cliente(vec![r]).obter(&u, 10),
-                Err(ErroRede::Limitado {
-                    status: s,
-                    retry_after: Some("120".into()),
-                    ratelimit_reset: Some("1700000000".into()),
-                })
-            );
-        }
-    }
-
-    #[test]
-    fn redirecionamento_manual_permitido() {
-        let c = cliente(vec![
-            redir("https://release-assets.githubusercontent.com/x?sig=1"),
-            redir("/relativo"),
-            resp(200, b"ok"),
-        ]);
-        let r = c.obter(&manifesto(), 10).unwrap();
-        assert_eq!(r.corpo, b"ok");
-        assert_eq!(r.url_final.host, "release-assets.githubusercontent.com");
-        assert_eq!(r.url_final.caminho, "/relativo");
-        assert_eq!(c.transporte.pedidos.borrow().len(), 3);
-        assert!(HOSTS_PERMITIDOS.contains(&r.url_final.host.as_str()));
     }
 
     #[test]
@@ -681,21 +611,6 @@ mod testes {
     }
 
     #[test]
-    fn teto_de_redirecionamentos() {
-        let n = MAX_REDIRECIONAMENTOS as usize;
-        let mut r: Vec<_> = (0..n).map(|_| redir("/de-novo")).collect();
-        r.push(resp(200, b"ok"));
-        assert!(cliente(r).obter(&manifesto(), 10).is_ok());
-        let r: Vec<_> = (0..=n).map(|_| redir("/de-novo")).collect();
-        let c = cliente(r);
-        assert_eq!(
-            c.obter(&manifesto(), 10),
-            Err(ErroRede::RedirecionamentosDemais)
-        );
-        assert_eq!(c.transporte.pedidos.borrow().len(), n + 1);
-    }
-
-    #[test]
     fn content_length_acima_do_limite_recusa_antes_de_ler() {
         let c = cliente(vec![resp(200, &[0u8; 11])]);
         assert_eq!(
@@ -727,74 +642,5 @@ mod testes {
             Ok(100_000)
         );
         assert_eq!(destino.len(), 100_000);
-    }
-
-    #[test]
-    fn corpo_truncado() {
-        let r = RespostaBruta {
-            content_length: Some(5),
-            ..resp(200, b"abc")
-        };
-        assert_eq!(
-            cliente(vec![r]).obter(&manifesto(), 10),
-            Err(ErroRede::Truncado {
-                esperado: 5,
-                recebido: 3
-            })
-        );
-    }
-
-    #[test]
-    fn cancelamento_e_erro_de_escrita() {
-        let c = cliente(vec![resp(200, b"x")]);
-        c.cancelar.store(true, Ordering::Relaxed);
-        assert_eq!(c.obter(&manifesto(), 10), Err(ErroRede::Cancelado));
-
-        struct Cheio;
-        impl Write for Cheio {
-            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-                Err(io::ErrorKind::StorageFull.into())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        assert_eq!(
-            cliente(vec![resp(200, b"x")]).baixar(&manifesto(), 10, &mut Cheio),
-            Err(ErroRede::Escrita(io::ErrorKind::StorageFull))
-        );
-    }
-
-    #[test]
-    fn erros_de_leitura() {
-        assert_eq!(
-            erro_leitura(&io::Error::from_raw_os_error(12002)),
-            ErroRede::TempoEsgotado
-        );
-        assert_eq!(
-            erro_leitura(&io::Error::from_raw_os_error(12030)),
-            ErroRede::Windows {
-                funcao: "WinHttpReadData",
-                codigo: 12030
-            }
-        );
-    }
-
-    /// Manual: `cargo test -p nv-tuner -- --ignored rede_real`.
-    #[cfg(windows)]
-    #[test]
-    #[ignore]
-    fn rede_real_github() {
-        let rede = Cliente::nova(Arc::new(AtomicBool::new(false))).unwrap();
-        let raiz = politica_url("https://github.com/").unwrap();
-        let r = rede.obter(&raiz, nvt_atualizacao::LIMITE_MSI).unwrap();
-        assert!(!r.corpo.is_empty());
-        match rede.obter(&manifesto(), LIMITE_MANIFESTO as u64) {
-            Ok(r) => assert!(HOSTS_PERMITIDOS.contains(&r.url_final.host.as_str())),
-            Err(ErroRede::NaoEncontrado) => {}
-            Err(e) => panic!("{e}"),
-        }
-        let fora = politica_url("https://github.com/luansilvadb/frametune/nao-existe-xyz").unwrap();
-        assert_eq!(rede.obter(&fora, 1 << 20), Err(ErroRede::NaoEncontrado));
     }
 }

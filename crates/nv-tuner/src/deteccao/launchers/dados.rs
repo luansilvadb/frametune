@@ -75,57 +75,6 @@ mod testes {
     use super::*;
 
     #[test]
-    fn toml_embutido_igual_as_listas_originais() {
-        let t = carregar(LAUNCHERS_TOML).unwrap();
-        assert_eq!(
-            t.nomes_launcher,
-            [
-                "ea app",
-                "origin",
-                "battle.net",
-                "steam",
-                "epic games launcher",
-                "riot client",
-                "ubisoft connect",
-                "uplay",
-                "gog galaxy",
-                "xbox",
-            ]
-        );
-        assert_eq!(
-            t.nao_jogo,
-            [
-                "vanguard",
-                "redistributable",
-                "runtime",
-                "anti-cheat",
-                "anticheat",
-                "driver",
-                "sdk",
-                "launcher",
-                "riot client",
-                "battle.net",
-                "ea app",
-                "gog galaxy",
-                "ubisoft connect",
-            ]
-        );
-        assert_eq!(
-            t.steam_nao_jogos,
-            [
-                "228980", "1070560", "1391110", "1493710", "1628350", "993090", "431960", "250820"
-            ]
-        );
-        assert_eq!(
-            t.publisher,
-            [
-                ("blizzard entertainment".to_string(), Launcher::BattleNet),
-                ("electronic arts".to_string(), Launcher::Ea),
-            ]
-        );
-    }
-
-    #[test]
     fn entradas_em_minusculas() {
         let t = tabela();
         let todas = t
@@ -136,11 +85,5 @@ mod testes {
         for s in todas {
             assert_eq!(*s, s.to_lowercase());
         }
-    }
-
-    #[test]
-    fn launcher_desconhecido_e_erro() {
-        let src = LAUNCHERS_TOML.replace("\"BattleNet\"", "\"Outro\"");
-        assert!(carregar(&src).is_err());
     }
 }

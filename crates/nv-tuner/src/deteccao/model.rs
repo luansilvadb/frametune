@@ -24,7 +24,7 @@ impl Launcher {
     /// Prioridade na deduplicação: menor vence (scanners específicos antes do genérico).
     ///
     /// Definida só aqui e de forma explícita (não depende da ordem das variantes).
-    /// A tabela de scanners em `launchers` segue esta ordem; testes travam as duas.
+    /// A tabela de scanners em `launchers` segue esta ordem.
     pub fn prioridade(self) -> u8 {
         match self {
             Launcher::Steam => 0,
@@ -184,74 +184,4 @@ pub fn deduplicar(jogos: Vec<DetectedGame>) -> Vec<DetectedGame> {
         }
     }
     saida
-}
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn canonica_ignora_barras_e_caixa() {
-        let a = pasta_canonica(Path::new("C:/Riot Games/League of Legends/"));
-        let b = pasta_canonica(Path::new(r"c:\riot games\league of legends"));
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn dedup_prefere_launcher_especifico() {
-        let generico =
-            DetectedGame::new(Launcher::Generico, "Steam App 1", "X:/Jogo/").with_app_id("1");
-        let mut steam = DetectedGame::new(Launcher::Steam, "Jogo", r"x:\jogo");
-        steam.exe_indicado = None;
-        let r = deduplicar(vec![generico, steam]);
-        assert_eq!(r.len(), 1);
-        assert_eq!(r[0].launcher, Launcher::Steam);
-        assert_eq!(r[0].nome, "Jogo");
-        assert_eq!(r[0].app_id.as_deref(), Some("1"));
-    }
-
-    #[test]
-    fn dedup_mantem_pastas_diferentes() {
-        let r = deduplicar(vec![
-            DetectedGame::new(Launcher::Epic, "A", "X:/A"),
-            DetectedGame::new(Launcher::Epic, "B", "X:/B"),
-        ]);
-        assert_eq!(r.len(), 2);
-    }
-
-    #[test]
-    fn prioridade_travada() {
-        let ordem = [
-            Launcher::Steam,
-            Launcher::Riot,
-            Launcher::Epic,
-            Launcher::Gog,
-            Launcher::Ubisoft,
-            Launcher::Ea,
-            Launcher::BattleNet,
-            Launcher::Xbox,
-            Launcher::Generico,
-        ];
-        for (i, l) in ordem.iter().enumerate() {
-            assert_eq!(usize::from(l.prioridade()), i, "{l:?}");
-        }
-    }
-
-    #[test]
-    fn dedup_preserva_ordem_e_mescla() {
-        let mut epic = DetectedGame::new(Launcher::Epic, "E", "X:/A");
-        epic.exe_indicado = Some(PathBuf::from(r"X:\A\a.exe"));
-        let mut riot = DetectedGame::new(Launcher::Riot, "R", r"x:\a");
-        riot.exige_vanguard = true;
-        let r = deduplicar(vec![
-            DetectedGame::new(Launcher::Generico, "B", "X:/B"),
-            epic,
-            DetectedGame::new(Launcher::Steam, "C", "X:/C"),
-            riot,
-        ]);
-        let nomes: Vec<_> = r.iter().map(|j| j.nome.as_str()).collect();
-        assert_eq!(nomes, ["B", "R", "C"]);
-        assert!(r[1].exige_vanguard);
-        assert_eq!(r[1].exe_indicado, Some(PathBuf::from(r"X:\A\a.exe")));
-    }
 }

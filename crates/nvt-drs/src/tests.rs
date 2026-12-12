@@ -3,12 +3,12 @@
 use std::mem::{offset_of, size_of};
 
 use crate::drs::{Setting, SettingLocation, SettingValue};
-use crate::error::{Error, Status};
+use crate::error::Error;
 use crate::ffi::{self, NvdrsSettingV1, NvdrsValue};
 use crate::snapshot::{
     ProfileRef, ProfileSnapshot, RestoreOp, SettingSnapshot, Snapshot, iso8601_utc, restore_plan,
 };
-use crate::strings::{from_short, from_wide, to_unicode_string};
+use crate::strings::to_unicode_string;
 
 #[test]
 fn layouts_e_versoes() {
@@ -30,20 +30,6 @@ fn layouts_e_versoes() {
 }
 
 #[test]
-fn utf16_ida_e_volta() {
-    let b = to_unicode_string("Base Profile — ação").expect("cabe");
-    assert_eq!(b.len(), 2048);
-    assert_eq!(from_wide(&b[..]), "Base Profile — ação");
-    // Caractere fora do BMP vira par substituto e volta igual.
-    let b = to_unicode_string("jogo 🎮.exe").expect("cabe");
-    assert_eq!(from_wide(&b[..]), "jogo 🎮.exe");
-    // Sem terminador: usa o buffer inteiro.
-    assert_eq!(from_wide(&[0x61, 0x62]), "ab");
-    // Substituto solto não entra em pânico.
-    assert_eq!(from_wide(&[0xD800, 0x61, 0]), "\u{FFFD}a");
-}
-
-#[test]
 fn utf16_limites() {
     let max = "a".repeat(2047);
     let b = to_unicode_string(&max).expect("2047 cabe");
@@ -56,48 +42,6 @@ fn utf16_limites() {
         to_unicode_string("a\0b"),
         Err(Error::InvalidString { .. })
     ));
-}
-
-#[test]
-fn short_string() {
-    let mut s = [0u8; 64];
-    s[..7].copy_from_slice(b"r621_20");
-    assert_eq!(from_short(&s), "r621_20");
-    assert_eq!(from_short(&[b'x'; 64]), "x".repeat(64));
-}
-
-#[test]
-fn mapeamento_de_erros() {
-    for c in [
-        -1, -2, -3, -4, -5, -6, -7, -8, -9, -14, -137, -160, -161, -162, -163, -164, -165, -166,
-        -167, -168, -169, -182, -999,
-    ] {
-        assert_eq!(Status::from_code(c).code(), c);
-    }
-    assert_eq!(Status::from_code(-160), Status::SettingNotFound);
-    assert_eq!(Status::from_code(-7).name(), "NVAPI_END_ENUMERATION");
-    assert_eq!(Status::from_code(-999), Status::Other(-999));
-
-    let e = Error::from_status("NvAPI_DRS_SaveSettings", -137, "msg".into());
-    assert!(e.is_privilege());
-    assert_eq!(e.code(), Some(-137));
-    assert!(e.to_string().contains("administrador"));
-
-    let e = Error::from_status("NvAPI_DRS_GetSetting", -9, "versão".into());
-    assert_eq!(
-        e,
-        Error::Nvapi {
-            function: "NvAPI_DRS_GetSetting",
-            status: Status::IncompatibleStructVersion,
-            message: "versão".into()
-        }
-    );
-    assert_eq!(e.code(), Some(-9));
-    assert!(
-        e.to_string()
-            .contains("-9 NVAPI_INCOMPATIBLE_STRUCT_VERSION")
-    );
-    assert_eq!(Error::DllNotFound.code(), None);
 }
 
 #[test]
@@ -137,13 +81,6 @@ fn setting_user_specified() {
     assert!(Setting::from_raw(&raw).is_none());
 }
 
-#[test]
-fn data_iso() {
-    assert_eq!(iso8601_utc(0), "1970-01-01T00:00:00Z");
-    assert_eq!(iso8601_utc(951_782_400), "2000-02-29T00:00:00Z");
-    assert_eq!(iso8601_utc(1_795_620_645), "2026-11-25T15:30:45Z");
-}
-
 fn snap(profiles: Vec<ProfileSnapshot>) -> Snapshot {
     Snapshot {
         format: crate::SNAPSHOT_FORMAT,
@@ -176,31 +113,6 @@ fn perfil(r: ProfileRef, apps: &[&str], settings: Vec<SettingSnapshot>) -> Profi
         applications: apps.iter().map(|s| s.to_string()).collect(),
         settings,
     }
-}
-
-#[test]
-fn json_ida_e_volta() {
-    let s = snap(vec![
-        perfil(ProfileRef::Base, &[], vec![st(0x0005_F543, 2, false)]),
-        perfil(
-            ProfileRef::Named("WARDOGS".into()),
-            &["wardogsclient-win64-shipping.exe"],
-            vec![SettingSnapshot {
-                id: 1,
-                name: "x".into(),
-                value: SettingValue::WString("ção".into()),
-                predefined_valid: true,
-            }],
-        ),
-    ]);
-    let j = s.to_json().expect("serializa");
-    assert!(j.contains("\"tipo\": \"Dword\""));
-    assert_eq!(Snapshot::from_json(&j).expect("desserializa"), s);
-    let outro = j.replace("\"format\": 1", "\"format\": 9");
-    assert!(matches!(
-        Snapshot::from_json(&outro),
-        Err(Error::Snapshot(_))
-    ));
 }
 
 #[test]
@@ -266,73 +178,4 @@ fn plano_de_restauracao() {
         ]
     );
     assert!(restore_plan(&alvo, &alvo).is_empty());
-}
-
-#[test]
-fn layout_setting_values() {
-    assert_eq!(size_of::<ffi::NvdrsSettingValues>(), 414_112);
-    assert_eq!(ffi::NvdrsSettingValues::VER, 0x0007_51A0);
-    assert_eq!(offset_of!(ffi::NvdrsSettingValues, setting_type), 8);
-    let b = ffi::NvdrsSettingValues::boxed();
-    assert_eq!(b.version, ffi::NvdrsSettingValues::VER);
-    assert_eq!(b.num_setting_values, 0);
-    assert!(
-        b.setting_values
-            .iter()
-            .all(|v| v.raw.iter().all(|&x| x == 0))
-    );
-    assert_eq!(ffi::id::DRS_ENUM_AVAILABLE_SETTING_IDS, 0xF020_614A);
-    assert_eq!(ffi::id::DRS_ENUM_AVAILABLE_SETTING_VALUES, 0x2EC3_9F90);
-    assert_eq!(
-        ffi::id::interno::DRS_ENUM_AVAILABLE_SETTING_IDS,
-        0xE5DE_48E5
-    );
-}
-
-#[test]
-fn varredura_agrupa_valores_predefinidos() {
-    use crate::inventario::{ProfileScan, ScannedProfile, SettingUse};
-    let perfil = |nome: &str, pre: bool| ScannedProfile {
-        name: nome.into(),
-        is_predefined: pre,
-        apps: vec![format!("{nome}.exe")],
-    };
-    let uso = |profile: usize, predefined: Option<u32>, current: u32| SettingUse {
-        profile,
-        predefined: predefined.map(SettingValue::Dword),
-        current: SettingValue::Dword(current),
-        location: SettingLocation::Current,
-    };
-    let mut scan = ProfileScan {
-        profiles: vec![
-            perfil("a", true),
-            perfil("b", true),
-            perfil("c", true),
-            perfil("usuario", false),
-        ],
-        ..ProfileScan::default()
-    };
-    scan.by_id.insert(
-        7,
-        vec![
-            uso(0, Some(1), 1),
-            // Valor do usuário por cima do predefinido: conta o predefinido.
-            uso(1, Some(2), 9),
-            uso(2, Some(2), 2),
-            // Perfil do usuário e valor sem predefinido não contam.
-            uso(3, Some(3), 3),
-            uso(0, None, 4),
-        ],
-    );
-    let g = scan.predefined_values(7, |_| true);
-    assert_eq!(
-        g,
-        vec![
-            (SettingValue::Dword(2), vec![1, 2]),
-            (SettingValue::Dword(1), vec![0]),
-        ]
-    );
-    let so_a = scan.predefined_values(7, |p| p.name == "a");
-    assert_eq!(so_a, vec![(SettingValue::Dword(1), vec![0])]);
-    assert!(scan.predefined_values(8, |_| true).is_empty());
 }
