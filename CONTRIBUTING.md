@@ -155,12 +155,38 @@ login automático.
 - **Parar:** Ctrl+C na janela da campanha (há 30 s de contagem antes de cada
   reinício) ou `nvt-medir voltar` em outro terminal de administrador.
 - **Se algo falhar ou mudar fora do kit** (queda de energia, Windows Update,
-  driver, registro, reinício que ele não pediu), ela para, devolve o registro
-  e não reinicia mais. Falta você reiniciar para o original valer.
-- **A tarefa de logon** `nvt-medir-reinicio` existe só durante a campanha:
-  roda elevada, sem pedir confirmação, o `nvt-medir.exe` da pasta `target`,
-  que qualquer programa da sua conta pode trocar. Não deixe uma campanha
-  parada no meio; a tarefa esquecida sai no logon seguinte ou vence em 7 dias.
+  driver, registro, reinício que ele não pediu ou que demorou mais de 5 min),
+  ela para, devolve o registro e não reinicia mais. Falta você reiniciar para o
+  original valer.
+- **A tarefa de logon** `nvt-medir-reinicio` existe só durante a campanha. A
+  esquecida sai no logon seguinte ou vence em 7 dias.
+
+**Risco aceito: administrador sem o Windows perguntar.** A tarefa roda o kit
+elevado a cada logon, sem o aviso do UAC. Enquanto ela existir (1 a 2 h com um
+candidato, até 7 dias se a campanha for abandonada), um programa malicioso que
+já rode na sua conta, ou em outra que grave na pasta do repositório, pode virar
+administrador: basta trocar algo que o kit usa e esperar o reinício, ou
+disparar a tarefa antes. O kit não protege nada disto:
+
+- **`target\`:** o `nvt-medir.exe` e os simuladores `nvt-sim.exe` e
+  `nvt-bevy.exe`.
+- **A compilação:** a cada boot medido, o kit roda `cargo build` elevado. Ele
+  usa o Rust e as dependências de `%USERPROFILE%`, executa os `build.rs` e as
+  macros delas e do repositório, e obedece a todo `.cargo\config.toml`: o do
+  repositório, os das pastas acima e o da sua conta.
+- **`cargo` e `git` chamados só pelo nome:** um `cargo.exe` ou `git.exe` ao
+  lado do `nvt-medir.exe` roda no lugar do verdadeiro. O `git` também obedece
+  ao `.git\config`, que pode mandar rodar outro programa.
+- **`local\presentmon\`:** o `PresentMon-*.exe`, sem conferir a assinatura.
+- **`local\medicao\`:** o `reinicio\estado.json` e os outros arquivos de
+  estado dizem o que a volta grava no registro e no driver, sem uma lista do
+  que é permitido.
+- **`tarefa.xml`:** fica em `local\medicao\reinicio\` entre o kit gravar e o
+  Agendador ler. Trocado nesse instante, a tarefa criada é outra.
+
+Por isso, use `--sozinho` só num PC de desenvolvimento, sem programa em que
+você não confie, e não deixe a campanha parada no meio: `nvt-medir voltar` tira
+a tarefa.
 
 Sem `--sozinho`, nada reinicia sozinho: o `iniciar` grava o primeiro lado, e
 depois de cada reinício você roda o `continuar`.
