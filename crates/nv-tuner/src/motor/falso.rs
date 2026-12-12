@@ -16,6 +16,7 @@ use nvt_drs::{
 };
 
 use super::driver::{DriverStore, PerfilEncontrado};
+use crate::nucleo::EstadoHags;
 
 #[derive(Debug, Clone)]
 struct ValorFalso {
@@ -46,6 +47,7 @@ struct Interno {
     padroes: BTreeMap<u32, u32>,
     gravacoes: usize,
     exibicao: FonteFalsa,
+    hags: EstadoHags,
     /// Perfil em que toda leitura/gravação de setting falha (minúsculas;
     /// vazio = perfil base).
     perfil_com_erro: Option<String>,
@@ -172,6 +174,7 @@ impl DriverFalso {
             padroes: BTreeMap::new(),
             gravacoes: 0,
             exibicao: FonteFalsa::sem_nvapi(),
+            hags: EstadoHags::default(),
             perfil_com_erro: None,
             ids_com_erro: Vec::new(),
             falhar_salvar: false,
@@ -200,6 +203,11 @@ impl DriverFalso {
     /// Gravar ou remover estas settings passa a falhar, em qualquer perfil.
     pub fn falhar_gravacao_de(&self, ids: &[u32]) {
         self.0.borrow_mut().ids_com_erro = ids.to_vec();
+    }
+
+    /// HAGS deste boot.
+    pub fn definir_hags(&self, hags: EstadoHags) {
+        self.0.borrow_mut().hags = hags;
     }
 
     /// [`DriverStore::salvar`] falha e descarta o que não foi salvo.
@@ -415,6 +423,10 @@ impl DriverStore for DriverFalso {
 
     fn exibicao(&self) -> InfoExibicao {
         nvt_drs::ler_exibicao_principal(&self.0.borrow().exibicao)
+    }
+
+    fn hags(&self) -> EstadoHags {
+        self.0.borrow().hags
     }
 
     fn salvar(&mut self) -> Result<()> {

@@ -64,8 +64,8 @@ impl PcSozinho for PcFalso {
 
 impl Bancada {
     fn sozinha(&mut self, candidato: &str) -> Result<Fim, String> {
-        let c = [candidato.to_owned()];
-        iniciar_com(&mut self.pc, &self.raiz, "c1".into(), &c, self.semente)
+        let alvo = Alvo::descobrir(vec![candidato.to_owned()]);
+        iniciar_com(&mut self.pc, &self.raiz, "c1".into(), &alvo, self.semente)
     }
 
     /// Um logon com a tarefa de pé.
@@ -135,7 +135,7 @@ impl Bancada {
 fn um_comando_leva_a_campanha_ate_o_fim() {
     // 8 boots na descoberta, mais 8 se houver o que confirmar, e um para
     // voltar ao original, a não ser que o último boot já seja da base.
-    let igual: fn(&Efetivo, u32) -> u32 = |_, _| 4096;
+    let igual: fn(&Efetivo, u32, &str) -> u32 = |_, _, _| 4096;
     for (frametime, reinicios, decisao) in [
         (igual, 9, "\nhags-1: fora"),
         (sem_hags_ganha, 16, "\nhags-1: PROMOVER"),
@@ -154,6 +154,90 @@ fn um_comando_leva_a_campanha_ate_o_fim() {
         // Nada é medido nem conferido antes de o Windows assentar.
         let esperas = b.pc.esperas.iter().filter(|d| !d.is_zero());
         assert!(esperas.eq(&vec![Duration::from_secs(120); reinicios]));
+    }
+}
+
+/// Todo arquivo de uma pasta, com o conteúdo.
+fn conteudo(pasta: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut v = BTreeMap::new();
+    for e in std::fs::read_dir(pasta).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            v.extend(conteudo(&p));
+        } else {
+            v.insert(p.clone(), std::fs::read(&p).unwrap());
+        }
+    }
+    v
+}
+
+#[test]
+fn confirmar_repete_a_descoberta_do_original() {
+    let dx11 = "\n dx11: CONFIRMOU: melhora (estabilidade), de novo em frametime p99 -3.8";
+    let sem_dx11 = "\n dx11: NÃO CONFIRMOU: melhora (estabilidade) só na descoberta";
+    let vulkan = "\n vulkan: CONFIRMOU: piora (estabilidade), de novo\n";
+    let sem_vulkan = "\n vulkan: NÃO CONFIRMOU: piora (estabilidade) só na descoberta";
+    // O que os boots novos medem, e o que o relatório diz.
+    type Caso = (fn(&Efetivo, u32, &str) -> u32, [&'static str; 3]);
+    let casos: [Caso; 4] = [
+        (hags_ganha_no_dx11, ["CONSULTAR", dx11, vulkan]),
+        (
+            |e, n, api| match api {
+                "dx11" => hags_ganha_no_dx11(e, n, api),
+                _ => 4096,
+            },
+            ["PROMOVER", dx11, sem_vulkan],
+        ),
+        (
+            |e, n, api| match api {
+                "vulkan" => hags_ganha_no_dx11(e, n, api),
+                _ => 4096,
+            },
+            ["fora: piora", sem_dx11, vulkan],
+        ),
+        (|_, _, _| 4096, ["fora: sem ganho", sem_dx11, sem_vulkan]),
+    ];
+    for (frametime, [decisao, no_dx11, no_vulkan]) in casos {
+        let mut b = Bancada::nova("so-confirmar");
+        b.pc.frametime = hags_ganha_no_dx11;
+        b.sozinha("hags-1").unwrap();
+        assert!(matches!(b.logons(), Ok(Fim::Acabou(..))));
+        let (c1, c2) = (b.raiz.join("c1"), b.raiz.join("c2"));
+        let r = std::fs::read_to_string(c1.join("relatorio.txt")).unwrap();
+        assert!(r.contains("\nhags-1: CONSULTAR"), "{r}");
+        let descoberta = conteudo(&c1);
+
+        // Outro dia e outro commit, com a mesma cena e as mesmas regras.
+        b.pc.maquina.commit = "def5678".into();
+        b.pc.frametime = frametime;
+        (b.pc.so, b.pc.esperas) = (PcSo::default(), Vec::new());
+        let alvo = Alvo::confirmar(&b.raiz, "c1").unwrap();
+        let r = iniciar_com(&mut b.pc, &b.raiz, "c2".into(), &alvo, 7);
+        assert_eq!(r, Ok(Fim::Reiniciando));
+        assert_eq!(b.logons(), Ok(Fim::Acabou(c2.clone(), Vec::new())));
+        b.tudo_igual();
+        assert_eq!((b.pc.so.criadas, b.pc.so.tarefa), (1, false));
+        assert!((8..=9).contains(&b.pc.so.reinicios));
+        assert_eq!(conteudo(&c1), descoberta);
+
+        let c: Campanha = ler_json(&c2.join("campanha.json")).unwrap().unwrap();
+        assert_eq!((c.feitos, c.agenda.len()), (8, 8));
+        assert!(c.agenda.iter().all(|p| p.fase == Fase::Confirmacao));
+        assert_eq!(c.agenda.iter().filter(|p| p.lado == BASE).count(), 4);
+
+        let r = std::fs::read_to_string(c2.join("relatorio.txt")).unwrap();
+        for trecho in [
+            "em boots novos, da descoberta c1\n",
+            &format!("\nHAGS ligado contra HAGS desligado (o original contra o hags-1): {decisao}"),
+            no_dx11,
+            "\n dx12: nada a confirmar",
+            no_vulkan,
+        ] {
+            assert!(r.contains(trecho), "{trecho}\n{r}");
+        }
+        // 4 × 4 boots de cada fase nas três APIs.
+        assert_eq!(r.matches("descoberta (4 × 4 boots)").count(), 3);
+        assert_eq!(r.matches("confirmação (4 × 4 boots)").count(), 3);
     }
 }
 

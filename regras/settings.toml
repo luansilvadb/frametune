@@ -169,12 +169,12 @@ valores = { na = 0, a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, j = 0xA, k = 0xB, 
 # `[[sistema]]`: um valor no registro, que o app grava como uma setting do
 # driver (original guardado antes, Desfazer tudo volta). Campos:
 #   raiz      hklm (a tarefa do logon grava) | hkcu (só a janela, na sessão do usuário)
-#   chave     só as chaves da lista permitida (`CHAVES_PERMITIDAS` no catálogo);
-#             {exe} = executável do jogo, com por_jogo = true
-#   valor     nome do valor no registro
+#   chave     {exe} = executável do jogo, com por_jogo = true
+#   valor     nome do valor no registro; só os pares chave e valor da lista
+#             permitida (`CHAVES_PERMITIDAS` no catálogo)
 #   item      opcional: item `nome=valor;` dentro de um REG_SZ (os outros itens ficam)
 #   por_jogo  vale por executável de jogo, em regras com escopo = "por_jogo"
-# Só ajustes que valem sem reiniciar e que o AtlasOS não aplica.
+# Só ajustes que o AtlasOS não aplica e que valem sem reiniciar, fora o HAGS.
 
 [[sistema]]
 nome = "prioridade_cpu"
@@ -184,3 +184,14 @@ chave = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Optio
 valor = "CpuPriorityClass"
 por_jogo = true
 valores = { normal = 2, acima_do_normal = 6, alta = 3 }
+
+# Vale no próximo reinício, e o app não reinicia o PC. Só se grava com ele
+# desligado neste boot; já ligado, o registro fica como está. Sem `desligado`:
+# desligar piorou o DX11 (candidatos-sistema.md).
+[[sistema]]
+nome = "hags"
+descricao = "Agendamento de GPU acelerado por hardware (HAGS) do Windows, pedido para o próximo reinício"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+valor = "HwSchMode"
+valores = { ligado = 2 }

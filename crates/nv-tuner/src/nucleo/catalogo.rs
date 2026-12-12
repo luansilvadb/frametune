@@ -3,7 +3,7 @@
 //!
 //! Além das settings do driver (`[[setting]]`), há ajustes do Windows
 //! (`[[sistema]]`): um valor no registro, DWORD ou item `nome=valor;` dentro
-//! de um REG_SZ. Só as chaves de [`CHAVES_PERMITIDAS`] são aceitas.
+//! de um REG_SZ. Só os valores de [`CHAVES_PERMITIDAS`] são aceitos.
 //!
 //! O catálogo é também a lista permitida: uma regra só pode referenciar
 //! settings que estão nele.
@@ -60,13 +60,24 @@ pub enum Raiz {
 /// Marcador do executável do jogo na chave de um ajuste por jogo.
 pub const MARCADOR_EXE: &str = "{exe}";
 
-/// Chaves do registro que um ajuste do Windows pode usar (lista permitida).
-pub const CHAVES_PERMITIDAS: &[(Raiz, &str)] = &[
+/// Chave do HAGS. Guarda outros valores do sistema de vídeo (atraso do
+/// watchdog, VRR…): só [`VALOR_HAGS`] é permitido.
+pub const CHAVE_HAGS: &str = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
+
+/// HAGS pedido para o próximo boot: 1 desligado, 2 ligado, ausente = o padrão
+/// do Windows.
+pub const VALOR_HAGS: &str = "HwSchMode";
+
+/// Lugares do registro que um ajuste do Windows pode usar (lista permitida):
+/// raiz, chave e nome do valor.
+pub const CHAVES_PERMITIDAS: &[(Raiz, &str, &str)] = &[
     // Prioridade de CPU do executável do jogo.
     (
         Raiz::Hklm,
         r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}\PerfOptions",
+        "CpuPriorityClass",
     ),
+    (Raiz::Hklm, CHAVE_HAGS, VALOR_HAGS),
 ];
 
 /// Onde um ajuste do Windows fica no registro.
@@ -250,13 +261,12 @@ impl Catalogo {
                     )));
                 }
             }
-            if !CHAVES_PERMITIDAS
-                .iter()
-                .any(|(r, c)| *r == b.raiz && c.eq_ignore_ascii_case(&b.chave))
-            {
+            if !CHAVES_PERMITIDAS.iter().any(|(r, c, v)| {
+                *r == b.raiz && c.eq_ignore_ascii_case(&b.chave) && v.eq_ignore_ascii_case(&b.valor)
+            }) {
                 erros.push(erro(format!(
-                    "chave fora da lista permitida: {:?}\\{}",
-                    b.raiz, b.chave
+                    "lugar fora da lista permitida: {:?}\\{}\\{}",
+                    b.raiz, b.chave, b.valor
                 )));
             }
             if b.chave.contains(MARCADOR_EXE) != b.por_jogo {

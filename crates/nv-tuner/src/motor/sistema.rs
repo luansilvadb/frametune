@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use super::estado::Estado;
 use super::{Jogo, Resultado};
-use crate::nucleo::catalogo::{MARCADOR_EXE, Raiz};
-use crate::nucleo::{Catalogo, Plan};
+use crate::nucleo::catalogo::{CHAVE_HAGS, MARCADOR_EXE, Raiz, VALOR_HAGS};
+use crate::nucleo::{Catalogo, EstadoHags, Plan};
 
 /// Onde fica um ajuste no registro.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +39,12 @@ impl Local {
                 (None, None) => true,
                 _ => false,
             }
+    }
+
+    fn eh_hags(&self) -> bool {
+        self.raiz == Raiz::Hklm
+            && self.chave.eq_ignore_ascii_case(CHAVE_HAGS)
+            && self.valor.eq_ignore_ascii_case(VALOR_HAGS)
     }
 
     pub fn descricao(&self) -> String {
@@ -264,19 +270,24 @@ pub fn desejados(plano: &Plan, cat: &Catalogo, jogos: &[Jogo]) -> Vec<(String, L
 
 /// O que falta gravar e o que saiu do plano. Fora da sessão do usuário, o
 /// HKCU fica de fora (nem grava nem volta).
+///
+/// O HAGS muda só ao reiniciar, e o registro pode não ter o valor com ele já
+/// ligado: só se grava com ele desligado neste boot (`hags`). Sem saber o
+/// estado dele, nem grava nem volta.
 pub fn planejar<S: Sistema>(
     s: &S,
     plano: &Plan,
     cat: &Catalogo,
     jogos: &[Jogo],
     estado: &Estado,
+    hags: EstadoHags,
 ) -> Result<(Vec<AjusteSistema>, Vec<OriginalSistema>), String> {
     let usuario = s.hkcu_do_usuario();
     let alcanca = |l: &Local| l.raiz == Raiz::Hklm || usuario;
     let desejados = desejados(plano, cat, jogos);
     let mut ajustes = Vec::new();
     for (setting, local, para) in &desejados {
-        if !alcanca(local) {
+        if !alcanca(local) || (local.eh_hags() && hags != EstadoHags::Desligado) {
             continue;
         }
         let de = ler(s, local)?;
@@ -293,6 +304,7 @@ pub fn planejar<S: Sistema>(
         .sistema
         .iter()
         .filter(|o| alcanca(&o.local))
+        .filter(|o| !o.local.eh_hags() || hags != EstadoHags::Desconhecido)
         .filter(|o| !desejados.iter().any(|(_, l, _)| l.mesmo(&o.local)))
         .cloned()
         .collect();
@@ -516,8 +528,9 @@ mod testes {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::nucleo::SettingChange;
+    use crate::motor::{self, falso::DriverFalso};
     use crate::nucleo::plan::Origem;
+    use crate::nucleo::{BaseJogos, ConjuntoRegras, SettingChange};
 
     /// Registro em memória: (raiz, chave em minúsculas) → valores.
     #[derive(Debug, Default, Clone)]
@@ -629,6 +642,9 @@ mod testes {
         }
     }
 
+    /// Para os testes dos outros ajustes.
+    const HAGS: EstadoHags = EstadoHags::Desconhecido;
+
     const IFEO: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
 
     fn catalogo() -> Catalogo {
@@ -695,7 +711,7 @@ valores = { normal = 2, alta = 3 }
         s.criar(Raiz::Hklm, IFEO);
         let mut e = Estado::default();
         let (p, jogos) = plano_cs2();
-        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e, HAGS).unwrap();
         assert_eq!(aj.len(), 1);
         assert!(rev.is_empty());
         let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
@@ -709,7 +725,7 @@ valores = { normal = 2, alta = 3 }
         // As duas chaves novas (cs2.exe e PerfOptions) ficam registradas.
         assert_eq!(e.sistema[0].criadas.len(), 2);
         // Aplicar de novo: nada pendente.
-        let (aj, _) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        let (aj, _) = planejar(&s, &p, &catalogo(), &jogos, &e, HAGS).unwrap();
         assert!(aj.is_empty());
         // Desfazer volta tudo e apaga as chaves criadas.
         let r = desfazer(&mut s, &mut e, ok).unwrap();
@@ -727,7 +743,7 @@ valores = { normal = 2, alta = 3 }
         s.gravacoes = 0;
         let mut e = Estado::default();
         let (p, jogos) = plano_cs2();
-        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e, HAGS).unwrap();
         let mut primeira = None;
         aplicar(&mut s, &mut e, &aj, &rev, |x| {
             if primeira.is_none() {
@@ -753,7 +769,7 @@ valores = { normal = 2, alta = 3 }
         let mut s = SistemaFalso::default();
         let mut e = Estado::default();
         let (p, jogos) = plano_cs2();
-        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e, HAGS).unwrap();
         assert!(aplicar(&mut s, &mut e, &aj, &rev, |_| Err("disco".into())).is_err());
         assert_eq!(s.gravacoes, 0);
     }
@@ -763,10 +779,10 @@ valores = { normal = 2, alta = 3 }
         let mut s = SistemaFalso::default();
         let mut e = Estado::default();
         let (p, jogos) = plano_cs2();
-        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e, HAGS).unwrap();
         aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
         // O jogo foi desinstalado: o plano não tem mais o ajuste.
-        let (aj, rev) = planejar(&s, &Plan::default(), &catalogo(), &[], &e).unwrap();
+        let (aj, rev) = planejar(&s, &Plan::default(), &catalogo(), &[], &e, HAGS).unwrap();
         assert!(aj.is_empty());
         assert_eq!(rev.len(), 1);
         let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
@@ -783,10 +799,95 @@ valores = { normal = 2, alta = 3 }
             ..Estado::default()
         };
         let (p, jogos) = plano_cs2();
-        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e).unwrap();
+        let (aj, rev) = planejar(&s, &p, &catalogo(), &jogos, &e, HAGS).unwrap();
         let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
         assert_eq!(r, Resultado::default());
         assert_eq!(s.gravacoes, 0);
+    }
+
+    /// O que as regras do app pedem com o HAGS neste estado.
+    fn planejar_hags(
+        s: &SistemaFalso,
+        e: &Estado,
+        hags: EstadoHags,
+    ) -> (Vec<AjusteSistema>, Vec<OriginalSistema>) {
+        let regras = ConjuntoRegras::embutido().unwrap();
+        let d = DriverFalso::turing();
+        d.definir_hags(hags);
+        let diff = motor::planejar(&d, &regras, &BaseJogos::embutida().unwrap(), e, &[]).unwrap();
+        planejar(
+            s,
+            &diff.plano,
+            &regras.catalogo,
+            &diff.jogos,
+            e,
+            diff.capacidades.hags,
+        )
+        .unwrap()
+    }
+
+    /// Registro com o HAGS pedido (ou sem o valor) ao lado de outro valor.
+    fn registro_hags(pedido: Option<u32>) -> SistemaFalso {
+        let mut s = SistemaFalso::default();
+        s.gravar_dword(Raiz::Hklm, CHAVE_HAGS, "TdrDelay", 8)
+            .unwrap();
+        if let Some(v) = pedido {
+            s.gravar_dword(Raiz::Hklm, CHAVE_HAGS, VALOR_HAGS, v)
+                .unwrap();
+        }
+        s
+    }
+
+    #[test]
+    fn hags_desligado_liga_e_desfazer_volta_ao_exato() {
+        for antes in [None, Some(1)] {
+            let original = registro_hags(antes);
+            let mut s = original.clone();
+            let mut e = Estado::default();
+            let (aj, rev) = planejar_hags(&s, &e, EstadoHags::Desligado);
+            assert_eq!((aj.len(), aj[0].de, aj[0].para), (1, antes, 2));
+            let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+            assert_eq!((r.confirmadas, r.falhas.len()), (1, 0));
+            // À espera do reinício, e depois dele: nada a gravar nem a voltar.
+            for hags in [EstadoHags::Desligado, EstadoHags::Ligado] {
+                assert_eq!(planejar_hags(&s, &e, hags), (vec![], vec![]), "{hags:?}");
+            }
+            desfazer(&mut s, &mut e, ok).unwrap();
+            assert!(e.sistema.is_empty());
+            assert_eq!(s.chaves, original.chaves);
+        }
+    }
+
+    #[test]
+    fn hags_so_e_gravado_com_ele_desligado() {
+        for hags in [
+            EstadoHags::Ligado,
+            EstadoHags::SemSuporte,
+            EstadoHags::Desconhecido,
+        ] {
+            for pedido in [None, Some(1)] {
+                let s = registro_hags(pedido);
+                let p = planejar_hags(&s, &Estado::default(), hags);
+                assert_eq!(p, (vec![], vec![]), "{hags:?} {pedido:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hags_gravado_so_volta_se_a_placa_diz_que_nao_suporta() {
+        let mut s = registro_hags(None);
+        let mut e = Estado::default();
+        let (aj, rev) = planejar_hags(&s, &e, EstadoHags::Desligado);
+        aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        // Uma leitura que falhou não é motivo para mexer.
+        assert_eq!(
+            planejar_hags(&s, &e, EstadoHags::Desconhecido),
+            (vec![], vec![])
+        );
+        assert_eq!(
+            planejar_hags(&s, &e, EstadoHags::SemSuporte),
+            (vec![], e.sistema)
+        );
     }
 
     #[test]
@@ -808,7 +909,7 @@ valores = { normal = 2, alta = 3 }
             ..SistemaFalso::default()
         };
         // Na tarefa do logon (SYSTEM), nem reverte nem desfaz o HKCU.
-        let (_, rev) = planejar(&s, &Plan::default(), &catalogo(), &[], &e).unwrap();
+        let (_, rev) = planejar(&s, &Plan::default(), &catalogo(), &[], &e, HAGS).unwrap();
         assert!(rev.is_empty());
         let r = desfazer(&mut s, &mut e, ok).unwrap();
         assert_eq!(r.falhas.len(), 1);

@@ -82,6 +82,10 @@ pub struct Condicoes {
     pub vrr_possivel: Option<bool>,
     /// VRR ligado no painel; não casa se desconhecido.
     pub vrr_ativo: Option<bool>,
+    /// GPU e driver suportam o HAGS; não casa se desconhecido. Não há condição
+    /// sobre ele estar ligado: a regra sairia do plano no boot em que pegasse,
+    /// e o app voltaria o original.
+    pub hags_suportado: Option<bool>,
     // Fatos do jogo (só em escopo `por_jogo`).
     pub jogo_api: Option<Vec<String>>,
     pub jogo_dlss: Option<bool>,
@@ -181,7 +185,7 @@ impl Condicoes {
     /// fatos do jogo, Tensor Cores, demais capacidades e
     /// preferências. A desestruturação sem `..` faz uma condição nova que
     /// não entrar aqui virar erro de compilação.
-    fn registro(&self) -> [Condicao<'_>; 19] {
+    fn registro(&self) -> [Condicao<'_>; 20] {
         use Teste::{Booleano, DlssMin, Lista, MinimoU32, MinimoVersao};
         let Self {
             tem_tensor_cores,
@@ -195,6 +199,7 @@ impl Condicoes {
             refresh_conhecido,
             vrr_possivel,
             vrr_ativo,
+            hags_suportado,
             jogo_api,
             jogo_dlss,
             jogo_dlss_min,
@@ -283,6 +288,10 @@ impl Condicoes {
                 Booleano(*vrr_possivel, |f| f.caps.vrr.possivel),
             ),
             geral("vrr_ativo", Booleano(*vrr_ativo, |f| f.caps.vrr.ativo)),
+            geral(
+                "hags_suportado",
+                Booleano(*hags_suportado, |f| f.caps.hags.suportado()),
+            ),
             geral(
                 "limite_fps_definido",
                 Booleano(*limite_fps_definido, |f| Some(f.prefs.limite_fps.is_some())),

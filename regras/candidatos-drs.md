@@ -60,6 +60,13 @@ passa pelo mesmo critério, medido pelo `nvt-medir reinicio`:
 - **O ajuste tem de valer.** Depois de cada boot, o registro e o estado
   efetivo são conferidos; o que não pegou (trava de UEFI, política) não é
   medido.
+- **Confirmar o original.** O kit só confirma sozinho o candidato que
+  melhora sem piorar nada. Quando a descoberta mostra o contrário, o
+  `reinicio confirmar <campanha>` mede mais 4 boots de cada lado e diz, por
+  API, se o original continua melhor. Ele recusa se a GPU, o driver, o
+  Windows, a tela, o estado do PC, a cena ou as regras mudaram. A melhora tem
+  de repetir no mesmo grupo de métricas, e piora é a que os boots novos
+  mostram, mesmo que a descoberta não a tenha visto.
 - **Anticheat.** Proteção exigida por um jogo instalado, ou sem fonte oficial
   que confirme que ele não a exige, não é desligada nem para medir. As fontes
   estão em `crates/nvt-ambiente/src/trava.rs`.

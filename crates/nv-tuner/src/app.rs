@@ -134,6 +134,7 @@ impl App {
                     &self.regras.catalogo,
                     &diff.jogos,
                     &self.estado,
+                    diff.capacidades.hags,
                 ) {
                     Ok((ajustes, reverter)) => {
                         p.sistema = ajustes
@@ -209,6 +210,7 @@ impl App {
             &self.regras.catalogo,
             &diff.jogos,
             &self.estado,
+            diff.capacidades.hags,
         )
         .map_err(Recusa::Outro)?;
         let sistema_pendente = !ajustes.is_empty() || !reverter.is_empty();

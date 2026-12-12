@@ -2,9 +2,14 @@
 //! driver real, mas devolve em [`DriverStore::exibicao`] a leitura do início.
 //! Assim a própria base (ex.: G-SYNC desligado por `sync-desligado`) não muda
 //! um fato no meio da execução e o plano não oscila.
+//!
+//! O HAGS fica desconhecido de propósito: ele só muda ao reiniciar, então a
+//! regra que o liga não entra na base do kit. O HAGS de cada medição é o que
+//! o PC já tem, ou o que o `nvt-medir reinicio` gravou.
 
 use nv_tuner::motor::DriverStore;
 use nv_tuner::motor::driver::PerfilEncontrado;
+use nv_tuner::nucleo::EstadoHags;
 use nvt_drs::{DriverVersion, GpuInfo, InfoExibicao, ProfileRef, Result, Setting, SettingValue};
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +99,10 @@ impl<S: DriverStore> DriverStore for DrsCongelado<S> {
     fn exibicao(&self) -> InfoExibicao {
         self.exibicao
     }
+
+    fn hags(&self) -> EstadoHags {
+        EstadoHags::Desconhecido
+    }
 }
 
 /// [`InfoExibicao`] gravável (vai para `ambiente.json`, para um processo
@@ -139,6 +148,7 @@ pub(crate) mod falso {
 
     use nv_tuner::motor::DriverStore;
     use nv_tuner::motor::driver::PerfilEncontrado;
+    use nv_tuner::nucleo::EstadoHags;
     use nvt_drs::{
         ArchInfo, DriverVersion, Error, GpuInfo, InfoExibicao, ProfileRef, Result, Setting,
         SettingLocation, SettingValue, Status,
@@ -320,6 +330,10 @@ pub(crate) mod falso {
                 vrr_possivel: Some(true),
                 vrr_ativo: Some(self.refresh.get() >= 200_000),
             }
+        }
+
+        fn hags(&self) -> EstadoHags {
+            EstadoHags::Desligado
         }
     }
 }

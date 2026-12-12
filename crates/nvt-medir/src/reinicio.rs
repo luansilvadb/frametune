@@ -6,6 +6,9 @@
 //!                                             boots, quanto tempo e como voltar
 //! nvt-medir reinicio iniciar <candidatos…> [--semente N] [--sozinho]
 //!                                             grava o primeiro lado e pede o reinício
+//! nvt-medir reinicio confirmar <campanha> [--semente N] [--sozinho]
+//!                                             só a confirmação, em boots novos, de que o
+//!                                             original é melhor, como uma descoberta já mostrou
 //! nvt-medir reinicio continuar                depois de cada reinício: confere, mede o boot e
 //!                                             grava o lado seguinte
 //! nvt-medir voltar                            desiste e volta ao original, em qualquer ponto
@@ -26,6 +29,13 @@
 //! medição começa entre [`ESPERA_S`] e [`LIMITE_S`] segundos depois do boot e
 //! aquece igual; e a campanha para se o Windows, o driver, a GPU, a tela ou o
 //! commit mudarem. O relatório mostra quanto a base variou entre boots.
+//!
+//! **Confirmar o original.** O kit só confirma sozinho o candidato que
+//! melhorou sem piora. Quando a descoberta mostrou o contrário (o original
+//! melhor que o candidato), o `confirmar` repete a mesma comparação numa
+//! campanha só de confirmação ([`Alvo`]), no mesmo PC, com a mesma cena e as
+//! mesmas regras, e o relatório lê as duas no sentido “original contra
+//! candidato”. A campanha da descoberta só é lida.
 //!
 //! **Gravar não é valer.** Depois do reinício, o registro e o estado efetivo
 //! ([`Efetivo`]) têm de ser exatamente os do lado: um ajuste que não pegou
@@ -63,6 +73,7 @@ use nvt_ambiente::{
     conferir_frametune, gravar_bytes, gravar_json, ler_json, recursos_de_hipervisor, vbs_travado,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use windows_sys::Win32::System::Registry::RegFlushKey;
 
 use crate::ambiente::{self, interrupcao, pasta_ambiente};
@@ -263,6 +274,8 @@ trait Pc {
     fn boot(&self) -> Result<IdBoot, String>;
     fn efetivo(&self) -> Result<Efetivo, String>;
     fn maquina(&self) -> Result<Maquina, String>;
+    /// Regras do app que uma medição aplicaria agora, como no `meta.json`.
+    fn regras(&self) -> Result<Value, String>;
     /// Jogos e anticheats instalados.
     fn levantar(&self) -> Levantamento;
     fn esperar(&mut self, d: Duration) -> Result<(), String>;
@@ -329,12 +342,64 @@ impl Antes {
     }
 }
 
+/// O que uma campanha nova mede.
+struct Alvo {
+    candidatos: Vec<String>,
+    /// Só a confirmação, em boots novos, do que esta descoberta mostrou.
+    descoberta: Option<Campanha>,
+}
+
+impl Alvo {
+    fn descobrir(candidatos: Vec<String>) -> Self {
+        Self {
+            candidatos,
+            descoberta: None,
+        }
+    }
+
+    /// Os candidatos que, na descoberta `id`, perderam do original em alguma
+    /// API.
+    fn confirmar(raiz: &Path, id: &str) -> Result<Self, String> {
+        let d = descoberta(raiz, id)?;
+        let m = medidos(raiz, &d)?;
+        let candidatos: Vec<String> = (d.candidatos.iter())
+            .filter(|nome| {
+                apis().iter().any(|api| {
+                    let e = m.efeito(FASES[0], (nome, BASE), api);
+                    matches!(e, Some(Efeito::Melhora(_)))
+                })
+            })
+            .cloned()
+            .collect();
+        if candidatos.is_empty() {
+            return Err(format!(
+                "{id}: o original não foi melhor em nenhuma API: não há o que confirmar"
+            ));
+        }
+        Ok(Self {
+            candidatos,
+            descoberta: Some(d),
+        })
+    }
+
+    fn fase(&self) -> Fase {
+        if self.descoberta.is_some() {
+            Fase::Confirmacao
+        } else {
+            Fase::Descoberta
+        }
+    }
+}
+
 /// Uma campanha em andamento (`estado.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Campanha {
     /// Carimbo do começo e nome da pasta.
     id: String,
     candidatos: Vec<String>,
+    /// Numa campanha só de confirmação, a campanha da descoberta.
+    #[serde(default)]
+    descoberta: Option<String>,
     semente: u64,
     maquina: Maquina,
     /// Estado efetivo antes da campanha (o do lado `base`).
@@ -443,6 +508,19 @@ fn ler(raiz: &Path) -> Result<Option<Campanha>, String> {
     })
 }
 
+/// A campanha arquivada `id`, que tem de ser uma descoberta medida até o fim.
+fn descoberta(raiz: &Path, id: &str) -> Result<Campanha, String> {
+    let arquivo = raiz.join(id).join("campanha.json");
+    let c: Campanha = ler_json(&arquivo)?
+        .ok_or_else(|| format!("{}: não há essa campanha arquivada", arquivo.display()))?;
+    if c.id != id || c.feitos < c.agenda.len() || c.agenda.iter().any(|p| p.fase != FASES[0].0) {
+        return Err(format!(
+            "{id}: só dá para confirmar uma descoberta medida até o fim e ainda sem confirmação"
+        ));
+    }
+    Ok(c)
+}
+
 /// Boots de uma fase: [`BLOCOS`] blocos com a base e cada candidato uma vez,
 /// na ordem sorteada nos ímpares e invertida nos pares.
 fn agenda(candidatos: &[String], fase: Fase, semente: u64) -> Result<Vec<Passo>, String> {
@@ -505,10 +583,10 @@ fn iniciar_com<P: Pc>(
     pc: &mut P,
     raiz: &Path,
     id: String,
-    candidatos: &[String],
+    alvo: &Alvo,
     semente: u64,
 ) -> Result<Andamento, String> {
-    let c = preparar(pc, raiz, id, candidatos, semente, None)?;
+    let c = preparar(pc, raiz, id, alvo, semente, None)?;
     seguir(pc, raiz, c).map_err(|e| com_saida(pc, raiz, &e))
 }
 
@@ -517,10 +595,11 @@ fn preparar<P: Pc>(
     pc: &P,
     raiz: &Path,
     id: String,
-    candidatos: &[String],
+    alvo: &Alvo,
     semente: u64,
     sozinho: Option<sozinho::Pedidos>,
 ) -> Result<Campanha, String> {
+    let candidatos = &alvo.candidatos;
     if let Some(c) = ler(raiz)? {
         return Err(format!("já há uma {}", c.resumo()));
     }
@@ -542,6 +621,9 @@ fn preparar<P: Pc>(
         );
     }
     let original = pc.efetivo()?;
+    if let Some(d) = &alvo.descoberta {
+        conferir_descoberta(pc, raiz, d, &maquina, &original)?;
+    }
     let instalados = if desliga.is_empty() {
         Levantamento::default()
     } else {
@@ -565,13 +647,14 @@ fn preparar<P: Pc>(
     }
     let c = Campanha {
         id,
-        candidatos: candidatos.to_vec(),
+        candidatos: candidatos.clone(),
+        descoberta: alvo.descoberta.as_ref().map(|d| d.id.clone()),
         semente,
         maquina,
         original,
         valores,
         originais: Vec::new(),
-        agenda: agenda(candidatos, Fase::Descoberta, semente)?,
+        agenda: agenda(candidatos, alvo.fase(), semente)?,
         feitos: 0,
         etapa: Etapa::AGravar,
         sozinho,
@@ -580,6 +663,44 @@ fn preparar<P: Pc>(
     gravar_bytes(&reg, texto_reg(&c.valores).as_bytes())?;
     c.gravar(raiz)?;
     Ok(c)
+}
+
+/// A descoberta foi medida neste PC, no mesmo estado, com a cena e as regras
+/// de agora? O commit pode ser outro: o resto do código não muda a medição.
+fn conferir_descoberta<P: Pc>(
+    pc: &P,
+    raiz: &Path,
+    d: &Campanha,
+    maquina: &Maquina,
+    original: &Efetivo,
+) -> Result<(), String> {
+    let mut mudou = d.maquina.mudancas(&Maquina {
+        commit: d.maquina.commit.clone(),
+        ..maquina.clone()
+    });
+    if *original != d.original {
+        mudou.push(format!("estado do Windows {} → {original}", d.original));
+    }
+    let regras = pc.regras()?;
+    for s in Simulador::TODOS {
+        let agora = json!({"cena": s.cena(), "gpu": d.maquina.gpu, "regras": regras});
+        let igual = (0..d.feitos).all(|i| {
+            relatorio::ler_meta(&d.pasta_boot(raiz, i).join(s.nome()))
+                .is_some_and(|antes| auto::comparavel(&agora, &antes))
+        });
+        if !igual {
+            mudou.push(format!("cena do {} ou regras do app", s.nome()));
+        }
+    }
+    if mudou.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "a descoberta {} não vale para confirmar agora, porque mudou: {}",
+            d.id,
+            mudou.join("; ")
+        ))
+    }
 }
 
 /// Proteções ligadas antes da campanha e desligadas neste boot.
@@ -629,7 +750,7 @@ fn com_saida<P: Pc>(pc: &P, raiz: &Path, erro: &str) -> String {
 /// volta ao original.
 fn seguir<P: Pc>(pc: &mut P, raiz: &Path, mut c: Campanha) -> Result<Andamento, String> {
     let Some(lado) = c.passo().map(|p| p.lado.clone()) else {
-        let t = texto(&c, &medidos(raiz, &c)?);
+        let t = texto(&c, &medidos(raiz, &c)?)?;
         let destino = c.pasta(raiz).join("relatorio.txt");
         std::fs::write(&destino, &t).map_err(|e| format!("{}: {e}", destino.display()))?;
         println!("{t}");
@@ -899,12 +1020,18 @@ impl Medidos {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Efeito numa fase; `None` = o lado não foi medido nela.
-    fn efeito(&self, (fase, alfa): (Fase, f64), lado: &str, api: &Api) -> Option<Efeito> {
-        let cand = self.unidades(fase, lado, api.nome);
-        (!cand.is_empty()).then(|| {
-            relatorio::efeito_mascarado(self.unidades(fase, BASE, api.nome), cand, alfa, &api.fora)
-        })
+    /// Efeito numa fase do segundo lado do `par` contra o primeiro; `None` =
+    /// ele não foi medido nela.
+    fn efeito(&self, (fase, alfa): (Fase, f64), par: (&str, &str), api: &Api) -> Option<Efeito> {
+        let (base, cand) = self.par(fase, par, api);
+        (!cand.is_empty()).then(|| relatorio::efeito_mascarado(base, cand, alfa, &api.fora))
+    }
+
+    fn par(&self, fase: Fase, (de, para): (&str, &str), api: &Api) -> (&[Sessao], &[Sessao]) {
+        (
+            self.unidades(fase, de, api.nome),
+            self.unidades(fase, para, api.nome),
+        )
     }
 }
 
@@ -955,9 +1082,13 @@ fn unidade(lado: &str, sessoes: &[Sessao]) -> Option<Sessao> {
     })
 }
 
-/// Lê do disco os boots já contados.
+/// Lê do disco os boots já contados e, numa campanha só de confirmação, os da
+/// descoberta dela.
 fn medidos(raiz: &Path, c: &Campanha) -> Result<Medidos, String> {
-    let mut m = BTreeMap::new();
+    let mut m = match &c.descoberta {
+        Some(id) => medidos(raiz, &descoberta(raiz, id)?)?.0,
+        None => BTreeMap::new(),
+    };
     for (i, p) in c.agenda.iter().take(c.feitos).enumerate() {
         let pasta = c.pasta_boot(raiz, i);
         let boot: BootMedido = ler_json(&pasta.join("boot.json"))?
@@ -983,7 +1114,7 @@ fn medidos(raiz: &Path, c: &Campanha) -> Result<Medidos, String> {
 fn pode_promover(m: &Medidos, lado: &str) -> bool {
     let efeitos: Vec<Efeito> = apis()
         .iter()
-        .filter_map(|api| m.efeito(FASES[0], lado, api))
+        .filter_map(|api| m.efeito(FASES[0], (BASE, lado), api))
         .collect();
     relatorio::decisao(&efeitos) == Decisao::Promover
 }
@@ -1007,42 +1138,48 @@ fn variacao(base: &[Sessao]) -> String {
         .join(" · ")
 }
 
+/// As comparações do `par` numa API, por fase medida.
+fn comparacoes(m: &Medidos, par: (&str, &str), api: &Api) -> String {
+    let mut t = String::new();
+    for (fase, alfa) in FASES {
+        let (base, cand) = m.par(fase, par, api);
+        if cand.is_empty() {
+            continue;
+        }
+        t.push_str(&format!(
+            "  {fase} ({} × {} boots)\n",
+            base.len(),
+            cand.len()
+        ));
+        for l in relatorio::comparacao(base, cand, alfa, GANHO_MINIMO) {
+            t.push_str(&format!("  {l}\n"));
+        }
+    }
+    t
+}
+
+fn pior(e: &Efeito) -> bool {
+    matches!(e, Efeito::Piora(_) | Efeito::Misto(_))
+}
+
 /// Relatório de um candidato: a decisão e as comparações por API e fase.
 fn texto_candidato(m: &Medidos, nome: &str) -> String {
     let mut efeitos = Vec::new();
     let mut t = String::new();
     for api in apis() {
-        let [descoberta, confirmacao] = FASES.map(|f| m.efeito(f, nome, &api));
+        let par = (BASE, nome);
+        let [descoberta, confirmacao] = FASES.map(|f| m.efeito(f, par, &api));
         let efeito =
             relatorio::efeito_confirmado(descoberta.unwrap_or(Efeito::Insuficiente), confirmacao);
         efeitos.push(efeito);
         t.push_str(&format!(" {}: {efeito}\n", api.nome));
-        for (fase, alfa) in FASES {
-            let base = m.unidades(fase, BASE, api.nome);
-            let cand = m.unidades(fase, nome, api.nome);
-            if cand.is_empty() {
-                continue;
-            }
-            t.push_str(&format!(
-                "  {fase} ({} × {} boots)\n",
-                base.len(),
-                cand.len()
-            ));
-            for l in relatorio::comparacao(base, cand, alfa, GANHO_MINIMO) {
-                t.push_str(&format!("  {l}\n"));
-            }
-        }
+        t.push_str(&comparacoes(m, par, &api));
         // A régua confirma a API que melhorou; o resto só informa.
-        let pior = |e: &Efeito| matches!(e, Efeito::Piora(_) | Efeito::Misto(_));
         if let Some(e) = confirmacao.filter(|e| pior(e) && !pior(&efeito)) {
             t.push_str(&format!("  atenção: {e} só na confirmação\n"));
         }
-        let tendencia = relatorio::limitrofe(
-            m.unidades(Fase::Descoberta, BASE, api.nome),
-            m.unidades(Fase::Descoberta, nome, api.nome),
-            &api.fora,
-        );
-        if let Some(g) = tendencia {
+        let (base, cand) = m.par(Fase::Descoberta, par, &api);
+        if let Some(g) = relatorio::limitrofe(base, cand, &api.fora) {
             t.push_str(&format!(
                 "  tendência de 1–2 % ({}): a campanha não tem rodada limítrofe\n",
                 g.chave()
@@ -1053,7 +1190,73 @@ fn texto_candidato(m: &Medidos, nome: &str) -> String {
     format!("\n{nome}: {decisao}\n{t}")
 }
 
-fn texto(c: &Campanha, m: &Medidos) -> String {
+/// O que os boots novos dizem, numa API, do que a descoberta mostrou: o texto
+/// e o efeito que conta para a decisão. A melhora tem de repetir no mesmo
+/// grupo, qualquer que seja o outro que também melhore, e quem diz se há
+/// piora são os boots novos.
+fn confirmou(m: &Medidos, par: (&str, &str), api: &Api) -> (String, Efeito) {
+    let [antes, agora] = FASES.map(|f| (m.efeito(f, par, api)).unwrap_or(Efeito::Insuficiente));
+    let repetidas = match antes {
+        Efeito::Melhora(g) => {
+            let p = m.par(Fase::Confirmacao, par, api);
+            relatorio::melhoras_no_grupo(p, ALFA_CONFIRMA, GANHO_MINIMO, g, &api.fora)
+        }
+        _ => Vec::new(),
+    };
+    if pior(&agora) {
+        let t = if agora == antes {
+            format!("CONFIRMOU: {antes}, de novo")
+        } else {
+            format!("{agora} na confirmação (na descoberta: {antes})")
+        };
+        (t, agora)
+    } else if !repetidas.is_empty() {
+        let v: Vec<String> = (repetidas.iter())
+            .map(|(metrica, d, _)| format!("{metrica} {d:+.2}%"))
+            .collect();
+        (
+            format!("CONFIRMOU: {antes}, de novo em {}", v.join(" · ")),
+            antes,
+        )
+    } else if matches!(antes, Efeito::Melhora(_)) || pior(&antes) {
+        let t = format!("NÃO CONFIRMOU: {antes} só na descoberta (na confirmação: {agora})");
+        (t, Efeito::Neutro)
+    } else {
+        let t = format!("nada a confirmar ({antes} na descoberta; {agora} na confirmação)");
+        (t, Efeito::Neutro)
+    }
+}
+
+/// Relatório de uma campanha só de confirmação, no sentido “original contra
+/// candidato”.
+fn texto_confirmacao(c: &Campanha, m: &Medidos, nome: &str) -> Result<String, String> {
+    let par = (nome, BASE);
+    let mut efeitos = Vec::new();
+    let mut t = String::new();
+    for api in apis() {
+        let (texto, efeito) = confirmou(m, par, &api);
+        efeitos.push(efeito);
+        t.push_str(&format!(" {}: {texto}\n", api.nome));
+        t.push_str(&comparacoes(m, par, &api));
+    }
+    // Só o que difere entre os dois, nas palavras do [`Efetivo`].
+    let (original, outro) = (
+        c.original.to_string(),
+        candidato(nome)?.esperado(&c.original).to_string(),
+    );
+    let (de, para): (Vec<&str>, Vec<&str>) = (original.split(" · "))
+        .zip(outro.split(" · "))
+        .filter(|(a, b)| a != b)
+        .unzip();
+    let decisao = relatorio::texto_decisao(relatorio::decisao(&efeitos), None);
+    Ok(format!(
+        "\n{} contra {} (o original contra o {nome}): {decisao}\n{t}",
+        de.join(" · "),
+        para.join(" · ")
+    ))
+}
+
+fn texto(c: &Campanha, m: &Medidos) -> Result<String, String> {
     let maq = &c.maquina;
     let mut t = format!(
         "campanha com reinício {} · Windows {} · {} · driver {} · tela {} · commit {} · semente {}\n\
@@ -1069,6 +1272,11 @@ fn texto(c: &Campanha, m: &Medidos) -> String {
         c.original,
         c.feitos
     );
+    if let Some(d) = &c.descoberta {
+        t.push_str(&format!(
+            "só a confirmação, em boots novos, da descoberta {d}\n"
+        ));
+    }
     for api in apis() {
         let base: Vec<Sessao> = FASES
             .iter()
@@ -1082,10 +1290,13 @@ fn texto(c: &Campanha, m: &Medidos) -> String {
         ));
     }
     for nome in &c.candidatos {
-        t.push_str(&texto_candidato(m, nome));
+        t.push_str(&match c.descoberta {
+            Some(_) => texto_confirmacao(c, m, nome)?,
+            None => texto_candidato(m, nome),
+        });
     }
     t.push_str("\nnada foi gravado em regras/: promover é um passo à parte\n");
-    t
+    Ok(t)
 }
 
 // ── O PC de verdade e os comandos ───────────────────────────────────────────
@@ -1154,6 +1365,10 @@ impl Pc for PcReal {
             tela: format!("{}×{} a {} Hz", t.largura, t.altura, t.hz),
             commit,
         })
+    }
+
+    fn regras(&self) -> Result<Value, String> {
+        Ok(ambiente::regras_atuais()?.unwrap_or_default())
     }
 
     fn levantar(&self) -> Levantamento {
@@ -1234,16 +1449,23 @@ fn tem_sozinho(args: &[String]) -> bool {
     args.iter().any(|a| a == "--sozinho")
 }
 
-/// `nvt-medir reinicio plano|iniciar|continuar`.
+/// `nvt-medir reinicio plano|iniciar|confirmar|continuar`.
 pub fn comando(args: &[String]) -> Result<(), String> {
     let resto = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
         Some("plano") => plano(&pedidos(resto)),
-        Some("iniciar") => iniciar(resto),
+        Some("iniciar") => iniciar(resto, |_, nomes| Ok(Alvo::descobrir(nomes))),
+        Some("confirmar") => iniciar(resto, |raiz, nomes| match nomes.as_slice() {
+            [id] => Alvo::confirmar(raiz, id),
+            _ => Err(format!(
+                "diga a campanha da descoberta: o nome da pasta dela em {}",
+                raiz.display()
+            )),
+        }),
         Some("continuar") if tem_sozinho(resto) => sozinho::continuar(),
         Some("continuar") => continuar(),
         _ => Err(
-            "uso: nvt-medir reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] [--sozinho] | continuar"
+            "uso: nvt-medir reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] [--sozinho] | confirmar <campanha> [--semente N] [--sozinho] | continuar"
                 .into(),
         ),
     }
@@ -1313,7 +1535,12 @@ fn plano(pedidos: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn iniciar(args: &[String]) -> Result<(), String> {
+/// `iniciar` e `confirmar`: o `alvo` sai da raiz das campanhas e dos nomes
+/// pedidos.
+fn iniciar(
+    args: &[String],
+    alvo: impl FnOnce(&Path, Vec<String>) -> Result<Alvo, String>,
+) -> Result<(), String> {
     let sozinho = tem_sozinho(args);
     if sozinho {
         interrupcao::instalar();
@@ -1340,12 +1567,12 @@ fn iniciar(args: &[String]) -> Result<(), String> {
     let raiz = raiz_campanhas();
     let _vez = vez::pegar(&raiz)?;
     vez::limpar(&raiz);
-    let (id, candidatos) = (auto::carimbo(), pedidos(args));
+    let (id, alvo) = (auto::carimbo(), alvo(&raiz, pedidos(args))?);
     let mut pc = PcReal::novo();
     if sozinho {
-        return sozinho::iniciar(&mut pc, &raiz, id, &candidatos, semente);
+        return sozinho::iniciar(&mut pc, &raiz, id, &alvo, semente);
     }
-    let a = iniciar_com(&mut pc, &raiz, id, &candidatos, semente)?;
+    let a = iniciar_com(&mut pc, &raiz, id, &alvo, semente)?;
     anunciar(&raiz, &a)
 }
 

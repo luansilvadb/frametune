@@ -7,6 +7,10 @@
 
 Ajusta o driver NVIDIA, global e por jogo, para menor input lag e frametime estável.
 
+Se o agendamento de GPU acelerado por hardware (HAGS) do Windows estiver desligado e a placa suportar, o FrameTune também liga. Isso passa a valer quando você reiniciar o PC.
+
+Se você desligar o HAGS no Windows, o FrameTune liga de novo ao abrir ou no logon, e isso também vale só depois de reiniciar. Para ele parar, use o Desfazer tudo, que volta o HAGS ao que era antes do app.
+
 ## Instalação
 
 1. Baixe o MSI em [Releases](../../releases).

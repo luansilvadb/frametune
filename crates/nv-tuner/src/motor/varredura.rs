@@ -4,8 +4,6 @@
 //! [`analisar_com_lista_de_processos`], que relê a lista de processos antes de
 //! abrir cada arquivo.
 
-use nvt_drs::InfoExibicao;
-
 use crate::deteccao::facts::analisar_com_lista_de_processos;
 use crate::deteccao::{
     ANTICHEAT_SO_DURANTE_JOGO, AnaliseJogo, ApiGrafica, Confianca, DetectedGame, GameTraits,
@@ -229,14 +227,7 @@ pub fn escolher_icone(launcher: Option<Vec<u8>>, exe: Option<Vec<u8>>) -> Option
 
 /// Capacidades da primeira GPU NVIDIA e do monitor principal.
 pub fn capacidades<S: DriverStore>(driver: &S) -> Result<Capabilities, String> {
-    capacidades_com_exibicao(driver, driver.exibicao())
-}
-
-/// Como [`capacidades`], com a exibição já lida.
-pub fn capacidades_com_exibicao<S: DriverStore>(
-    driver: &S,
-    exibicao: InfoExibicao,
-) -> Result<Capabilities, String> {
+    let exibicao = driver.exibicao();
     let gpus = driver.gpus().map_err(|e| e.to_string())?;
     let gpu = gpus.first().ok_or("nenhuma GPU NVIDIA encontrada")?;
     let (arch_id, impl_id) = gpu
@@ -260,5 +251,6 @@ pub fn capacidades_com_exibicao<S: DriverStore>(
             possivel: exibicao.vrr_possivel,
             ativo: exibicao.vrr_ativo,
         },
+        hags: driver.hags(),
     })
 }

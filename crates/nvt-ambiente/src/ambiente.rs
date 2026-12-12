@@ -161,7 +161,8 @@ impl Ambiente {
         let api = abrir_api()?;
         let d = DrsReal::abrir(&api).map_err(texto)?;
         let exibicao = registro.exibicao.map_or_else(|| d.exibicao(), Into::into);
-        let capacidades = varredura::capacidades_com_exibicao(&d, exibicao)?;
+        let d = DrsCongelado::com_exibicao(d, exibicao);
+        let capacidades = varredura::capacidades(&d)?;
         let gpu = d
             .gpus()
             .map_err(texto)?
@@ -424,8 +425,14 @@ impl Ambiente {
         let base = base_jogo_de_teste()?;
         let diff = motor::planejar(&d, conjunto, &base, &estado, &entradas)?;
         let sis = SistemaReal::new(true);
-        let (ajustes, reverter) =
-            sistema::planejar(&sis, &diff.plano, &conjunto.catalogo, &diff.jogos, &estado)?;
+        let (ajustes, reverter) = sistema::planejar(
+            &sis,
+            &diff.plano,
+            &conjunto.catalogo,
+            &diff.jogos,
+            &estado,
+            diff.capacidades.hags,
+        )?;
 
         let c = &self.capacidades;
         let mut t = format!(
@@ -769,8 +776,14 @@ fn aplicar_regras<D: DriverStore, S: Sistema>(
             ));
         }
     }
-    let (ajustes, reverter) =
-        sistema::planejar(&*s, &diff.plano, &conjunto.catalogo, &diff.jogos, estado)?;
+    let (ajustes, reverter) = sistema::planejar(
+        &*s,
+        &diff.plano,
+        &conjunto.catalogo,
+        &diff.jogos,
+        estado,
+        diff.capacidades.hags,
+    )?;
     let mut novos = false;
     for a in &ajustes {
         if !registro_antes.iter().any(|v| v.local.mesmo(&a.local)) {
@@ -817,8 +830,14 @@ fn diferencas_da_base<D: DriverStore, S: Sistema>(
     entradas: &[JogoEntrada],
 ) -> Result<Vec<String>, String> {
     let diff = motor::planejar(d, conjunto, base, estado, entradas)?;
-    let (ajustes, reverter) =
-        sistema::planejar(s, &diff.plano, &conjunto.catalogo, &diff.jogos, estado)?;
+    let (ajustes, reverter) = sistema::planejar(
+        s,
+        &diff.plano,
+        &conjunto.catalogo,
+        &diff.jogos,
+        estado,
+        diff.capacidades.hags,
+    )?;
     let perfil = |a: &Alvo| match a {
         Alvo::Global => "global".to_owned(),
         Alvo::Jogo(n) => format!("“{n}”"),
@@ -1189,7 +1208,8 @@ prioridade_cpu = "alta"
         assert!(r.falhas.is_empty(), "{:?}", r.falhas);
         assert!(r.confirmadas > 0);
         assert!(gravacoes_estado >= 2 && gravacoes_registro == 1);
-        // Energia só no perfil de teste; IFEO do exe de teste em "alta" (3).
+        // Energia só no perfil de teste; IFEO do exe de teste em "alta" (3). Do
+        // Windows, só isso: com o HAGS desligado no PC, o kit não o liga.
         let teste = ProfileRef::Named(PERFIL_TESTE.into());
         assert_eq!(d.interno().valor(&teste, ENERGIA), Some(1));
         assert_eq!(d.interno().valor(&ProfileRef::Base, ENERGIA), None);

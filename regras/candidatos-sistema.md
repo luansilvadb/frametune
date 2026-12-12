@@ -26,8 +26,8 @@ Ficam de fora:
 
 Medidos pelo `nvt-medir reinicio`, com o critério de
 [`candidatos-drs.md`](candidatos-drs.md#com-reinício). Só o `hags-1` foi
-medido ([resultado](#resultado-do-hags-1-12122026)), sem promoção. Nenhum é
-regra do app.
+medido ([resultado](#resultado-do-hags-1-12122026)), sem promoção. Dessa
+medição, lida ao contrário, saiu a regra `hags-ligado`, por decisão do dono.
 
 | Candidato | Ajuste |
 |---|---|
@@ -91,8 +91,22 @@ Quanto a própria base variou entre os 4 boots dela:
 - **Vulkan.** Só a oscilação melhorou, pouco acima do que a base variou
   (4,2 %), e não houve confirmação. Ela não mudaria a decisão: a piora no
   DX11 já impede a promoção.
-- **Limite.** São cenas de teste em um PC só, não jogos. Medir de novo só faz
-  sentido com outra GPU, outro driver ou outra versão do Windows.
+- **Limite.** São cenas de teste em um PC só, não jogos. Fora a confirmação
+  que falta (abaixo), medir de novo só faz sentido com outra GPU, outro driver
+  ou outra versão do Windows.
+- **HAGS ligado: regra por decisão do dono, sem confirmação.** Lida ao
+  contrário (ligado contra desligado), a descoberta dá melhora no DX11
+  (latência: CPU→tela média −3,75 %, com FPS médio +3,32 %), piora no DX12
+  de estabilidade (1% low −1,50 %) e de latência (entrada→tela p99 +1,13 %) e
+  piora de estabilidade no Vulkan (oscilação +5,01 %). O DX12 só aparece
+  neste sentido porque o critério pede 2 % para melhora e 1 % para piora. A
+  latência do DX12 fica fora da decisão, pela máscara do Bevy; as duas
+  pioras de estabilidade contam. Pelo critério isso seria CONSULTAR, e ainda
+  faltariam 4 + 4 boots novos (`reinicio confirmar`). Em 12/12/2026 o dono,
+  avisado das duas coisas, aceitou só esta rodada: `hags-ligado`, em
+  `base.toml`. Com a regra no repositório, o
+  `reinicio confirmar 20261212-151048` recusa, porque as regras mudaram;
+  confirmar agora pede uma campanha nova.
 - **`hags-2`.** Não se aplica a este PC, que já tem o HAGS ligado.
 
 ## Candidatos
@@ -119,7 +133,7 @@ Checagem e execução `20261203-211038` (cena 3), RTX 2060 SUPER, driver
 | `game-mode-off` | O Windows não trata o simulador como jogo (sem recursos de jogo), e o Modo de Jogo não muda nada nele. | não alcançado: fica só por pedido |
 | `owg-on` | As otimizações já vêm ligadas neste Windows e não promovem a swap chain antiga do simulador (continua "Composed: Copy with GPU GDI"). | não alcançado: fica só por pedido |
 
-Nenhum ajuste do Windows virou regra. O catálogo mantém só
+Nenhum destes ajustes virou regra. Deles, o catálogo mantém só
 `prioridade_cpu`, pronto para uma medição futura em jogo de verdade.
 
 ## Resultado da fase D (ciclo de 04/12, simulador Bevy e nvt-sim)

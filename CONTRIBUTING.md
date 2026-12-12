@@ -140,9 +140,14 @@ VBS, HVCI, mitigações de CPU e HAGS só valem depois de reiniciar o PC. Num
 terminal de administrador, com a conta que entra no Windows:
 
 ```powershell
-cargo run --release -p nvt-medir -- reinicio plano                          # só lê: o que dá para medir, boots e tempo
-cargo run --release -p nvt-medir -- reinicio iniciar <candidato> --sozinho  # um comando só: reinicia e mede até o fim
+cargo run --release -p nvt-medir -- reinicio plano                           # só lê: o que dá para medir, boots e tempo
+cargo run --release -p nvt-medir -- reinicio iniciar <candidato> --sozinho   # um comando só: reinicia e mede até o fim
+cargo run --release -p nvt-medir -- reinicio confirmar <campanha> --sozinho  # o original foi melhor que o candidato: isso se repete?
 ```
+
+O `confirmar` recebe o nome da pasta da campanha em `local\medicao\reinicio\` e
+repete a comparação dela em boots novos (o critério está em
+[`candidatos-drs.md`](regras/candidatos-drs.md#com-reinício)).
 
 Antes, pause o Windows Update, salve tudo e feche os programas; até o fim,
 não mexa no repositório.
