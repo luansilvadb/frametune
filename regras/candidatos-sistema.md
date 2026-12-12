@@ -91,8 +91,16 @@ Quanto a própria base variou entre os 4 boots dela:
 - **Vulkan.** Só a oscilação melhorou, pouco acima do que a base variou
   (4,2 %), e não houve confirmação. Ela não mudaria a decisão: a piora no
   DX11 já impede a promoção.
-- **Limite.** São cenas de teste em um PC só, não jogos. Medir de novo só faz
-  sentido com outra GPU, outro driver ou outra versão do Windows.
+- **Limite.** São cenas de teste em um PC só, não jogos. Fora a confirmação
+  abaixo, medir de novo só faz sentido com outra GPU, outro driver ou outra
+  versão do Windows.
+- **Falta confirmar o HAGS ligado.** Lida ao contrário (ligado contra
+  desligado), a descoberta dá melhora no DX11 (latência: CPU→tela média
+  −3,75 %, com FPS médio +3,32 %) e piora de estabilidade no DX12 (1% low
+  −1,50 %) e no Vulkan (oscilação +5,01 %). O DX12 só aparece neste sentido
+  porque o critério pede 2 % para melhora e 1 % para piora. O
+  `reinicio confirmar 20261212-151048` repete a comparação em 4 + 4 boots
+  novos; até lá, ligar o HAGS não vira regra do app.
 - **`hags-2`.** Não se aplica a este PC, que já tem o HAGS ligado.
 
 ## Candidatos
