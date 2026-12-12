@@ -25,8 +25,9 @@ Ficam de fora:
 ## Com reinício
 
 Medidos pelo `nvt-medir reinicio`, com o critério de
-[`candidatos-drs.md`](candidatos-drs.md#com-reinício). Nenhum foi medido
-ainda, e nenhum é regra do app.
+[`candidatos-drs.md`](candidatos-drs.md#com-reinício). Só o `hags-1` foi
+medido ([resultado](#resultado-do-hags-1-12122026)), sem promoção. Nenhum é
+regra do app.
 
 | Candidato | Ajuste |
 |---|---|
@@ -38,6 +39,61 @@ ainda, e nenhum é regra do app.
 Desligar proteção depende da trava de anticheat, e trava de UEFI impede a
 troca. Com a VBS desligada, o que usa o hipervisor (Hyper-V, WSL, Sandbox)
 precisa ser conferido: o `reinicio plano` lista o que está ligado no PC.
+
+### Resultado do `hags-1` (12/12/2026)
+
+Campanha `20261212-151048` (`nvt-sim` cena 3 no DX11, `nvt-bevy` cena 2 no
+DX12 e no Vulkan): RTX 2060 SUPER, driver 621.40, Windows 26300.10253,
+1920×1080 a 240 Hz, commit `f765400`. Foram 8 boots, 4 com o HAGS ligado (o
+original deste PC, a base) e 4 desligado, com 3 sessões de 12 s por API em
+cada um. Só houve descoberta, sem confirmação. VBS e HVCI ficaram ligados em
+todos os boots. No DX12 do Bevy vale a máscara de latência
+(`candidatos-drs.md`, "Simulador Bevy").
+
+**Não promovido: o HAGS fica como está.** O kit deu CONSULTAR, porque há
+melhora numa API e piora noutra.
+
+| Candidato | DX11 (`nvt-sim`) | DX12 (Bevy) | Vulkan (Bevy) | Decisão |
+|---|---|---|---|---|
+| `hags-1` | piora (estabilidade) | sem efeito | melhora (estabilidade) sem confirmação | não promovido |
+
+Diferença com o HAGS desligado; em negrito, o que passou do ruído:
+
+| Métrica | DX11 | DX12 | Vulkan |
+|---|---|---|---|
+| oscilação | +1,86 % | −0,53 % | **−4,77 %** (melhor) |
+| frametime p99 | **+1,80 %** (pior) | −0,59 % | −0,46 % |
+| 1% low | −0,98 % | +1,52 % | +1,13 % |
+| entrada→tela média | **+1,60 %** (pior) | +0,56 % | +0,56 % |
+| entrada→tela p99 | +0,16 % | −1,12 % | −0,37 % |
+| CPU→tela média | **+3,89 %** (pior) | +0,50 % | +0,63 % |
+| CPU→tela p99 | **+1,32 %** (pior) | −0,10 % | +0,18 % |
+| FPS médio | **−3,22 %** (pior) | −0,40 % | +0,60 % |
+| início (shaders) | +5,94 % | +0,35 % | −0,94 % |
+
+Quanto a própria base variou entre os 4 boots dela:
+
+| Métrica | DX11 | DX12 | Vulkan |
+|---|---|---|---|
+| oscilação | 9,3 % | 3,6 % | 4,2 % |
+| frametime p99 | 0,5 % | 0,7 % | 1,0 % |
+| 1% low | 0,3 % | 1,6 % | 1,3 % |
+| entrada→tela média | 0,3 % | 0,2 % | 0,4 % |
+| entrada→tela p99 | 0,1 % | 1,1 % | 0,4 % |
+| CPU→tela média | 0,4 % | 0,9 % | 0,6 % |
+| CPU→tela p99 | 0,4 % | 0,3 % | 0,4 % |
+| FPS médio | 0,4 % | 0,9 % | 0,7 % |
+
+- **DX11.** Desligar o HAGS piora o frametime p99, a latência e o FPS, bem
+  acima do que a base variou.
+- **DX12.** Nada fora do ruído. O 1% low (+1,52 %) é só tendência, e a
+  campanha com reinício não tem rodada limítrofe.
+- **Vulkan.** Só a oscilação melhorou, pouco acima do que a base variou
+  (4,2 %), e não houve confirmação. Ela não mudaria a decisão: a piora no
+  DX11 já impede a promoção.
+- **Limite.** São cenas de teste em um PC só, não jogos. Medir de novo só faz
+  sentido com outra GPU, outro driver ou outra versão do Windows.
+- **`hags-2`.** Não se aplica a este PC, que já tem o HAGS ligado.
 
 ## Candidatos
 
