@@ -401,4 +401,67 @@ mod tests {
         assert_eq!(size_of::<NvGetVrrInfoV1>(), 24);
         assert_eq!(NvGetVrrInfoV1::VER, 0x0001_0018);
     }
+
+    const VRR_LIGADO: VrrBruto = VrrBruto {
+        possivel: true,
+        ativo: true,
+    };
+
+    #[test]
+    fn principal_fora_da_nvidia() {
+        let mut f = FonteFalsa::monitor(7, 60_000, Some(VRR_LIGADO));
+        f.caminhos.as_mut().unwrap()[0].adaptador_nvidia = false;
+        assert_eq!(ler_exibicao_principal(&f), InfoExibicao::default());
+    }
+
+    #[test]
+    fn escolhe_o_caminho_gdi_primario_e_o_alvo_primario_do_clone() {
+        let alvo = |display_id, refresh, primario| AlvoExibicao {
+            display_id,
+            refresh_mhz: Some(refresh),
+            primario_clone: primario,
+        };
+        let f = FonteFalsa {
+            caminhos: Some(vec![
+                CaminhoExibicao {
+                    gdi_primario: false,
+                    adaptador_nvidia: true,
+                    alvos: vec![alvo(1, 60_000, true)],
+                },
+                CaminhoExibicao {
+                    gdi_primario: true,
+                    adaptador_nvidia: true,
+                    alvos: vec![alvo(2, 120_000, false), alvo(3, 240_000, true)],
+                },
+            ]),
+            vrr: vec![(
+                3,
+                VrrBruto {
+                    possivel: true,
+                    ativo: false,
+                },
+            )],
+        };
+        let info = ler_exibicao_principal(&f);
+        assert_eq!(info.display_id, Some(3));
+        assert_eq!(info.refresh_mhz, Some(240_000));
+        assert_eq!(info.vrr_possivel, Some(true));
+        assert_eq!(info.vrr_ativo, Some(false));
+    }
+
+    #[test]
+    fn sem_primario_ou_sem_alvos() {
+        let mut f = FonteFalsa::monitor(7, 60_000, None);
+        f.caminhos.as_mut().unwrap()[0].gdi_primario = false;
+        assert_eq!(ler_exibicao_principal(&f), InfoExibicao::default());
+
+        let mut f = FonteFalsa::monitor(7, 60_000, None);
+        f.caminhos.as_mut().unwrap()[0].alvos.clear();
+        assert_eq!(ler_exibicao_principal(&f), InfoExibicao::default());
+
+        assert_eq!(
+            ler_exibicao_principal(&FonteFalsa::monitor(0, 60_000, None)),
+            InfoExibicao::default()
+        );
+    }
 }

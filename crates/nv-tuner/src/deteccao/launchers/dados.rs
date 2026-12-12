@@ -69,3 +69,21 @@ pub(crate) fn tabela() -> &'static Tabela {
     static T: OnceLock<Tabela> = OnceLock::new();
     T.get_or_init(|| carregar(LAUNCHERS_TOML).expect("data/launchers.toml inválido"))
 }
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn entradas_em_minusculas() {
+        let t = tabela();
+        let todas = t
+            .nomes_launcher
+            .iter()
+            .chain(&t.nao_jogo)
+            .chain(t.publisher.iter().map(|(p, _)| p));
+        for s in todas {
+            assert_eq!(*s, s.to_lowercase());
+        }
+    }
+}

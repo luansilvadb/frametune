@@ -177,16 +177,28 @@ mod testes {
 
     #[test]
     fn estado_da_versao_anterior_carrega() {
-        // nv-tuner.json da 0.11.2: sem `sistema`.
+        // nv-tuner.json antigo: sem `sistema`, com as preferências que já
+        // saíram (`qualidade`, `sincronismo`) e um original gravado.
         let c = pasta().join("antigo.json");
         fs::write(
             &c,
-            r#"{"formato":1,"ligado":true,"preferencias":{"limite_fps":null},"originais":[],"perfis_criados":[],"tela":null}"#,
+            r#"{"formato":1,"ligado":true,"preferencias":{"sincronismo":"GSync","qualidade":"Equilibrado","limite_fps":141},"originais":[{"perfil":{"tipo":"Named","nome":"X"},"id":7,"valor":{"tipo":"Dword","valor":3}}],"perfis_criados":["X"],"tela":null}"#,
         )
         .unwrap();
         let (e, erro) = Estado::carregar(&c);
         assert!(erro.is_none());
         assert!(e.ligado && e.sistema.is_empty());
+        assert_eq!(e.preferencias.limite_fps, Some(141));
+        // Sem o original, o Desfazer tudo não teria o que restaurar.
+        assert_eq!(
+            e.originais,
+            [Original {
+                perfil: ProfileRef::Named("X".into()),
+                id: 7,
+                valor: Some(SettingValue::Dword(3)),
+            }]
+        );
+        assert_eq!(e.perfis_criados, ["X"]);
     }
 
     #[test]

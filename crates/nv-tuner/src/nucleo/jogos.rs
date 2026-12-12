@@ -431,3 +431,45 @@ fn nome_arquivo(exe: &str) -> &str {
 fn chave_exe(exe: &str) -> String {
     exe.to_lowercase()
 }
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn base() -> BaseJogos {
+        BaseJogos::embutida().unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn jogo_toml(id: &str, extra: &str) -> String {
+        format!(
+            r#"versao_schema = 3
+
+[[jogo]]
+id = "{id}"
+nome = "Teste"
+executaveis = ["teste.exe"]
+reflex = true
+limitador_nativo = true
+anticheat = "vac"
+anticheat_kernel = false
+evidencia = "teste"
+{extra}
+"#
+        )
+    }
+
+    #[test]
+    fn processos_vigiados_juntam_exes_e_protegidos() {
+        let toml = jogo_toml("a", r#"processos_protegidos = ["Protegido.exe"]"#);
+        let b = BaseJogos::from_toml("t", &toml).unwrap();
+        let v = b.processos_vigiados();
+        assert_eq!(
+            v.into_iter().collect::<Vec<_>>(),
+            ["protegido.exe", "teste.exe"]
+        );
+        let real = base().processos_vigiados();
+        assert!(real.contains("cs2.exe"));
+        assert!(real.contains("league of legends.exe"));
+        assert!(!real.contains("vgc.exe"));
+    }
+}

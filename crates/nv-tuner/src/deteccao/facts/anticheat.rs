@@ -182,3 +182,13 @@ pub(super) fn detectar_verificado<E>(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn tabela_carrega() {
+        assert!(tabela().anticheat.len() >= 4);
+    }
+}

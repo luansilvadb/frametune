@@ -653,3 +653,40 @@ fn analisar_listagem_verificada<E>(
         icone,
     })
 }
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn jogo_aberto_nao_toca_a_pasta() {
+        use crate::deteccao::model::Launcher;
+        // Pasta inexistente com nome que denunciaria qualquer acesso: o teste só
+        // verifica que a função devolve EmExecucao sem analisar.
+        let mut j = DetectedGame::new(Launcher::Steam, "CS2", r"X:\nao-existe\cs2");
+        j.exe_indicado = Some(PathBuf::from(r"X:\nao-existe\cs2\game\bin\win64\cs2.exe"));
+        let sv = ServicosSistema::default();
+        let r = analisar_se_fechado(&j, &sv, &[] as &[&str], &["explorer.exe", "CS2.EXE"]);
+        assert_eq!(
+            r,
+            AnaliseJogo::EmExecucao {
+                exes: vec!["CS2.EXE".into()]
+            }
+        );
+        // Exe conhecido da varredura anterior (sem exe_indicado).
+        let j2 = DetectedGame::new(Launcher::Riot, "LoL", r"X:\nao-existe\lol");
+        let r = analisar_se_fechado(
+            &j2,
+            &sv,
+            &[r"X:\nao-existe\lol\Game\League of Legends.exe"],
+            &["league of legends.exe"],
+        );
+        assert!(matches!(r, AnaliseJogo::EmExecucao { .. }));
+        // Fechado: analisa normalmente (pasta inexistente = fatos vazios).
+        let r = analisar_se_fechado(&j2, &sv, &["League of Legends.exe"], &["explorer.exe"]);
+        match r {
+            AnaliseJogo::Analisado(t) => assert!(t.exe_principal.is_none()),
+            outro => panic!("esperava Analisado, veio {outro:?}"),
+        }
+    }
+}

@@ -2,7 +2,7 @@
 
 use std::mem::{offset_of, size_of};
 
-use crate::drs::SettingValue;
+use crate::drs::{Setting, SettingLocation, SettingValue};
 use crate::error::Error;
 use crate::ffi::{self, NvdrsSettingV1, NvdrsValue};
 use crate::snapshot::{
@@ -56,6 +56,29 @@ fn valores_da_uniao() {
     assert_eq!(v.wstr(), "ção");
     v.set_u32(1.5f32.to_bits());
     assert_eq!(v.f32(), 1.5);
+}
+
+#[test]
+fn setting_user_specified() {
+    let mut raw = NvdrsSettingV1::ZERO;
+    raw.setting_id = 0x10E4_1DF3;
+    raw.setting_type = ffi::NVDRS_DWORD_TYPE;
+    raw.current_value.set_u32(5);
+    raw.is_predefined_valid = 1;
+    raw.predefined_value.set_u32(0);
+    let s = Setting::from_raw(&raw).expect("tipo conhecido");
+    assert_eq!(s.value, SettingValue::Dword(5));
+    assert_eq!(s.predefined, Some(SettingValue::Dword(0)));
+    assert_eq!(s.location, SettingLocation::Current);
+    assert!(s.is_user_specified());
+
+    raw.is_current_predefined = 1;
+    assert!(!Setting::from_raw(&raw).expect("ok").is_user_specified());
+    raw.is_current_predefined = 0;
+    raw.setting_location = 2;
+    assert!(!Setting::from_raw(&raw).expect("ok").is_user_specified());
+    raw.setting_type = 99;
+    assert!(Setting::from_raw(&raw).is_none());
 }
 
 fn snap(profiles: Vec<ProfileSnapshot>) -> Snapshot {

@@ -242,3 +242,42 @@ fn listar_uma_vez() -> Result<Vec<Processo>, ListaIndisponivel> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn em_execucao_ignora_caixa_e_repeticao() {
+        let f = ProcessosFalsos::com_nomes(&["explorer.exe", "CS2.EXE", "beservice_x64.exe"]);
+        let r = em_execucao(
+            &f.processos(),
+            &["cs2.exe", "valorant.exe", "BEService_x64.exe", "Cs2.exe"],
+        );
+        assert_eq!(r, vec!["cs2.exe", "BEService_x64.exe"]);
+        assert!(em_execucao(&f.processos(), &[] as &[&str]).is_empty());
+    }
+
+    #[test]
+    fn lista_fixa_sem_vanguard() {
+        assert!(
+            !ANTICHEAT_SO_DURANTE_JOGO
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case("vgc.exe"))
+        );
+        let f = ProcessosFalsos::com_nomes(&["vgc.exe", "easyanticheat_eos.exe"]);
+        assert_eq!(
+            em_execucao(&f.processos(), ANTICHEAT_SO_DURANTE_JOGO),
+            vec!["EasyAntiCheat_EOS.exe"]
+        );
+    }
+
+    #[test]
+    fn snapshot_real_contem_este_processo() {
+        let ps = ProcessosDoSistema.ler().expect("lista de processos");
+        let meu = std::process::id();
+        let eu = ps.iter().find(|p| p.pid == meu).expect("processo atual");
+        assert!(eu.nome.to_lowercase().ends_with(".exe"));
+        assert!(!eu.nome.contains('\\'));
+    }
+}
