@@ -1,9 +1,8 @@
 //! Tema visual: Windows 11 (Fluent) escuro fixo, destaque ciano do logo e
 //! Segoe UI Variable.
 //!
-//! As cores ficam aqui como `u32` (0xRRGGBB) para os testes as conferirem
-//! sem depender do GPUI; [`aplicar`] as copia para o tema global do
-//! gpui-component.
+//! As cores ficam aqui como `u32` (0xRRGGBB), sem depender do GPUI;
+//! [`aplicar`] as copia para o tema global do gpui-component.
 
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode};
@@ -174,7 +173,3 @@ pub fn aplicar(cx: &mut App) {
         t.title_bar_border = cor(FUNDO);
     });
 }
-
-// ---------------------------------------------------------------------------
-// Contraste (WCAG 2.x): conferido pelos testes só no texto principal
-// ---------------------------------------------------------------------------

@@ -49,8 +49,7 @@ pub fn ler_compartilhado(caminho: &Path) -> Result<Vec<u8>, ErroPe> {
     ler_com_limite(caminho, LIMITE_LEITURA, |_| {})
 }
 
-/// Núcleo de [`ler_compartilhado`]; `durante` roda com o handle ainda aberto
-/// (usado nos testes de compartilhamento).
+/// Núcleo de [`ler_compartilhado`]; `durante` roda com o handle ainda aberto.
 fn ler_com_limite(
     caminho: &Path,
     limite: u64,

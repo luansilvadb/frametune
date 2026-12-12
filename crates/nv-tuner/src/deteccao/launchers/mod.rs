@@ -96,7 +96,7 @@ impl Scanner for PorFuncao {
 /// Ponto único de registro dos scanners.
 ///
 /// A ordem da tabela é a ordem em que os resultados são juntados e deve seguir
-/// [`Launcher::prioridade`] (verificado em teste).
+/// [`Launcher::prioridade`].
 static SCANNERS: &[&dyn Scanner] = &[
     &PorFuncao(Launcher::Steam, |_| steam::varrer()),
     &PorFuncao(Launcher::Riot, |c| riot::varrer_em(&c.program_data)),

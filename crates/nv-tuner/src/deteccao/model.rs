@@ -24,7 +24,7 @@ impl Launcher {
     /// Prioridade na deduplicação: menor vence (scanners específicos antes do genérico).
     ///
     /// Definida só aqui e de forma explícita (não depende da ordem das variantes).
-    /// A tabela de scanners em `launchers` segue esta ordem; testes travam as duas.
+    /// A tabela de scanners em `launchers` segue esta ordem.
     pub fn prioridade(self) -> u8 {
         match self {
             Launcher::Steam => 0,
