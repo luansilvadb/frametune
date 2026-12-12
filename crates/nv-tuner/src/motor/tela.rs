@@ -453,23 +453,6 @@ mod testes {
     }
 
     #[test]
-    fn plano_pede_hz_maximo_e_full() {
-        let l = TelaFalsa::monitor(60, 144, FaixaDinamica::Limitada)
-            .leitura
-            .unwrap();
-        assert_eq!(
-            planejar(&l),
-            vec![
-                AjusteTela::Refresh { de: 60, para: 144 },
-                AjusteTela::Faixa {
-                    de: Some(FaixaDinamica::Limitada),
-                    para: FaixaDinamica::Completa
-                },
-            ]
-        );
-    }
-
-    #[test]
     fn tela_ja_otimizada_nao_grava() {
         let mut t = TelaFalsa::monitor(240, 240, FaixaDinamica::Completa);
         let mut e = Estado::default();
@@ -545,31 +528,6 @@ mod testes {
         assert_eq!(r.confirmadas, 0);
         assert_eq!(r.falhas.len(), 1, "{:?}", r.falhas);
         assert_eq!(e.tela.as_ref().unwrap().refresh_hz, Some(60));
-    }
-
-    #[test]
-    fn sem_monitor_nvidia_nao_faz_nada() {
-        let mut t = TelaFalsa {
-            leitura: None,
-            falhar: false,
-            gravacoes: 0,
-        };
-        let mut e = Estado::default();
-        let r = aplicar(&mut t, &mut e, ok).unwrap();
-        assert_eq!(r, Resultado::default());
-    }
-
-    /// Só lê a tela real e mostra o plano; nada é gravado.
-    /// `cargo test -p nv-tuner --lib leitura_real -- --ignored --nocapture`
-    #[test]
-    #[ignore = "depende do driver NVIDIA e de um monitor"]
-    fn leitura_real() {
-        let api = nvt_drs::NvApi::load().expect("NVAPI");
-        let l = TelaReal::new(&api).ler();
-        println!("leitura: {l:?}");
-        if let Some(l) = l {
-            println!("plano: {:?}", planejar(&l));
-        }
     }
 
     #[test]

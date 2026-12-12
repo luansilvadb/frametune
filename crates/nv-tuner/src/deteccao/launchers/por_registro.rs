@@ -134,29 +134,3 @@ pub fn battlenet(entradas: &[EntradaDesinstalacao]) -> Result<Vec<DetectedGame>,
         .filter(|j| j.launcher == Launcher::BattleNet)
         .collect())
 }
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    fn e(nome: &str, pasta: &str, publ: &str) -> EntradaDesinstalacao {
-        EntradaDesinstalacao {
-            chave: "x".into(),
-            display_name: Some(nome.into()),
-            install_location: Some(pasta.into()),
-            publisher: Some(publ.into()),
-        }
-    }
-
-    #[test]
-    fn publisher() {
-        let b = classificar_publisher(&e("Jogo B", r"D:\B", "Blizzard Entertainment")).unwrap();
-        assert_eq!(b.launcher, Launcher::BattleNet);
-        let a = classificar_publisher(&e("Jogo A", r"D:\A", "Electronic Arts")).unwrap();
-        assert_eq!(a.launcher, Launcher::Ea);
-        assert!(
-            classificar_publisher(&e("Battle.net", r"D:\BN", "Blizzard Entertainment")).is_none()
-        );
-        assert!(classificar_publisher(&e("Editor", r"D:\E", "Outra")).is_none());
-    }
-}

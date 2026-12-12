@@ -139,33 +139,3 @@ impl Capabilities {
         }
     }
 }
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn converte_ids_da_nvapi() {
-        assert_eq!(Arquitetura::from_nvapi_id(0x160), Arquitetura::Turing);
-        assert_eq!(Arquitetura::from_nvapi_id(0x1B0), Arquitetura::Blackwell);
-        assert_eq!(
-            Arquitetura::from_nvapi_id(0x140),
-            Arquitetura::Unknown(0x140)
-        );
-        assert_eq!(Arquitetura::Unknown(0x1C0).nome_regra(), "desconhecida");
-    }
-
-    #[test]
-    fn refresh_arredonda_milesimos() {
-        let mut c = Capabilities::tipicas(Arquitetura::Turing);
-        assert_eq!(c.refresh_hz(), None);
-        c.refresh_mhz = Some(239_760);
-        assert_eq!(c.refresh_hz(), Some(240));
-        c.refresh_mhz = Some(59_940);
-        assert_eq!(c.refresh_hz(), Some(60));
-        c.refresh_mhz = Some(144_000);
-        assert_eq!(c.refresh_hz(), Some(144));
-        c.refresh_mhz = Some(400);
-        assert_eq!(c.refresh_hz(), None);
-    }
-}

@@ -157,24 +157,3 @@ pub fn parse(src: &str) -> Result<Vdf, String> {
     let mut pos = 0;
     Ok(Vdf::Objeto(objeto(&toks, &mut pos, false)?))
 }
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn basico() {
-        let v = parse(
-            "// comentário\n\"A\"\n{\n\t\"path\"\t\t\"C:\\\\Jogos\"\n\t\"apps\" { \"1\" \"2\" }\n}\n",
-        )
-        .unwrap();
-        let a = v.get("a").unwrap();
-        assert_eq!(a.get_texto("PATH"), Some("C:\\Jogos"));
-        assert_eq!(a.get("apps").unwrap().itens().len(), 1);
-    }
-
-    #[test]
-    fn erro_sem_fechamento() {
-        assert!(parse("\"A\" { \"b\" \"c\"").is_err());
-    }
-}

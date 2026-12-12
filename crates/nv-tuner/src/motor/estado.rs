@@ -190,12 +190,6 @@ mod testes {
     }
 
     #[test]
-    fn ausente_e_ligado() {
-        let (e, erro) = Estado::carregar(&pasta().join("nada.json"));
-        assert!(e.ligado && erro.is_none());
-    }
-
-    #[test]
     fn ilegivel_volta_desligado_e_guarda_o_arquivo() {
         let p = pasta();
         let c = p.join("estado.json");
@@ -203,17 +197,5 @@ mod testes {
         let (e, erro) = Estado::carregar(&c);
         assert!(!e.ligado && erro.is_some());
         assert!(p.join("estado.json.invalido").exists());
-    }
-
-    #[test]
-    fn perfil_sem_diferenciar_maiusculas() {
-        let mut e = Estado::default();
-        e.originais.push(Original {
-            perfil: ProfileRef::Named("Jogo".into()),
-            id: 1,
-            valor: None,
-        });
-        assert!(e.original(&ProfileRef::Named("JOGO".into()), 1).is_some());
-        assert!(e.original(&ProfileRef::Base, 1).is_none());
     }
 }

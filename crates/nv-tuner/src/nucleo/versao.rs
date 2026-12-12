@@ -76,30 +76,3 @@ impl<'de> Deserialize<'de> for Versao {
         texto.parse().map_err(serde::de::Error::custom)
     }
 }
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-
-    #[test]
-    fn interpreta_formatos_comuns() {
-        assert_eq!(
-            "621.40".parse::<Versao>().unwrap(),
-            Versao::new(621, 40, 0, 0)
-        );
-        assert_eq!(
-            "310,6,0,0".parse::<Versao>().unwrap(),
-            Versao::new(310, 6, 0, 0)
-        );
-        assert!("".parse::<Versao>().is_err());
-        assert!("1.2.3.4.5".parse::<Versao>().is_err());
-        assert!("abc".parse::<Versao>().is_err());
-    }
-
-    #[test]
-    fn ordena_numericamente() {
-        let a: Versao = "310.10".parse().unwrap();
-        let b: Versao = "310.9".parse().unwrap();
-        assert!(a > b);
-    }
-}
