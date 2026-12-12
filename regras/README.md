@@ -32,7 +32,11 @@ do crate `nv-tuner` e embutidas no binário.
   pela aplicação) e DLSS ficam por política.
 - Ajustes do Windows seguem o contrato do driver: original guardado antes,
   Desfazer tudo volta. HKLM a tarefa do logon grava; HKCU só a janela, na
-  sessão do usuário. Nada que exija reiniciar nem que o AtlasOS já aplique.
+  sessão do usuário. Nada que o AtlasOS já aplique.
+- Ajuste que exige reiniciar o PC só entra medido com reinício, pela mesma
+  régua ([Com reinício](candidatos-drs.md#com-reinício)). Proteção exigida por
+  um jogo instalado, ou sem fonte oficial que confirme que ele não a exige,
+  fica ligada.
 
 ## Medição
 
@@ -53,6 +57,10 @@ do crate `nv-tuner` e embutidas no binário.
   com todas as sessões do mesmo lado e sem piora de estabilidade ou latência,
   ganha a **rodada limítrofe**: 8 + 8 sessões, promove com ganho de 1 % ou
   mais e p ≤ 1/70, confirmado em outras 8 + 8 com p ≤ 1/20.
+- **Com reinício.** VBS, HVCI, mitigações de CPU e HAGS só valem depois de
+  reiniciar e são medidos pelo `nvt-medir reinicio`, que conta boots no lugar
+  de sessões, sem rodada limítrofe. Ele só reinicia o PC com `--sozinho` e
+  não propõe regra.
 - **Protocolo antigo.** As 3 sessões de 60 s de
   [`candidatos-atlas.md`](candidatos-atlas.md) valem para a captura manual em
   jogo e explicam as execuções automáticas até 02/12. A "Medição automática"

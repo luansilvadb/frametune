@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::deteccao::lacunas::Lacunas;
 use crate::deteccao::model::{DetectedGame, Launcher, pasta_canonica};
 
 /// Pastas de jogo em `associated_client` (chaves do objeto).
@@ -72,11 +73,14 @@ pub fn nome_produto(id: &str) -> String {
 }
 
 /// Varre a pasta `Riot Games` de `ProgramData`.
-pub fn varrer_dir(riot: &Path) -> Result<Vec<DetectedGame>, String> {
+pub fn varrer_dir(riot: &Path, lacunas: &Lacunas) -> Result<Vec<DetectedGame>, String> {
     let mut out: Vec<DetectedGame> = Vec::new();
     let meta = riot.join("Metadata");
-    if let Ok(rd) = std::fs::read_dir(&meta) {
-        let mut dirs: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    if let Some(rd) = lacunas.ler(meta.display(), std::fs::read_dir(&meta)) {
+        let mut dirs: Vec<_> = rd
+            .filter_map(|e| lacunas.ler(meta.display(), e))
+            .map(|e| e.path())
+            .collect();
         // Ordem estável; LoL vem antes de TFT (mesma pasta) e vence a deduplicação.
         dirs.sort();
         for d in dirs {
@@ -92,7 +96,7 @@ pub fn varrer_dir(riot: &Path) -> Result<Vec<DetectedGame>, String> {
                 continue;
             };
             let yaml = d.join(format!("{dirnome}.product_settings.yaml"));
-            let Ok(src) = std::fs::read_to_string(&yaml) else {
+            let Some(src) = lacunas.ler(yaml.display(), std::fs::read_to_string(&yaml)) else {
                 continue;
             };
             let p = produto(&src);
@@ -106,7 +110,7 @@ pub fn varrer_dir(riot: &Path) -> Result<Vec<DetectedGame>, String> {
         }
     }
     let installs = riot.join("RiotClientInstalls.json");
-    if let Ok(src) = std::fs::read_to_string(&installs) {
+    if let Some(src) = lacunas.ler(installs.display(), std::fs::read_to_string(&installs)) {
         for pasta in pastas_associadas(&src)? {
             let chave = pasta_canonica(&pasta);
             if out.iter().any(|j| j.chave() == chave) {
@@ -119,11 +123,14 @@ pub fn varrer_dir(riot: &Path) -> Result<Vec<DetectedGame>, String> {
     Ok(out)
 }
 
-pub fn varrer() -> Result<Vec<DetectedGame>, String> {
-    varrer_em(&super::program_data())
+pub fn varrer(lacunas: &Lacunas) -> Result<Vec<DetectedGame>, String> {
+    varrer_em(&super::program_data(), lacunas)
 }
 
 /// Varre a partir de um `ProgramData` informado.
-pub(crate) fn varrer_em(program_data: &Path) -> Result<Vec<DetectedGame>, String> {
-    varrer_dir(&program_data.join("Riot Games"))
+pub(crate) fn varrer_em(
+    program_data: &Path,
+    lacunas: &Lacunas,
+) -> Result<Vec<DetectedGame>, String> {
+    varrer_dir(&program_data.join("Riot Games"), lacunas)
 }

@@ -17,6 +17,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::deteccao::lacunas::Lacunas;
 use crate::deteccao::model::{DetectedGame, Launcher, deduplicar};
 use crate::deteccao::registro::{self, EntradaDesinstalacao};
 
@@ -40,6 +41,9 @@ pub struct RelatorioVarredura {
     /// Jogos deduplicados por pasta canônica.
     pub jogos: Vec<DetectedGame>,
     pub falhas: Vec<FalhaScanner>,
+    /// O que não deu para ler e pode esconder um jogo. O app não usa; quem
+    /// precisa saber que um jogo não está instalado, sim.
+    pub lacunas: Vec<String>,
 }
 
 /// Resultado de um scanner: jogos ou erro em texto.
@@ -51,15 +55,21 @@ pub(crate) struct Contexto {
     pub entradas: Vec<EntradaDesinstalacao>,
     /// `%ProgramData%`.
     pub program_data: PathBuf,
+    pub lacunas: Lacunas,
     /// Entradas classificadas por publisher, calculadas na primeira consulta.
     por_publisher: OnceLock<Vec<DetectedGame>>,
 }
 
 impl Contexto {
-    pub fn new(entradas: Vec<EntradaDesinstalacao>, program_data: PathBuf) -> Self {
+    pub fn new(
+        entradas: Vec<EntradaDesinstalacao>,
+        program_data: PathBuf,
+        lacunas: Lacunas,
+    ) -> Self {
         Self {
             entradas,
             program_data,
+            lacunas,
             por_publisher: OnceLock::new(),
         }
     }
@@ -69,7 +79,7 @@ impl Contexto {
         self.por_publisher.get_or_init(|| {
             self.entradas
                 .iter()
-                .filter_map(por_registro::classificar_publisher)
+                .filter_map(|e| por_registro::classificar_publisher(e, &self.lacunas))
                 .collect()
         })
     }
@@ -98,15 +108,21 @@ impl Scanner for PorFuncao {
 /// A ordem da tabela é a ordem em que os resultados são juntados e deve seguir
 /// [`Launcher::prioridade`].
 static SCANNERS: &[&dyn Scanner] = &[
-    &PorFuncao(Launcher::Steam, |_| steam::varrer()),
-    &PorFuncao(Launcher::Riot, |c| riot::varrer_em(&c.program_data)),
-    &PorFuncao(Launcher::Epic, |c| epic::varrer_em(&c.program_data)),
-    &PorFuncao(Launcher::Gog, |_| por_registro::gog()),
-    &PorFuncao(Launcher::Ubisoft, |_| por_registro::ubisoft()),
+    &PorFuncao(Launcher::Steam, |c| steam::varrer(&c.lacunas)),
+    &PorFuncao(Launcher::Riot, |c| {
+        riot::varrer_em(&c.program_data, &c.lacunas)
+    }),
+    &PorFuncao(Launcher::Epic, |c| {
+        epic::varrer_em(&c.program_data, &c.lacunas)
+    }),
+    &PorFuncao(Launcher::Gog, |c| por_registro::gog(&c.lacunas)),
+    &PorFuncao(Launcher::Ubisoft, |c| por_registro::ubisoft(&c.lacunas)),
     &PorFuncao(Launcher::Ea, por_registro::ea_ctx),
     &PorFuncao(Launcher::BattleNet, por_registro::battlenet_ctx),
-    &PorFuncao(Launcher::Xbox, |_| xbox::varrer()),
-    &PorFuncao(Launcher::Generico, |c| generico::varrer(&c.entradas)),
+    &PorFuncao(Launcher::Xbox, |c| xbox::varrer(&c.lacunas)),
+    &PorFuncao(Launcher::Generico, |c| {
+        generico::varrer(&c.entradas, &c.lacunas)
+    }),
 ];
 
 /// Último componente do caminho (nome da pasta), ou vazio.
@@ -141,11 +157,18 @@ fn acumular(
 pub fn varrer_tudo() -> RelatorioVarredura {
     let mut jogos = Vec::new();
     let mut falhas = Vec::new();
-    let entradas = catch_unwind(registro::entradas_desinstalacao).unwrap_or_default();
-    let ctx = Contexto::new(entradas, program_data());
-    let ctx = &ctx;
+    let lacunas = Lacunas::default();
+    let entradas = catch_unwind(AssertUnwindSafe(|| {
+        registro::entradas_desinstalacao(&lacunas)
+    }))
+    .unwrap_or_else(|_| {
+        lacunas.anotar("chaves de desinstalação", "pânico na leitura");
+        Vec::new()
+    });
+    let ctx = Contexto::new(entradas, program_data(), lacunas);
 
     std::thread::scope(|s| {
+        let ctx = &ctx;
         let tarefas: Vec<_> = SCANNERS
             .iter()
             .map(|sc| (sc.launcher(), s.spawn(move || rodar(|| sc.varrer(ctx)))))
@@ -157,9 +180,10 @@ pub fn varrer_tudo() -> RelatorioVarredura {
     });
 
     // Pastas que não existem mais (desinstalação incompleta) são descartadas.
-    jogos.retain(|j| j.pasta.is_dir());
+    jogos.retain(|j| ctx.lacunas.pasta_existe(&j.pasta));
     RelatorioVarredura {
         jogos: deduplicar(jogos),
         falhas,
+        lacunas: ctx.lacunas.tomar(),
     }
 }

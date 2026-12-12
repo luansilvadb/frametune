@@ -12,30 +12,42 @@
 //!   fechado (só lê `%ProgramData%\nv-tuner`).
 //! - [`tela`]: Hz e resolução atuais, só leitura. [`Vigilia`]: o PC não dorme
 //!   durante as sessões.
+//! - [`Efetivo`]: VBS, HVCI, mitigações de CPU e HAGS de fato ligados neste
+//!   boot ([`IdBoot`]), só leitura. [`levantar`]: jogos e anticheats
+//!   instalados, para a trava de [`Levantamento::impedimentos`].
 //!
 //! Só desenvolvimento: não entra no MSI. Nada aqui chama `motor::tela`.
 
 mod ambiente;
 mod arquivo;
 mod congelado;
+mod efetivo;
 mod frametune;
 mod jogo_teste;
 mod preparo;
 mod regras;
 mod retrato;
 mod tela;
+mod trava;
 mod vigilia;
 
 pub use ambiente::{Ambiente, Etapa, Relato, etapas, pendente};
+pub use arquivo::{apagar as apagar_json, gravar as gravar_json, gravar_bytes, ler as ler_json};
 pub use congelado::DrsCongelado;
+pub use efetivo::{Efetivo, IdBoot, recursos_de_hipervisor, vbs_travado};
 pub use frametune::conferir_frametune;
 pub use jogo_teste::{
     EXES_DE_TESTE, ID_JOGO_DE_TESTE, JogoTeste, PERFIL_TESTE, base_jogo_de_teste,
     entrada_do_jogo_de_teste,
 };
+/// Gravação no registro com os originais guardados antes: o mesmo motor do
+/// **Desfazer tudo** do app.
+pub use nv_tuner::motor::{Estado, Resultado, sistema};
+pub use nv_tuner::nucleo::catalogo::Raiz;
 pub use preparo::{apps_do_perfil_de_teste, exes_de_teste_no_drs};
 pub use regras::{Origem, Regras, carregar_regras, regras_de_texto};
 pub use tela::{Tela, tela};
+pub use trava::{Achado, Levantamento, Protecao, levantar};
 pub use vigilia::Vigilia;
 
 /// Raiz do repositório (onde ficam `regras/` e `.git`). O kit só roda de

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::deteccao::lacunas::Lacunas;
 use crate::deteccao::model::{DetectedGame, Launcher};
 
 /// Campos relevantes de `MicrosoftGame.config`.
@@ -61,14 +62,14 @@ pub fn config(xml: &str) -> ConfigXbox {
 }
 
 /// Varre uma pasta `XboxGames`.
-pub fn varrer_dir(xbox_games: &Path) -> Vec<DetectedGame> {
-    let Ok(rd) = std::fs::read_dir(xbox_games) else {
+pub fn varrer_dir(xbox_games: &Path, lacunas: &Lacunas) -> Vec<DetectedGame> {
+    let Some(rd) = lacunas.ler(xbox_games.display(), std::fs::read_dir(xbox_games)) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for e in rd.flatten() {
+    for e in rd.filter_map(|e| lacunas.ler(xbox_games.display(), e)) {
         let base = e.path();
-        if !base.is_dir() {
+        if !lacunas.pasta_existe(&base) {
             continue;
         }
         out.push(DetectedGame::new(
@@ -92,14 +93,23 @@ pub(crate) fn jogo_do_config(jogo: &DetectedGame, pasta: PathBuf, xml: &str) -> 
     metadados.pasta = pasta;
     metadados
 }
+/// `ERROR_NOT_READY`: leitor de cartão ou de disco vazio.
+const SEM_MIDIA: i32 = 21;
+
 /// Unidades com `XboxGames` na raiz.
-pub fn pastas_xbox() -> Vec<PathBuf> {
+pub fn pastas_xbox(lacunas: &Lacunas) -> Vec<PathBuf> {
     (b'A'..=b'Z')
         .map(|l| PathBuf::from(format!("{}:\\XboxGames", l as char)))
-        .filter(|p| p.is_dir())
+        .filter(|p| match std::fs::metadata(p) {
+            Err(e) if e.raw_os_error() == Some(SEM_MIDIA) => false,
+            r => lacunas.ler(p.display(), r).is_some_and(|m| m.is_dir()),
+        })
         .collect()
 }
 
-pub fn varrer() -> Result<Vec<DetectedGame>, String> {
-    Ok(pastas_xbox().iter().flat_map(|p| varrer_dir(p)).collect())
+pub fn varrer(lacunas: &Lacunas) -> Result<Vec<DetectedGame>, String> {
+    Ok(pastas_xbox(lacunas)
+        .iter()
+        .flat_map(|p| varrer_dir(p, lacunas))
+        .collect())
 }

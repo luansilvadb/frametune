@@ -1,0 +1,662 @@
+use std::collections::BTreeSet;
+
+use nvt_ambiente::Achado;
+
+use super::*;
+use crate::relatorio::gravar_fts;
+
+mod sozinho;
+
+/// Registro em memória (tudo no HKLM, em minúsculas). `quebrado`: valor que
+/// recusa a gravação.
+#[derive(Debug, Default, Clone)]
+struct Registro {
+    chaves: BTreeSet<String>,
+    valores: BTreeMap<(String, String), u32>,
+    quebrado: Option<&'static str>,
+}
+
+impl Sistema for Registro {
+    fn ler_dword(&self, _: Raiz, chave: &str, valor: &str) -> Result<Option<u32>, String> {
+        let k = (chave.to_lowercase(), valor.to_lowercase());
+        Ok(self.valores.get(&k).copied())
+    }
+    fn ler_texto(&self, _: Raiz, _: &str, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn gravar_dword(&mut self, _: Raiz, chave: &str, valor: &str, d: u32) -> Result<(), String> {
+        if self.quebrado == Some(valor) {
+            return Err("acesso negado".into());
+        }
+        let chave = chave.to_lowercase();
+        for (i, _) in chave.match_indices('\\') {
+            self.chaves.insert(chave[..i].to_owned());
+        }
+        self.chaves.insert(chave.clone());
+        self.valores.insert((chave, valor.to_lowercase()), d);
+        Ok(())
+    }
+    fn gravar_texto(&mut self, _: Raiz, _: &str, _: &str, _: &str) -> Result<(), String> {
+        unreachable!("a campanha só grava DWORD")
+    }
+    fn apagar_valor(&mut self, _: Raiz, chave: &str, valor: &str) -> Result<(), String> {
+        self.valores
+            .remove(&(chave.to_lowercase(), valor.to_lowercase()));
+        Ok(())
+    }
+    fn chave_existe(&self, _: Raiz, chave: &str) -> bool {
+        self.chaves.contains(&chave.to_lowercase())
+    }
+    fn apagar_chave_vazia(&mut self, _: Raiz, chave: &str) -> Result<(), String> {
+        let chave = chave.to_lowercase();
+        let filhas = format!("{chave}\\");
+        if !self.valores.keys().any(|(c, _)| *c == chave)
+            && !self.chaves.iter().any(|c| c.starts_with(&filhas))
+        {
+            self.chaves.remove(&chave);
+        }
+        Ok(())
+    }
+    fn hkcu_do_usuario(&self) -> bool {
+        true
+    }
+}
+
+/// Um PC em que o registro só vale depois de [`PcFalso::reiniciar`].
+struct PcFalso {
+    registro: Registro,
+    /// O que já está no disco: é o que sobra de uma queda de energia.
+    disco: Registro,
+    /// Recusa descarregar o registro para o disco.
+    disco_falha: bool,
+    boot: IdBoot,
+    /// Hora em que este boot começou, em segundos.
+    ligou_s: u64,
+    vale: Efetivo,
+    /// VBS e HVCI presos ligados pelo firmware, sem sinal no registro.
+    uefi: bool,
+    maquina: Maquina,
+    instalados: Levantamento,
+    /// Frametime de um boot, em 1/1024 ms.
+    frametime: fn(&Efetivo, u32) -> u32,
+    esperas: Vec<Duration>,
+    /// Interrompe a próxima medição no meio.
+    cai: bool,
+    /// O que só o `--sozinho` usa.
+    so: sozinho::PcSo,
+}
+
+impl PcFalso {
+    fn novo() -> Self {
+        let mut registro = Registro::default();
+        for (chave, valor, d) in [
+            (DEVICE_GUARD, VBS, 1),
+            (HVCI, "Enabled", 1),
+            (MEMORIA, "FeatureSettings", 1),
+            (VIDEO, "DpiMapIommuContiguous", 1),
+        ] {
+            registro.gravar_dword(Raiz::Hklm, chave, valor, d).unwrap();
+        }
+        let vale = Efetivo {
+            vbs: true,
+            hvci: true,
+            credential_guard: false,
+            spectre_v2: true,
+            kva_shadow: false,
+            hags: Some(true),
+        };
+        PcFalso {
+            disco: registro.clone(),
+            disco_falha: false,
+            registro,
+            boot: IdBoot {
+                id: 7,
+                ligado_ms: 3_600_000,
+            },
+            ligou_s: 1_800_000_000,
+            vale,
+            uefi: false,
+            maquina: Maquina {
+                windows: "26300.1".into(),
+                gpu: "RTX 2060 SUPER".into(),
+                driver: "621.40".into(),
+                tela: "1920×1080 a 144 Hz".into(),
+                commit: "abc1234".into(),
+            },
+            instalados: Levantamento::default(),
+            frametime: |_, _| 4096,
+            esperas: Vec::new(),
+            cai: false,
+            so: sozinho::PcSo::default(),
+        }
+    }
+
+    fn reiniciar(&mut self) {
+        self.disco = self.registro.clone();
+        self.ligar();
+    }
+
+    /// Queda de energia: some do registro o que não chegou ao disco.
+    fn cair(&mut self) {
+        self.registro = self.disco.clone();
+        self.ligar();
+    }
+
+    fn ligar(&mut self) {
+        let ler = |c: &str, v: &str| self.registro.ler_dword(Raiz::Hklm, c, v).unwrap();
+        let desligado = ler(MEMORIA, "FeatureSettingsOverride") == Some(3)
+            && ler(MEMORIA, "FeatureSettingsOverrideMask") == Some(3);
+        self.vale = Efetivo {
+            vbs: self.uefi || ler(DEVICE_GUARD, VBS) == Some(1),
+            hvci: self.uefi || ler(HVCI, "Enabled") == Some(1),
+            spectre_v2: !desligado,
+            hags: Some(ler(VIDEO, "HwSchMode") != Some(1)),
+            ..self.vale
+        };
+        // Fechar o Windows e ligar a placa-mãe.
+        self.ligou_s += self.boot.ligado_ms / 1000 + 60;
+        self.boot = IdBoot {
+            id: self.boot.id + 1,
+            ligado_ms: 60_000,
+        };
+    }
+
+    fn instalar(&mut self, anticheat: &str) {
+        self.instalados.achados.push(Achado {
+            anticheat: anticheat.into(),
+            onde: "jogo".into(),
+        });
+    }
+}
+
+impl Pc for PcFalso {
+    type S = Registro;
+    fn sistema(&self) -> &Registro {
+        &self.registro
+    }
+    fn sistema_mut(&mut self) -> &mut Registro {
+        &mut self.registro
+    }
+    fn descarregar(&mut self) -> Result<(), String> {
+        if self.disco_falha {
+            return Err("disco recusou".into());
+        }
+        self.disco = self.registro.clone();
+        Ok(())
+    }
+    fn boot(&self) -> Result<IdBoot, String> {
+        Ok(self.boot)
+    }
+    fn efetivo(&self) -> Result<Efetivo, String> {
+        Ok(self.vale)
+    }
+    fn maquina(&self) -> Result<Maquina, String> {
+        Ok(self.maquina.clone())
+    }
+    fn levantar(&self) -> Levantamento {
+        self.instalados.clone()
+    }
+    fn esperar(&mut self, d: Duration) -> Result<(), String> {
+        self.esperas.push(d);
+        self.boot.ligado_ms += d.as_millis() as u64;
+        Ok(())
+    }
+    fn medir_boot(&mut self, pasta: &Path, _: u64) -> Result<(), String> {
+        let k = (self.frametime)(&self.vale, self.boot.id);
+        for api in apis() {
+            let dir = pasta.join(api.sim.nome()).join("livre").join(api.nome);
+            gravar_fts(&dir, BASE, k, SESSOES_BOOT);
+            if std::mem::take(&mut self.cai) {
+                return Err("queda".into());
+            }
+            assert!(!std::mem::take(&mut self.so.morre), "queda de energia");
+        }
+        Ok(())
+    }
+}
+
+/// Um PC e a pasta das campanhas dele, apagada no fim.
+struct Bancada {
+    pc: PcFalso,
+    raiz: PathBuf,
+    semente: u64,
+    /// Registro e estado de antes de tudo.
+    antes: (Registro, Efetivo),
+}
+
+impl Drop for Bancada {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.raiz);
+    }
+}
+
+impl Bancada {
+    fn nova(nome: &str) -> Self {
+        let raiz =
+            std::env::temp_dir().join(format!("nvt-medir-reinicio-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&raiz);
+        let pc = PcFalso::novo();
+        let antes = (pc.registro.clone(), pc.vale);
+        Bancada {
+            pc,
+            raiz,
+            semente: 42,
+            antes,
+        }
+    }
+
+    fn iniciar(&mut self, candidatos: &[&str]) -> Result<Andamento, String> {
+        let c: Vec<String> = candidatos.iter().map(|c| (*c).to_owned()).collect();
+        iniciar_com(&mut self.pc, &self.raiz, "c1".into(), &c, self.semente)
+    }
+
+    fn continuar(&mut self) -> Result<Andamento, String> {
+        continuar_com(&mut self.pc, &self.raiz)
+    }
+
+    fn campanha(&self) -> Campanha {
+        ler(&self.raiz).unwrap().expect("sem campanha")
+    }
+
+    /// Reinicia e continua até a campanha acabar; devolve o relatório.
+    fn ate_o_fim(&mut self) -> String {
+        for _ in 0..50 {
+            self.pc.reiniciar();
+            if self.continuar().unwrap() == Andamento::Voltou(None) {
+                return std::fs::read_to_string(self.raiz.join("c1/relatorio.txt")).unwrap();
+            }
+        }
+        panic!("a campanha não acabou");
+    }
+
+    /// Reinicia e continua até um boot que sirva, ainda sem medir.
+    fn ate(&mut self, serve: impl Fn(&Campanha) -> bool) {
+        for _ in 0..50 {
+            self.pc.reiniciar();
+            if serve(&self.campanha()) {
+                return;
+            }
+            assert_eq!(self.continuar().unwrap(), Andamento::Reiniciar);
+        }
+        panic!("nenhum boot serviu");
+    }
+
+    /// `nvt-medir voltar`, com o reinício que ele pedir: tudo como antes?
+    /// E continua assim se a energia cair logo depois?
+    fn voltar_e_conferir(&mut self) {
+        let mut a = voltar_com(&mut self.pc, &self.raiz).unwrap();
+        // O registro volta já na primeira vez; o reinício só faz valer.
+        self.registro_igual();
+        if a == Some(Andamento::Reiniciar) {
+            // Sem reiniciar, continua pedindo.
+            assert_eq!(voltar_com(&mut self.pc, &self.raiz).unwrap(), a);
+            self.pc.reiniciar();
+            a = voltar_com(&mut self.pc, &self.raiz).unwrap();
+        }
+        assert_eq!(a, Some(Andamento::Voltou(None)));
+        self.tudo_igual();
+        self.pc.cair();
+        self.tudo_igual();
+    }
+
+    fn registro_igual(&self) {
+        assert_eq!(self.pc.registro.valores, self.antes.0.valores);
+        assert_eq!(self.pc.registro.chaves, self.antes.0.chaves);
+    }
+
+    fn tudo_igual(&self) {
+        self.registro_igual();
+        assert_eq!(self.pc.vale, self.antes.1);
+        assert!(ler(&self.raiz).unwrap().is_none());
+    }
+}
+
+/// 3 % mais rápido sem HAGS; o resto não muda nada.
+fn sem_hags_ganha(e: &Efetivo, boot: u32) -> u32 {
+    let k = if e.hags == Some(false) { 3973 } else { 4096 };
+    k + boot * 7 % 5
+}
+
+#[test]
+fn campanha_atravessa_os_reinicios_e_so_promove_o_ganho_confirmado() {
+    let mut b = Bancada::nova("inteira");
+    b.pc.frametime = sem_hags_ganha;
+    let a = b.iniciar(&["hags-1", "mitigacoes-cpu-0"]).unwrap();
+    assert_eq!(a, Andamento::Reiniciar);
+    // O boot em que o lado foi gravado nunca é medido.
+    assert!(b.continuar().unwrap_err().contains("este ainda é o boot"));
+    assert_eq!(b.campanha().feitos, 0);
+    // Uma segunda campanha não passa por cima.
+    assert!(b.iniciar(&["hags-1"]).unwrap_err().contains("já há uma"));
+
+    let r = b.ate_o_fim();
+    assert!(r.contains("\nhags-1: PROMOVER"), "{r}");
+    assert!(r.contains("\nmitigacoes-cpu-0: fora: sem ganho"), "{r}");
+    b.tudo_igual();
+    // 4 blocos de 3 lados na descoberta, e 4 de 2 na confirmação: só quem
+    // ganhou volta a ser medido, em boots novos.
+    let c: Campanha = ler_json(&b.raiz.join("c1/campanha.json")).unwrap().unwrap();
+    assert_eq!((c.feitos, c.agenda.len()), (20, 20));
+    assert!(
+        c.agenda[12..]
+            .iter()
+            .all(|p| p.fase == Fase::Confirmacao && p.lado != "mitigacoes-cpu-0")
+    );
+    // Toda medição começa com o PC ligado há 3 min.
+    assert_eq!(b.pc.esperas, vec![Duration::from_secs(120); 20]);
+}
+
+#[test]
+fn a_ordem_sorteada_se_inverte_a_cada_bloco() {
+    let c = ["hags-1".to_owned(), "mitigacoes-cpu-0".to_owned()];
+    for semente in 1..20 {
+        let a = agenda(&c, Fase::Descoberta, semente).unwrap();
+        let blocos: Vec<Vec<&str>> = a
+            .chunks(3)
+            .map(|b| b.iter().map(|p| p.lado.as_str()).collect())
+            .collect();
+        assert_eq!(blocos.len(), BLOCOS as usize);
+        for par in blocos.chunks(2) {
+            let mut volta = par[1].clone();
+            volta.reverse();
+            assert_eq!(par[0], volta);
+            volta.sort_unstable();
+            assert_eq!(volta, ["base", "hags-1", "mitigacoes-cpu-0"]);
+        }
+    }
+}
+
+#[test]
+fn diferenca_entre_boots_nao_vira_ganho() {
+    // Um PC que muda sozinho, com o candidato sem efeito nenhum: 1 % mais
+    // rápido a cada boot, ou boots bons e ruins com até 6 % de distância.
+    let tendencia: fn(&Efetivo, u32) -> u32 = |_, n| 4096 - n * 41;
+    let sorte: fn(&Efetivo, u32) -> u32 =
+        |_, n| 4096 + (n.wrapping_mul(0x9E37_79B1) >> 16) % 7 * 41;
+    for semente in 1..=8 {
+        for frametime in [tendencia, sorte] {
+            let mut b = Bancada::nova("ruido");
+            b.semente = semente;
+            b.pc.frametime = frametime;
+            b.iniciar(&["hags-1"]).unwrap();
+            let r = b.ate_o_fim();
+            assert!(r.contains("\nhags-1: fora"), "{r}");
+        }
+    }
+}
+
+#[test]
+fn voltar_em_qualquer_ponto_devolve_o_original() {
+    let candidatos = ["vbs-0", "hvci-0", "mitigacoes-cpu-0", "hags-1"];
+    for medidos in 0..=8 {
+        for reiniciado in [false, true] {
+            let mut b = Bancada::nova(&format!("voltar-{medidos}-{reiniciado}"));
+            b.iniciar(&candidatos).unwrap();
+            for _ in 0..medidos {
+                b.pc.reiniciar();
+                assert_eq!(b.continuar().unwrap(), Andamento::Reiniciar);
+            }
+            if reiniciado {
+                b.pc.reiniciar();
+            }
+            b.voltar_e_conferir();
+        }
+    }
+}
+
+#[test]
+fn medicao_interrompida_recomeca_no_mesmo_passo_ou_volta() {
+    let mut b = Bancada::nova("queda");
+    b.iniciar(&["hags-1"]).unwrap();
+    b.pc.reiniciar();
+    b.pc.cai = true;
+    b.continuar().unwrap_err();
+    assert_eq!(b.campanha().feitos, 0);
+    // O PC caiu junto: o passo é medido inteiro num boot novo, e o que ficou
+    // pela metade não entra.
+    b.pc.reiniciar();
+    assert_eq!(b.continuar().unwrap(), Andamento::Reiniciar);
+    assert_eq!(b.campanha().feitos, 1);
+    assert!(b.raiz.join("c1/boot-01.descartado-1").is_dir());
+    // Interrompido depois de medir e antes de contar: não mede outra vez.
+    let mut c = b.campanha();
+    c.feitos = 0;
+    c.etapa = Etapa::Gravado(b.pc.boot);
+    c.gravar(&b.raiz).unwrap();
+    let medicoes = b.pc.esperas.len();
+    assert_eq!(b.continuar().unwrap(), Andamento::Reiniciar);
+    assert_eq!((b.campanha().feitos, b.pc.esperas.len()), (1, medicoes));
+    b.voltar_e_conferir();
+}
+
+#[test]
+fn gravacao_pela_metade_ainda_volta() {
+    let mut no_iniciar = 0;
+    for semente in 1..=6 {
+        let mut b = Bancada::nova("metade");
+        b.semente = semente;
+        b.pc.registro.quebrado = Some("FeatureSettingsOverrideMask");
+        let mut r = b.iniciar(&["mitigacoes-cpu-0"]);
+        no_iniciar += u32::from(r.is_err());
+        while r.is_ok() {
+            b.pc.reiniciar();
+            r = b.continuar();
+        }
+        // Sempre com a saída, também no primeiro comando.
+        let e = r.unwrap_err();
+        assert!(e.contains("acesso negado"), "{e}");
+        assert!(e.contains("não está como antes"), "{e}");
+        assert!(e.contains("`nvt-medir voltar`"), "{e}");
+        // O original do que chegou a ser gravado já estava no disco.
+        assert_eq!(b.campanha().etapa, Etapa::AGravar);
+        assert!(!b.campanha().originais.is_empty());
+        assert_ne!(b.pc.registro.valores, b.antes.0.valores);
+        b.voltar_e_conferir();
+    }
+    assert!((1..6).contains(&no_iniciar), "{no_iniciar}");
+}
+
+#[test]
+fn queda_que_desfaz_a_volta_nao_passa_por_original() {
+    let sem_vbs = |c: &Campanha| c.passo().unwrap().lado == "vbs-0";
+    // A energia cai com a volta conferida e ainda fora do disco...
+    let mut b = Bancada::nova("disco-volta");
+    b.iniciar(&["vbs-0"]).unwrap();
+    b.ate(sem_vbs);
+    b.pc.disco_falha = true;
+    voltar_com(&mut b.pc, &b.raiz).unwrap_err();
+    b.registro_igual();
+    assert!(b.campanha().originais.is_empty());
+    b.pc.disco_falha = false;
+    b.pc.cair();
+    assert!(!b.pc.vale.vbs);
+    b.voltar_e_conferir();
+
+    // ... ou com ela já dada por feita, à espera do reinício.
+    let mut b = Bancada::nova("disco-espera");
+    b.iniciar(&["vbs-0"]).unwrap();
+    b.ate(sem_vbs);
+    let velho = b.pc.disco.clone();
+    let a = voltar_com(&mut b.pc, &b.raiz).unwrap();
+    assert_eq!(a, Some(Andamento::Reiniciar));
+    b.pc.disco = velho;
+    b.pc.cair();
+    assert!(!b.pc.vale.vbs);
+    b.voltar_e_conferir();
+
+    // A base depois de um candidato também é uma volta.
+    let mut b = Bancada::nova("disco-base");
+    b.iniciar(&["vbs-0"]).unwrap();
+    b.ate(|c| sem_vbs(c) && c.agenda.get(c.feitos + 1).is_some_and(|p| p.lado == BASE));
+    b.pc.disco_falha = true;
+    let e = b.continuar().unwrap_err();
+    assert!(e.contains("disco recusou"), "{e}");
+    assert!(b.campanha().originais.is_empty());
+    b.pc.disco_falha = false;
+    b.pc.cair();
+    assert!(!b.pc.vale.vbs);
+    assert_eq!(b.continuar().unwrap(), Andamento::Reiniciar);
+    b.registro_igual();
+    b.ate_o_fim();
+    b.tudo_igual();
+}
+
+#[test]
+fn ajuste_que_nao_pegou_para_a_campanha() {
+    let mut b = Bancada::nova("uefi");
+    b.pc.uefi = true;
+    b.iniciar(&["vbs-0"]).unwrap();
+    let erro = loop {
+        b.pc.reiniciar();
+        if let Err(e) = b.continuar() {
+            break e;
+        }
+    };
+    assert!(erro.contains("não pegou"), "{erro}");
+    let c = b.campanha();
+    assert_eq!(c.passo().unwrap().lado, "vbs-0");
+    assert!(!c.pasta_boot(&b.raiz, c.feitos).exists());
+    b.voltar_e_conferir();
+}
+
+#[test]
+fn trava_de_anticheat_no_comeco_e_no_meio() {
+    let mut b = Bancada::nova("trava");
+    b.pc.instalar("Riot Vanguard");
+    for c in ["vbs-0", "hvci-0"] {
+        let e = b.iniciar(&["hags-1", c]).unwrap_err();
+        assert!(e.contains("Riot Vanguard"), "{e}");
+        b.tudo_igual();
+    }
+    // Sem desligar proteção, o anticheat não impede.
+    b.iniciar(&["hags-1"]).unwrap();
+    b.pc.reiniciar();
+    b.continuar().unwrap();
+    b.voltar_e_conferir();
+
+    // Um jogo instalado no meio trava a campanha, mas nunca a volta.
+    let mut b = Bancada::nova("trava-no-meio");
+    b.iniciar(&["vbs-0"]).unwrap();
+    b.ate(|c| c.passo().unwrap().lado == "vbs-0");
+    let feitos = b.campanha().feitos;
+    b.pc.instalar("Riot Vanguard");
+    let e = b.continuar().unwrap_err();
+    assert!(e.contains("Riot Vanguard"), "{e}");
+    // Quem joga precisa saber que a proteção não voltou sozinha.
+    assert!(
+        e.contains("segue desligada neste PC (VBS, integridade de memória (HVCI))"),
+        "{e}"
+    );
+    assert!(e.contains("`nvt-medir voltar`"), "{e}");
+    assert_eq!(b.campanha().feitos, feitos);
+    // Nem grava o lado seguinte, com a medição já contada.
+    let (mut c, registro) = (b.campanha(), b.pc.registro.valores.clone());
+    c.etapa = Etapa::AGravar;
+    c.gravar(&b.raiz).unwrap();
+    assert!(b.continuar().unwrap_err().contains("Riot Vanguard"));
+    assert_eq!(b.pc.registro.valores, registro);
+    b.voltar_e_conferir();
+}
+
+#[test]
+fn so_mede_boots_comparaveis() {
+    let mut b = Bancada::nova("comparaveis");
+    // Com código fora do commit, nem começa.
+    b.pc.maquina.commit = format!("abc1234{}", auto::MUDANCAS);
+    b.iniciar(&["hags-1"]).unwrap_err();
+    b.tudo_igual();
+    b.pc.maquina.commit = "abc1234".into();
+
+    b.iniciar(&["hags-1"]).unwrap();
+    b.pc.reiniciar();
+    b.pc.boot.ligado_ms = (LIMITE_S + 1) * 1000;
+    assert!(b.continuar().unwrap_err().contains("reinicie de novo"));
+    b.pc.reiniciar();
+    b.pc.maquina.driver = "999.99".into();
+    let e = b.continuar().unwrap_err();
+    assert!(e.contains("driver 621.40 → 999.99"), "{e}");
+    b.pc.maquina.driver = "621.40".into();
+    // Registro mexido por outro programa.
+    let lado = b.campanha().passo().unwrap().lado.clone();
+    let outro = if lado == BASE { 1 } else { 2 };
+    b.pc.registro
+        .gravar_dword(Raiz::Hklm, VIDEO, "HwSchMode", outro)
+        .unwrap();
+    assert!(b.continuar().unwrap_err().contains("mudou fora do kit"));
+    assert_eq!((b.campanha().feitos, b.pc.esperas.len()), (0, 0));
+}
+
+#[test]
+fn voltar_avisa_quando_o_original_nao_volta_a_valer() {
+    let mut b = Bancada::nova("aviso");
+    b.iniciar(&["hags-1"]).unwrap();
+    b.pc.reiniciar();
+    b.continuar().unwrap();
+    b.pc.reiniciar();
+    b.pc.vale.hags = None;
+    assert_eq!(
+        voltar_com(&mut b.pc, &b.raiz).unwrap(),
+        Some(Andamento::Reiniciar)
+    );
+    b.pc.reiniciar();
+    b.pc.vale.hags = None;
+    let a = voltar_com(&mut b.pc, &b.raiz).unwrap();
+    assert!(
+        matches!(&a, Some(Andamento::Voltou(Some(m))) if m.contains("não é o de antes")),
+        "{a:?}"
+    );
+    b.registro_igual();
+}
+
+#[test]
+fn reg_de_volta_tem_o_formato_do_windows() {
+    let a = |chave: &str, valor: &str, dword: Option<u32>| Antes {
+        local: Local {
+            raiz: Raiz::Hklm,
+            chave: chave.into(),
+            valor: valor.into(),
+            item: None,
+        },
+        dword,
+        ausentes: Vec::new(),
+    };
+    let t = texto_reg(&[a(DEVICE_GUARD, VBS, Some(1)), a(VIDEO, "HwSchMode", None)]);
+    assert_eq!(
+        t,
+        "Windows Registry Editor Version 5.00\r\n\
+         \r\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard]\r\n\
+         \"EnableVirtualizationBasedSecurity\"=dword:00000001\r\n\
+         \r\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers]\r\n\
+         \"HwSchMode\"=-\r\n"
+    );
+}
+
+#[test]
+fn com_campanha_aberta_so_passa_o_que_le_ou_volta() {
+    let precisa = |a: &str| {
+        let v: Vec<String> = a.split(' ').map(str::to_owned).collect();
+        precisa_do_original(&v)
+    };
+    for a in [
+        "ligar hags",
+        "auto todos",
+        "ambiente aplicar",
+        "ambiente ida-e-volta",
+        "checar",
+        "calibrar",
+        "capturar base",
+    ] {
+        assert!(precisa(a), "{a}");
+    }
+    for a in [
+        "voltar",
+        "estado",
+        "conferir",
+        "auto todos --plano",
+        "ambiente plano",
+        "reinicio continuar",
+        "relatorio",
+    ] {
+        assert!(!precisa(a), "{a}");
+    }
+}

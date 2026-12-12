@@ -1,8 +1,9 @@
 //! `nvt-medir`: kit de medição dos candidatos a regra (`regras/candidatos-atlas.md`
 //! e `regras/candidatos-drs.md`).
 //!
-//! Só para desenvolvimento: não entra no MSI. Rode da raiz do repositório,
-//! num terminal de administrador (gravar no driver e no registro exige).
+//! Só para desenvolvimento: não entra no MSI. Rode num terminal de
+//! administrador (gravar no driver e no registro exige), de qualquer pasta;
+//! `relatorio <pasta>`, `decidir` e `inventario`, da raiz do repositório.
 //!
 //! ```text
 //! nvt-medir conferir [--sim X]       só lê: nome e valor atual de cada setting candidata
@@ -10,9 +11,10 @@
 //! nvt-medir ligar <candidato> [--sim X]
 //!                                    grava o candidato (guarda o original antes)
 //! nvt-medir voltar                   volta tudo ao original: candidato → regras → preparo,
-//!                                    comparando com o snapshot de antes
-//! nvt-medir estado                   candidato, regras e preparo do ambiente, exes de teste
-//!                                    no DRS e o perfil de teste ("nada aplicado" se vazio)
+//!                                    comparando com o snapshot de antes, e a campanha com reinício
+//! nvt-medir estado                   candidato, regras e preparo do ambiente, campanha com
+//!                                    reinício, exes de teste no DRS e o perfil de teste
+//!                                    ("nada aplicado" se vazio)
 //! nvt-medir ambiente plano|aplicar|ida-e-volta [--de <rev>] [--sim X]
 //!                                    a base (regras do repositório): o plano (só lê), aplicar
 //!                                    e deixar, ou aplicar e desfazer conferindo o snapshot
@@ -27,6 +29,10 @@
 //!                                    uma sessão curta de cada candidato: cada ajuste pegou? a trava passa?
 //! nvt-medir calibrar [--sessoes 8] [--sim X] [--base-de <rev>]
 //!                                    variação entre bases curtas, por API
+//! nvt-medir reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] [--sozinho] | continuar
+//!                                    candidatos que só valem depois de reiniciar o PC, um boot
+//!                                    por vez (veja `reinicio.rs`); o kit só reinicia o PC com
+//!                                    `--sozinho`
 //! nvt-medir decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]
 //!                                    decisão conjunta (veja `promocao.rs`), com a rodada limítrofe lida
 //!                                    das subpastas da mesma execução; só ele grava em regras/
@@ -54,6 +60,7 @@ mod estatistica;
 mod inventario;
 mod promocao;
 mod quadros;
+mod reinicio;
 mod relatorio;
 mod sim;
 mod varredura;
@@ -69,6 +76,10 @@ const PROCESSO_PADRAO: &str = "wardogsclient-win64-shipping.exe";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(e) = ir_para_a_raiz(&args).and_then(|()| reinicio::conferir_sem_campanha(&args)) {
+        eprintln!("erro: {e}");
+        return ExitCode::FAILURE;
+    }
     let r = match args.first().map(String::as_str) {
         Some("conferir") => simulador_pedido(&args[1..]).and_then(candidatos::conferir),
         Some("ligar") => match args.get(1).filter(|a| !a.starts_with("--")) {
@@ -89,6 +100,7 @@ fn main() -> ExitCode {
         Some("auto") => auto::rodar(&args[1..]),
         Some("checar") => auto::checar(&args[1..]),
         Some("calibrar") => auto::calibrar(&args[1..]),
+        Some("reinicio") => reinicio::comando(&args[1..]),
         Some("decidir") => promocao::decidir(&args[1..]),
         Some("inventario") => inventario::comando(&args[1..]),
         _ => {
@@ -105,12 +117,30 @@ fn main() -> ExitCode {
     }
 }
 
+/// O estado do kit (originais, campanha com reinício) fica em
+/// `local/medicao/` do repositório: lido a partir de outra pasta, o `voltar`
+/// diria que não há nada a voltar. Quem recebe caminhos fica onde está.
+fn ir_para_a_raiz(args: &[String]) -> Result<(), String> {
+    let recebe_caminho = match args.first().map(String::as_str) {
+        Some("decidir" | "inventario") => true,
+        Some("relatorio") => args.len() > 1,
+        _ => false,
+    };
+    if recebe_caminho {
+        return Ok(());
+    }
+    let raiz = nvt_ambiente::raiz_repositorio();
+    std::env::set_current_dir(&raiz)
+        .map_err(|e| format!("{} (onde o kit foi compilado): {e}", raiz.display()))
+}
+
 const AJUDA: &str = "uso: nvt-medir conferir [--sim X] | ligar <candidato> [--sim X] | voltar | estado | \
 ambiente plano|aplicar|ida-e-volta [--de <rev>] [--sim X] | \n\
 capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [pasta] | \n\
 auto [candidatos|lote-N|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano] [--apis …] [--uteis N] [--ciclo N] [--semente N] \
 [--sem-corte] [--controle] [--sem-limitrofe] [--latencia 1|2] [--pipeline] [--base-de <rev>] | \n\
 checar [candidatos|lote-N] [--sim X] [--base-de <rev>] | calibrar [--sessoes N] [--sim X] [--base-de <rev>] | \n\
+reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] [--sozinho] | continuar | \n\
 decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao] | \n\
 inventario --h <arq> --csn <arq> [--csn <arq> …] [--ref <arq>] [--saida <arq>] [--fontes <arq>] [--pretriagem <arq>] [--usos <arq.csv>]";
 

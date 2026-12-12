@@ -226,6 +226,15 @@ impl Simulador {
             Simulador::Bevy => MASCARA_BEVY,
         }
     }
+
+    /// Grupos mascarados numa API.
+    pub fn fora(self, api: &str) -> Vec<Grupo> {
+        self.mascara()
+            .iter()
+            .filter(|(a, _)| *a == api)
+            .map(|(_, g)| *g)
+            .collect()
+    }
 }
 
 #[cfg(test)]

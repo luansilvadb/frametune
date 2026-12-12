@@ -42,6 +42,31 @@ mais estável.
   Ganho aqui quer dizer que a regra atrapalha, e a remoção vai para decisão
   humana; piora confirma a regra.
 
+### Com reinício
+
+Ajuste que só vale depois de reiniciar (VBS, HVCI, mitigações de CPU, HAGS)
+passa pelo mesmo critério, medido pelo `nvt-medir reinicio`:
+
+- **A unidade é o boot.** Cada boot mede um lado só, com 3 sessões por API
+  resumidas pela mediana; o "4 de cada lado" do critério são 4 boots, e a
+  confirmação são outros 4 contra 4. Sessões do mesmo boot não são provas
+  independentes.
+- **Os lados se alternam.** A base e cada candidato aparecem uma vez por
+  bloco, na ordem sorteada e depois invertida, para que a variação ao longo
+  da campanha pese igual nos dois.
+- **Boots comparáveis.** A medição começa entre 3 e 15 minutos depois do
+  boot, com o mesmo aquecimento. Mudou o Windows, o driver, a GPU, a tela ou
+  o commit, a campanha para. O relatório mostra quanto a base variou.
+- **O ajuste tem de valer.** Depois de cada boot, o registro e o estado
+  efetivo são conferidos; o que não pegou (trava de UEFI, política) não é
+  medido.
+- **Anticheat.** Proteção exigida por um jogo instalado, ou sem fonte oficial
+  que confirme que ele não a exige, não é desligada nem para medir. As fontes
+  estão em `crates/nvt-ambiente/src/trava.rs`.
+- **Volta.** O original é guardado antes de cada gravação, e o
+  `nvt-medir voltar` desfaz em qualquer ponto (o estado volta a valer no
+  reinício seguinte).
+
 ## Simulador
 
 `nvt-sim` desenha a mesma cena em **Direct3D 11, Direct3D 12 e Vulkan**, com

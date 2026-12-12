@@ -9,8 +9,8 @@ HKLM a tarefa do logon grava; HKCU só a janela, na sessão do usuário.
 
 Ficam de fora:
 
-- ajustes que exigem reiniciar o PC ou o driver (HAGS, timer resolution
-  global, MPO);
+- ajustes que exigem reiniciar o PC ou o driver (timer resolution global,
+  MPO), fora os da seção [Com reinício](#com-reinício);
 - o que o AtlasOS já aplica por padrão: MMCSS (`SystemResponsiveness =
   10`), aceleração do mouse desligada, `Win32PrioritySeparation = 0x26` (o
   próprio padrão do Windows; os outros valores não) e, nas opções da
@@ -21,6 +21,23 @@ Ficam de fora:
   e
   [`FSOGameBar.psd1`](https://github.com/Atlas-OS/Atlas/blob/b0b090c5ebb2b8c123bada1ebabd5adc829b03d1/package/Executables/AtlasModules/Toggles/General/FSOGameBar.psd1);
   detalhes em [`varredura-windows.md`](varredura-windows.md)).
+
+## Com reinício
+
+Medidos pelo `nvt-medir reinicio`, com o critério de
+[`candidatos-drs.md`](candidatos-drs.md#com-reinício). Nenhum foi medido
+ainda, e nenhum é regra do app.
+
+| Candidato | Ajuste |
+|---|---|
+| `vbs-0` | VBS desligada (`EnableVirtualizationBasedSecurity = 0`; HVCI junto) |
+| `hvci-0` | integridade de memória desligada (`HypervisorEnforcedCodeIntegrity\Enabled = 0`) |
+| `mitigacoes-cpu-0` | mitigações de Spectre v2 e Meltdown desligadas (`FeatureSettingsOverride` e `FeatureSettingsOverrideMask` = 3) |
+| `hags-1`, `hags-2` | HAGS desligado ou ligado (`HwSchMode` = 1 ou 2); mede-se o contrário do estado do PC |
+
+Desligar proteção depende da trava de anticheat, e trava de UEFI impede a
+troca. Com a VBS desligada, o que usa o hipervisor (Hyper-V, WSL, Sandbox)
+precisa ser conferido: o `reinicio plano` lista o que está ligado no PC.
 
 ## Candidatos
 

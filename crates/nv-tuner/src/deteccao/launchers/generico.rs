@@ -5,15 +5,16 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::deteccao::lacunas::Lacunas;
 use crate::deteccao::model::{DetectedGame, Launcher};
 use crate::deteccao::registro::EntradaDesinstalacao;
 
 /// Arquivos/pastas cuja presença indica uma instalação de jogo.
-fn tem_marcador(pasta: &Path, profundidade: u32) -> bool {
-    let Ok(rd) = std::fs::read_dir(pasta) else {
+fn tem_marcador(pasta: &Path, profundidade: u32, lacunas: &Lacunas) -> bool {
+    let Some(rd) = lacunas.ler(pasta.display(), std::fs::read_dir(pasta)) else {
         return false;
     };
-    for e in rd.flatten() {
+    for e in rd.filter_map(|e| lacunas.ler(pasta.display(), e)) {
         let n = e.file_name().to_string_lossy().to_lowercase();
         let dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
         let marcador = matches!(
@@ -24,7 +25,7 @@ fn tem_marcador(pasta: &Path, profundidade: u32) -> bool {
         if marcador {
             return true;
         }
-        if dir && profundidade > 0 && tem_marcador(&e.path(), profundidade - 1) {
+        if dir && profundidade > 0 && tem_marcador(&e.path(), profundidade - 1, lacunas) {
             return true;
         }
     }
@@ -87,9 +88,13 @@ pub fn classificar(
     sonda(&pasta).then(|| DetectedGame::new(Launcher::Generico, nome, pasta))
 }
 
-pub fn varrer(entradas: &[EntradaDesinstalacao]) -> Result<Vec<DetectedGame>, String> {
+pub fn varrer(
+    entradas: &[EntradaDesinstalacao],
+    lacunas: &Lacunas,
+) -> Result<Vec<DetectedGame>, String> {
+    let sonda = |p: &Path| lacunas.pasta_existe(p) && tem_marcador(p, 2, lacunas);
     Ok(entradas
         .iter()
-        .filter_map(|e| classificar(e, |p| tem_marcador(p, 2)))
+        .filter_map(|e| classificar(e, sonda))
         .collect())
 }

@@ -3,18 +3,20 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::deteccao::lacunas::Lacunas;
 use crate::deteccao::model::{DetectedGame, Launcher, caminho_windows};
 use crate::deteccao::registro::{self, Hive};
 use crate::deteccao::vdf;
 
 /// Pasta raiz da Steam pelo registro (barras e caixa normalizadas pelo chamador).
-pub fn raiz() -> Option<PathBuf> {
-    registro::texto(Hive::Hkcu, r"Software\Valve\Steam", "SteamPath")
+pub fn raiz(lacunas: &Lacunas) -> Option<PathBuf> {
+    registro::texto(Hive::Hkcu, r"Software\Valve\Steam", "SteamPath", lacunas)
         .or_else(|| {
             registro::texto(
                 Hive::Hklm,
                 r"SOFTWARE\WOW6432Node\Valve\Steam",
                 "InstallPath",
+                lacunas,
             )
         })
         .map(|s| caminho_windows(&s))
@@ -42,21 +44,14 @@ pub fn bibliotecas(src: &str) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-/// Converte um `appmanifest_<id>.acf` em jogo, se estiver instalado e for jogo.
+/// Converte um `appmanifest_<id>.acf` em jogo; `None` = não é jogo. Instalação
+/// pela metade (baixando ou atualizando) é erro: ainda não dá para ler a pasta.
 pub fn jogo_de_manifesto(src: &str, biblioteca: &Path) -> Result<Option<DetectedGame>, String> {
     let doc = vdf::parse(src)?;
     let st = doc.get("AppState").ok_or("chave 'AppState' ausente")?;
     let appid = st.get_texto("appid").ok_or("appid ausente")?;
     let nome = st.get_texto("name").unwrap_or(appid);
     let installdir = st.get_texto("installdir").ok_or("installdir ausente")?;
-    let flags: u32 = st
-        .get_texto("StateFlags")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    // Bit 4 = StateFullyInstalled.
-    if flags & 4 == 0 {
-        return Ok(None);
-    }
     let nome_lc = nome.to_lowercase();
     // AppIDs que não são jogos (redistribuíveis, ferramentas), de `data/launchers.toml`.
     if super::dados::tabela()
@@ -69,6 +64,16 @@ pub fn jogo_de_manifesto(src: &str, biblioteca: &Path) -> Result<Option<Detected
     {
         return Ok(None);
     }
+    let flags = st.get_texto("StateFlags").ok_or("StateFlags ausente")?;
+    // Bit 4 = StateFullyInstalled.
+    if flags
+        .parse::<u32>()
+        .map_err(|e| format!("StateFlags: {e}"))?
+        & 4
+        == 0
+    {
+        return Err(format!("instalação incompleta de {nome}"));
+    }
     let pasta = biblioteca.join("steamapps").join("common").join(installdir);
     Ok(Some(
         DetectedGame::new(Launcher::Steam, nome, pasta).with_app_id(appid),
@@ -76,7 +81,7 @@ pub fn jogo_de_manifesto(src: &str, biblioteca: &Path) -> Result<Option<Detected
 }
 
 /// Varre todas as bibliotecas a partir da raiz da Steam.
-pub fn varrer_raiz(raiz: &Path) -> Result<Vec<DetectedGame>, String> {
+pub fn varrer_raiz(raiz: &Path, lacunas: &Lacunas) -> Result<Vec<DetectedGame>, String> {
     let lf = raiz.join("steamapps").join("libraryfolders.vdf");
     let mut libs = match std::fs::read_to_string(&lf) {
         Ok(s) => bibliotecas(&s)?,
@@ -89,20 +94,29 @@ pub fn varrer_raiz(raiz: &Path) -> Result<Vec<DetectedGame>, String> {
     }
     let mut out = Vec::new();
     for lib in libs {
-        let Ok(rd) = std::fs::read_dir(lib.join("steamapps")) else {
-            continue;
+        let steamapps = lib.join("steamapps");
+        let rd = match std::fs::read_dir(&steamapps) {
+            Ok(rd) => rd,
+            // Biblioteca listada e sem pasta: unidade fora do lugar.
+            Err(e) => {
+                lacunas.anotar(steamapps.display(), e);
+                continue;
+            }
         };
-        for e in rd.flatten() {
+        for e in rd.filter_map(|e| lacunas.ler(steamapps.display(), e)) {
             let nome = e.file_name().to_string_lossy().to_lowercase();
             if !(nome.starts_with("appmanifest_") && nome.ends_with(".acf")) {
                 continue;
             }
             // Manifesto corrompido não derruba a biblioteca.
-            if let Ok(src) = std::fs::read_to_string(e.path()) {
-                if let Ok(Some(mut j)) = jogo_de_manifesto(&src, &lib) {
+            let r = std::fs::read_to_string(e.path()).map_err(|e| e.to_string());
+            match r.and_then(|src| jogo_de_manifesto(&src, &lib)) {
+                Ok(Some(mut j)) => {
                     j.icone_launcher = j.app_id.as_deref().and_then(|id| icone(raiz, id));
                     out.push(j);
                 }
+                Ok(None) => {}
+                Err(erro) => lacunas.anotar(e.path().display(), erro),
             }
         }
     }
@@ -157,9 +171,9 @@ pub fn icone(raiz: &Path, appid: &str) -> Option<PathBuf> {
         .or_else(|| antigo.is_file().then_some(antigo))
 }
 
-pub fn varrer() -> Result<Vec<DetectedGame>, String> {
-    match raiz() {
-        Some(r) => varrer_raiz(&r),
+pub fn varrer(lacunas: &Lacunas) -> Result<Vec<DetectedGame>, String> {
+    match raiz(lacunas) {
+        Some(r) => varrer_raiz(&r, lacunas),
         None => Ok(Vec::new()),
     }
 }

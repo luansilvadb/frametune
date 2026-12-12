@@ -136,6 +136,65 @@ decisão; com `--aplicar` e `regras/` limpo no git, grava o que passou em
 `regras/base.toml` (e em `regras/settings.toml`, se a setting for nova), com
 a evidência.
 
+VBS, HVCI, mitigações de CPU e HAGS só valem depois de reiniciar o PC. Num
+terminal de administrador, com a conta que entra no Windows:
+
+```powershell
+cargo run --release -p nvt-medir -- reinicio plano                          # só lê: o que dá para medir, boots e tempo
+cargo run --release -p nvt-medir -- reinicio iniciar <candidato> --sozinho  # um comando só: reinicia e mede até o fim
+```
+
+Antes, pause o Windows Update, salve tudo e feche os programas; até o fim,
+não mexa no repositório.
+
+Com `--sozinho`, a campanha reinicia o PC e continua a cada logon até o fim, e
+deixa o relatório aberto na tela. Você só entra no Windows (senha ou PIN, se
+ele pedir) em até 15 minutos e não usa o PC: o kit não guarda senha nem liga
+login automático.
+
+- **Parar:** Ctrl+C na janela da campanha (há 30 s de contagem antes de cada
+  reinício) ou `nvt-medir voltar` em outro terminal de administrador.
+- **Se algo falhar ou mudar fora do kit** (queda de energia, Windows Update,
+  driver, registro, reinício que ele não pediu ou que demorou mais de 5 min),
+  ela para, devolve o registro e não reinicia mais. Falta você reiniciar para o
+  original valer.
+- **A tarefa de logon** `nvt-medir-reinicio` existe só durante a campanha. A
+  esquecida sai no logon seguinte ou vence em 7 dias.
+
+**Risco aceito: administrador sem o Windows perguntar.** A tarefa roda o kit
+elevado a cada logon, sem o aviso do UAC. Enquanto ela existir (1 a 2 h com um
+candidato, até 7 dias se a campanha for abandonada), um programa malicioso que
+já rode na sua conta, ou em outra que grave na pasta do repositório, pode virar
+administrador: basta trocar algo que o kit usa e esperar o reinício, ou
+disparar a tarefa antes. O kit não protege nada disto:
+
+- **`target\`:** o `nvt-medir.exe` e os simuladores `nvt-sim.exe` e
+  `nvt-bevy.exe`.
+- **A compilação:** a cada boot medido, o kit roda `cargo build` elevado. Ele
+  usa o Rust e as dependências de `%USERPROFILE%`, executa os `build.rs` e as
+  macros delas e do repositório, e obedece a todo `.cargo\config.toml`: o do
+  repositório, os das pastas acima e o da sua conta.
+- **`cargo` e `git` chamados só pelo nome:** um `cargo.exe` ou `git.exe` ao
+  lado do `nvt-medir.exe` roda no lugar do verdadeiro. O `git` também obedece
+  ao `.git\config` e ao `%USERPROFILE%\.gitconfig`, que podem mandar rodar
+  outro programa.
+- **As variáveis de ambiente da sua conta:** a tarefa elevada as herda. O `PATH`
+  diz onde achar o `cargo` e o `git`, o `RUSTC_WRAPPER` põe outro programa no
+  lugar do compilador e o `CARGO_HOME` aponta para outra pasta do `cargo`.
+- **`local\presentmon\`:** o `PresentMon-*.exe`, sem conferir a assinatura.
+- **`local\medicao\`:** o `reinicio\estado.json` e os outros arquivos de
+  estado dizem o que a volta grava no registro e no driver, sem uma lista do
+  que é permitido.
+- **`tarefa.xml`:** fica em `local\medicao\reinicio\` entre o kit gravar e o
+  Agendador ler. Trocado nesse instante, a tarefa criada é outra.
+
+Por isso, use `--sozinho` só num PC de desenvolvimento, sem programa em que
+você não confie, e não deixe a campanha parada no meio: `nvt-medir voltar` tira
+a tarefa.
+
+Sem `--sozinho`, nada reinicia sozinho: o `iniciar` grava o primeiro lado, e
+depois de cada reinício você roda o `continuar`.
+
 Se algo falhar ou a execução for interrompida, volte tudo ao original e
 confira:
 
@@ -143,6 +202,11 @@ confira:
 cargo run --release -p nvt-medir -- voltar   # candidato, regras e preparo, comparando com o retrato de antes
 cargo run --release -p nvt-medir -- estado
 ```
+
+Numa campanha com reinício, o original só volta a valer no boot seguinte: rode
+o `voltar`, reinicie e rode o `voltar` de novo para conferir. Se o kit não
+rodar, importe o `voltar.reg` da pasta da campanha
+(`local/medicao/reinicio/<carimbo>/`; serve no modo de segurança) e reinicie.
 
 ## Chave de assinatura
 
