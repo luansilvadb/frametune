@@ -29,9 +29,10 @@
 //!                                    uma sessão curta de cada candidato: cada ajuste pegou? a trava passa?
 //! nvt-medir calibrar [--sessoes 8] [--sim X] [--base-de <rev>]
 //!                                    variação entre bases curtas, por API
-//! nvt-medir reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] | continuar
+//! nvt-medir reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] [--sozinho] | continuar
 //!                                    candidatos que só valem depois de reiniciar o PC, um boot
-//!                                    por vez (veja `reinicio.rs`); o kit nunca reinicia sozinho
+//!                                    por vez (veja `reinicio.rs`); o kit só reinicia o PC com
+//!                                    `--sozinho`
 //! nvt-medir decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao]
 //!                                    decisão conjunta (veja `promocao.rs`), com a rodada limítrofe lida
 //!                                    das subpastas da mesma execução; só ele grava em regras/
@@ -139,7 +140,7 @@ capturar [rotulo] [--segundos N] [--atraso N] [--processo exe] | relatorio [past
 auto [candidatos|lote-N|todos] [--sim nvt-sim|bevy] [--tudo] [--regressao] [--plano] [--apis …] [--uteis N] [--ciclo N] [--semente N] \
 [--sem-corte] [--controle] [--sem-limitrofe] [--latencia 1|2] [--pipeline] [--base-de <rev>] | \n\
 checar [candidatos|lote-N] [--sim X] [--base-de <rev>] | calibrar [--sessoes N] [--sim X] [--base-de <rev>] | \n\
-reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] | continuar | \n\
+reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] [--sozinho] | continuar | \n\
 decidir <execução>:<apis> [<execução>:<apis> …] [--aplicar] [--validacao] | \n\
 inventario --h <arq> --csn <arq> [--csn <arq> …] [--ref <arq>] [--saida <arq>] [--fontes <arq>] [--pretriagem <arq>] [--usos <arq.csv>]";
 

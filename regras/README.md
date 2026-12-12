@@ -59,7 +59,8 @@ do crate `nv-tuner` e embutidas no binário.
   mais e p ≤ 1/70, confirmado em outras 8 + 8 com p ≤ 1/20.
 - **Com reinício.** VBS, HVCI, mitigações de CPU e HAGS só valem depois de
   reiniciar e são medidos pelo `nvt-medir reinicio`, que conta boots no lugar
-  de sessões, sem rodada limítrofe. Ele não reinicia o PC nem propõe regra.
+  de sessões, sem rodada limítrofe. Ele só reinicia o PC com `--sozinho` e
+  não propõe regra.
 - **Protocolo antigo.** As 3 sessões de 60 s de
   [`candidatos-atlas.md`](candidatos-atlas.md) valem para a captura manual em
   jogo e explicam as execuções automáticas até 02/12. A "Medição automática"

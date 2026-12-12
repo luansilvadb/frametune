@@ -5,6 +5,8 @@ use nvt_ambiente::Achado;
 use super::*;
 use crate::relatorio::gravar_fts;
 
+mod sozinho;
+
 /// Registro em memória (tudo no HKLM, em minúsculas). `quebrado`: valor que
 /// recusa a gravação.
 #[derive(Debug, Default, Clone)]
@@ -78,6 +80,8 @@ struct PcFalso {
     esperas: Vec<Duration>,
     /// Interrompe a próxima medição no meio.
     cai: bool,
+    /// O que só o `--sozinho` usa.
+    so: sozinho::PcSo,
 }
 
 impl PcFalso {
@@ -120,6 +124,7 @@ impl PcFalso {
             frametime: |_, _| 4096,
             esperas: Vec::new(),
             cai: false,
+            so: sozinho::PcSo::default(),
         }
     }
 
@@ -188,6 +193,7 @@ impl Pc for PcFalso {
     }
     fn esperar(&mut self, d: Duration) -> Result<(), String> {
         self.esperas.push(d);
+        self.boot.ligado_ms += d.as_millis() as u64;
         Ok(())
     }
     fn medir_boot(&mut self, pasta: &Path, _: u64) -> Result<(), String> {
@@ -198,6 +204,7 @@ impl Pc for PcFalso {
             if std::mem::take(&mut self.cai) {
                 return Err("queda".into());
             }
+            assert!(!std::mem::take(&mut self.so.morre), "queda de energia");
         }
         Ok(())
     }

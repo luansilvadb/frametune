@@ -136,17 +136,34 @@ decisão; com `--aplicar` e `regras/` limpo no git, grava o que passou em
 `regras/base.toml` (e em `regras/settings.toml`, se a setting for nova), com
 a evidência.
 
-VBS, HVCI, mitigações de CPU e HAGS só valem depois de reiniciar o PC. A
-campanha atravessa os reinícios e **nunca reinicia sozinha**: grava o próximo
-lado, avisa e espera você reiniciar e rodar o `continuar`.
+VBS, HVCI, mitigações de CPU e HAGS só valem depois de reiniciar o PC. Num
+terminal de administrador, com a conta que entra no Windows:
 
 ```powershell
-cargo run --release -p nvt-medir -- reinicio plano                # só lê: o que dá para medir, boots e tempo
-cargo run --release -p nvt-medir -- reinicio iniciar <candidato>  # grava o primeiro lado
-cargo run --release -p nvt-medir -- reinicio continuar            # depois de cada reinício
+cargo run --release -p nvt-medir -- reinicio plano                          # só lê: o que dá para medir, boots e tempo
+cargo run --release -p nvt-medir -- reinicio iniciar <candidato> --sozinho  # um comando só: reinicia e mede até o fim
 ```
 
-Antes, pause o Windows Update; até o fim, não mexa no repositório.
+Antes, pause o Windows Update, salve tudo e feche os programas; até o fim,
+não mexa no repositório.
+
+Com `--sozinho`, a campanha reinicia o PC e continua a cada logon até o fim, e
+deixa o relatório aberto na tela. Você só entra no Windows (senha ou PIN, se
+ele pedir) em até 15 minutos e não usa o PC: o kit não guarda senha nem liga
+login automático.
+
+- **Parar:** Ctrl+C na janela da campanha (há 30 s de contagem antes de cada
+  reinício) ou `nvt-medir voltar` em outro terminal de administrador.
+- **Se algo falhar ou mudar fora do kit** (queda de energia, Windows Update,
+  driver, registro, reinício que ele não pediu), ela para, devolve o registro
+  e não reinicia mais. Falta você reiniciar para o original valer.
+- **A tarefa de logon** `nvt-medir-reinicio` existe só durante a campanha:
+  roda elevada, sem pedir confirmação, o `nvt-medir.exe` da pasta `target`,
+  que qualquer programa da sua conta pode trocar. Não deixe uma campanha
+  parada no meio; a tarefa esquecida sai no logon seguinte ou vence em 7 dias.
+
+Sem `--sozinho`, nada reinicia sozinho: o `iniciar` grava o primeiro lado, e
+depois de cada reinício você roda o `continuar`.
 
 Se algo falhar ou a execução for interrompida, volte tudo ao original e
 confira:

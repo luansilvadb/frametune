@@ -4,15 +4,16 @@
 //! ```text
 //! nvt-medir reinicio plano [candidatos…]      só lê: o que dá para medir neste PC, quantos
 //!                                             boots, quanto tempo e como voltar
-//! nvt-medir reinicio iniciar <candidatos…> [--semente N]
+//! nvt-medir reinicio iniciar <candidatos…> [--semente N] [--sozinho]
 //!                                             grava o primeiro lado e pede o reinício
 //! nvt-medir reinicio continuar                depois de cada reinício: confere, mede o boot e
 //!                                             grava o lado seguinte
 //! nvt-medir voltar                            desiste e volta ao original, em qualquer ponto
 //! ```
 //!
-//! **O kit nunca reinicia o PC.** Ele grava o próximo lado, pede o reinício e
-//! termina; quem roda decide quando.
+//! **O kit só reinicia o PC com `--sozinho`.** Sem ele, grava o próximo lado,
+//! pede o reinício e termina; quem roda decide quando. Com ele, um comando só
+//! vai até o fim, com uma tarefa de logon: veja [`sozinho`].
 //!
 //! **Um boot é uma unidade.** Cada boot mede um lado só (a base ou um
 //! candidato): [`SESSOES_BOOT`] sessões válidas por API, resumidas pela
@@ -58,8 +59,8 @@ use nvt_ambiente::sistema::{
     self, AjusteSistema, Anterior, Local, OriginalSistema, Sistema, SistemaReal,
 };
 use nvt_ambiente::{
-    Efetivo, Estado, IdBoot, Levantamento, Protecao, Raiz, apagar_json, conferir_frametune,
-    gravar_bytes, gravar_json, ler_json, recursos_de_hipervisor, vbs_travado,
+    Efetivo, Estado, IdBoot, Levantamento, Protecao, Raiz, Vigilia, apagar_json,
+    conferir_frametune, gravar_bytes, gravar_json, ler_json, recursos_de_hipervisor, vbs_travado,
 };
 use serde::{Deserialize, Serialize};
 use windows_sys::Win32::System::Registry::RegFlushKey;
@@ -70,6 +71,9 @@ use crate::estatistica::{ALFA_CONFIRMA, ALFA_DESCOBERTA};
 use crate::relatorio::{self, Decisao, Efeito, GANHO_MINIMO, Grupo, METRICAS, Sessao, mediana};
 use crate::sim::Simulador;
 use crate::{PASTA, opcao};
+
+mod sozinho;
+mod vez;
 
 /// Sessões válidas por API em cada boot.
 const SESSOES_BOOT: u32 = 3;
@@ -343,6 +347,9 @@ struct Campanha {
     /// Boots da agenda já medidos.
     feitos: usize,
     etapa: Etapa,
+    /// Com `--sozinho`: os reinícios que o kit já pediu.
+    #[serde(default)]
+    sozinho: Option<sozinho::Pedidos>,
 }
 
 /// Registro de um boot medido (`boot-NN/boot.json`).
@@ -411,6 +418,8 @@ impl Campanha {
             match self.etapa {
                 Etapa::Voltando(_) =>
                     "registro de volta ao original, falta reiniciar e conferir com `nvt-medir voltar`",
+                _ if self.sozinho.is_some() =>
+                    "ela segue sozinha depois de cada reinício; para parar, `nvt-medir voltar`",
                 _ => "siga com `nvt-medir reinicio continuar` ou desista com `nvt-medir voltar`",
             }
         )
@@ -499,6 +508,19 @@ fn iniciar_com<P: Pc>(
     candidatos: &[String],
     semente: u64,
 ) -> Result<Andamento, String> {
+    let c = preparar(pc, raiz, id, candidatos, semente, None)?;
+    seguir(pc, raiz, c).map_err(|e| com_saida(pc, raiz, &e))
+}
+
+/// Confere tudo e guarda os originais, sem gravar nada no registro.
+fn preparar<P: Pc>(
+    pc: &P,
+    raiz: &Path,
+    id: String,
+    candidatos: &[String],
+    semente: u64,
+    sozinho: Option<sozinho::Pedidos>,
+) -> Result<Campanha, String> {
     if let Some(c) = ler(raiz)? {
         return Err(format!("já há uma {}", c.resumo()));
     }
@@ -552,11 +574,29 @@ fn iniciar_com<P: Pc>(
         agenda: agenda(candidatos, Fase::Descoberta, semente)?,
         feitos: 0,
         etapa: Etapa::AGravar,
+        sozinho,
     };
     let reg = c.pasta(raiz).join("voltar.reg");
     gravar_bytes(&reg, texto_reg(&c.valores).as_bytes())?;
     c.gravar(raiz)?;
-    seguir(pc, raiz, c).map_err(|e| com_saida(pc, raiz, &e))
+    Ok(c)
+}
+
+/// Proteções ligadas antes da campanha e desligadas neste boot.
+fn desligadas(antes: &Efetivo, agora: &Efetivo) -> Vec<&'static str> {
+    [
+        ("VBS", antes.vbs, agora.vbs),
+        ("integridade de memória (HVCI)", antes.hvci, agora.hvci),
+        (
+            "mitigação do Spectre v2",
+            antes.spectre_v2,
+            agora.spectre_v2,
+        ),
+        ("mitigação do Meltdown", antes.kva_shadow, agora.kva_shadow),
+    ]
+    .into_iter()
+    .filter_map(|(nome, antes, agora)| (antes && !agora).then_some(nome))
+    .collect()
 }
 
 /// O erro, como o PC fica e a saída: quem para no meio não pode achar que
@@ -565,26 +605,8 @@ fn com_saida<P: Pc>(pc: &P, raiz: &Path, erro: &str) -> String {
     let Ok(Some(c)) = ler(raiz) else {
         return erro.to_owned();
     };
-    let antes = &c.original;
     let agora = pc.efetivo();
-    let desligadas: Vec<&str> = agora.as_ref().map_or_else(
-        |_| Vec::new(),
-        |agora| {
-            [
-                ("VBS", antes.vbs, agora.vbs),
-                ("integridade de memória (HVCI)", antes.hvci, agora.hvci),
-                (
-                    "mitigação do Spectre v2",
-                    antes.spectre_v2,
-                    agora.spectre_v2,
-                ),
-                ("mitigação do Meltdown", antes.kva_shadow, agora.kva_shadow),
-            ]
-            .into_iter()
-            .filter_map(|(nome, antes, agora)| (antes && !agora).then_some(nome))
-            .collect()
-        },
-    );
+    let desligadas = (agora.as_ref()).map_or_else(|_| Vec::new(), |e| desligadas(&c.original, e));
     let registro_igual = c.valores.iter().all(|a| {
         let l = &a.local;
         pc.sistema().ler_dword(l.raiz, &l.chave, &l.valor) == Ok(a.dword)
@@ -1139,10 +1161,14 @@ impl Pc for PcReal {
     }
 
     fn esperar(&mut self, d: Duration) -> Result<(), String> {
+        if d.is_zero() {
+            return interrupcao::conferir();
+        }
         println!(
-            "medição em {} s (o Windows ainda assenta); não use o PC até o fim",
+            "começa em {} s (o Windows ainda assenta); não use o PC até o fim",
             d.as_secs()
         );
+        let _acordado = Vigilia::iniciar();
         let inicio = Instant::now();
         while inicio.elapsed() < d {
             interrupcao::conferir()?;
@@ -1204,15 +1230,20 @@ fn pedidos(args: &[String]) -> Vec<String> {
     v
 }
 
+fn tem_sozinho(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--sozinho")
+}
+
 /// `nvt-medir reinicio plano|iniciar|continuar`.
 pub fn comando(args: &[String]) -> Result<(), String> {
     let resto = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
         Some("plano") => plano(&pedidos(resto)),
         Some("iniciar") => iniciar(resto),
+        Some("continuar") if tem_sozinho(resto) => sozinho::continuar(),
         Some("continuar") => continuar(),
         _ => Err(
-            "uso: nvt-medir reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] | continuar"
+            "uso: nvt-medir reinicio plano [candidatos…] | iniciar <candidatos…> [--semente N] [--sozinho] | continuar"
                 .into(),
         ),
     }
@@ -1273,7 +1304,8 @@ fn plano(pedidos: &[String]) -> Result<(), String> {
             "\n{livres} candidato(s): {boots} boots na descoberta; se algum melhorar, {confirmacao} na confirmação; e 1 reinício para voltar\n\
              ~{min:.0} min por boot, mais o reinício: ~{:.0} min na descoberta, sem usar o PC enquanto mede\n\
              antes: pause o Windows Update e não mexa no repositório até o fim (a campanha para se algo mudar)\n\
-             nada reinicia sozinho; para desistir em qualquer ponto: `nvt-medir voltar` e reiniciar\n\
+             com `iniciar … --sozinho`, o kit reinicia e continua sozinho até o fim: você só entra no Windows a cada reinício\n\
+             sem ele, nada reinicia sozinho; para desistir em qualquer ponto: `nvt-medir voltar` e reiniciar\n\
              se o kit não rodar: importe o voltar.reg da pasta da campanha (serve no modo de segurança) e reinicie",
             min * boots as f64
         );
@@ -1282,6 +1314,10 @@ fn plano(pedidos: &[String]) -> Result<(), String> {
 }
 
 fn iniciar(args: &[String]) -> Result<(), String> {
+    let sozinho = tem_sozinho(args);
+    if sozinho {
+        interrupcao::instalar();
+    }
     conferir_administrador()?;
     conferir_frametune()?;
     auto::conferir_nada_ligado()?;
@@ -1302,8 +1338,14 @@ fn iniciar(args: &[String]) -> Result<(), String> {
         s.compilar()?;
     }
     let raiz = raiz_campanhas();
+    let _vez = vez::pegar(&raiz)?;
+    vez::limpar(&raiz);
+    let (id, candidatos) = (auto::carimbo(), pedidos(args));
     let mut pc = PcReal::novo();
-    let a = iniciar_com(&mut pc, &raiz, auto::carimbo(), &pedidos(args), semente)?;
+    if sozinho {
+        return sozinho::iniciar(&mut pc, &raiz, id, &candidatos, semente);
+    }
+    let a = iniciar_com(&mut pc, &raiz, id, &candidatos, semente)?;
     anunciar(&raiz, &a)
 }
 
@@ -1311,16 +1353,43 @@ fn continuar() -> Result<(), String> {
     interrupcao::instalar();
     conferir_administrador()?;
     let raiz = raiz_campanhas();
+    let _vez = vez::pegar(&raiz)?;
+    vez::limpar(&raiz);
+    if let Some(c) = ler(&raiz)?.filter(|c| c.sozinho.is_some()) {
+        return Err(c.resumo());
+    }
+    vez::vigiar(&raiz);
     let a = continuar_com(&mut PcReal::novo(), &raiz)?;
     anunciar(&raiz, &a)
 }
 
-/// Parte da campanha no `nvt-medir voltar`; falso = não havia campanha.
+/// Antes de um `nvt-medir voltar`: se uma campanha estiver rodando em outra
+/// janela, pede que pare e espera, para as duas não gravarem juntas.
+pub fn assumir() -> Result<Option<vez::Vez>, String> {
+    let raiz = raiz_campanhas();
+    if raiz.is_dir() {
+        vez::assumir(&raiz, Duration::from_secs(5 * 60)).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// Parte da campanha no `nvt-medir voltar`, com a tarefa do `--sozinho`;
+/// falso = não havia nada.
 pub fn voltar() -> Result<bool, String> {
     let raiz = raiz_campanhas();
-    match voltar_com(&mut PcReal::novo(), &raiz)? {
-        Some(a) => anunciar(&raiz, &a).map(|()| true),
-        None => Ok(false),
+    let sozinho::Volta { campanha, tarefa } = sozinho::voltar_com(&mut PcReal::novo(), &raiz);
+    if tarefa == Ok(true) {
+        println!("a tarefa de logon saiu: nada mais reinicia sozinho");
+    }
+    let campanha = match campanha {
+        Ok(Some(a)) => anunciar(&raiz, &a).map(|()| true),
+        Ok(None) => Ok(false),
+        Err(e) => Err(e),
+    };
+    match (campanha, tarefa) {
+        (Err(a), Err(b)) => Err(format!("{a}\n{b}")),
+        (a, b) => Ok(a? | b?),
     }
 }
 

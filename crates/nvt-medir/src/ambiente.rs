@@ -298,6 +298,7 @@ pub fn regras_atuais() -> Result<Option<Value>, String> {
 pub fn voltar() -> Result<(), String> {
     // Ctrl+C no meio não corta o Desfazer pela metade.
     interrupcao::instalar();
+    let _vez = reinicio::assumir()?;
     match (desfazer(), reinicio::voltar()) {
         (Ok(false), Ok(false)) => {
             println!("nada a voltar.");
@@ -599,6 +600,13 @@ pub mod interrupcao {
         });
     }
 
+    /// Para como um Ctrl+C, a pedido de um `nvt-medir voltar` em outra janela.
+    pub fn pedir() {
+        if !PEDIDA.swap(true, Ordering::SeqCst) {
+            eprintln!("\n`nvt-medir voltar` em outra janela: parando…");
+        }
+    }
+
     /// Houve Ctrl+C?
     pub fn pedida() -> bool {
         PEDIDA.load(Ordering::SeqCst)
@@ -607,7 +615,7 @@ pub mod interrupcao {
     /// Erro se houve Ctrl+C (antes de começar algo novo).
     pub fn conferir() -> Result<(), String> {
         if pedida() {
-            Err("interrompido (Ctrl+C)".into())
+            Err("interrompido a pedido".into())
         } else {
             Ok(())
         }

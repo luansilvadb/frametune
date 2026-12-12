@@ -116,26 +116,27 @@ pub(crate) fn execucoes() -> PathBuf {
 
 /// `AAAAMMDD-HHMMSS` em UTC, sem dependências.
 pub(crate) fn carimbo() -> String {
-    let s = SystemTime::now()
+    let agora = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    let [a, m, d, h, min, s] = data_utc(agora);
+    format!("{a:04}{m:02}{d:02}-{h:02}{min:02}{s:02}")
+}
+
+/// Ano, mês, dia, hora, minuto e segundo em UTC, de segundos desde 1970.
+pub(crate) fn data_utc(s: u64) -> [u64; 6] {
     let (dias, resto) = (s / 86_400, s % 86_400);
     // Conversão de dias desde 1970 para data civil (Howard Hinnant).
-    let z = dias as i64 + 719_468;
-    let era = z.div_euclid(146_097);
+    let z = dias + 719_468;
+    let era = z / 146_097;
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let a = yoe + era * 400 + i64::from(m <= 2);
-    format!(
-        "{a:04}{m:02}{d:02}-{:02}{:02}{:02}",
-        resto / 3600,
-        (resto / 60) % 60,
-        resto % 60
-    )
+    let a = yoe + era * 400 + u64::from(m <= 2);
+    [a, m, d, resto / 3600, (resto / 60) % 60, resto % 60]
 }
 
 /// Gerador pseudoaleatório pequeno (xorshift64*), sem dependências.
