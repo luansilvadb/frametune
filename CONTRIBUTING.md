@@ -176,7 +176,11 @@ disparar a tarefa antes. O kit não protege nada disto:
   repositório, os das pastas acima e o da sua conta.
 - **`cargo` e `git` chamados só pelo nome:** um `cargo.exe` ou `git.exe` ao
   lado do `nvt-medir.exe` roda no lugar do verdadeiro. O `git` também obedece
-  ao `.git\config`, que pode mandar rodar outro programa.
+  ao `.git\config` e ao `%USERPROFILE%\.gitconfig`, que podem mandar rodar
+  outro programa.
+- **As variáveis de ambiente da sua conta:** a tarefa elevada as herda. O `PATH`
+  diz onde achar o `cargo` e o `git`, o `RUSTC_WRAPPER` põe outro programa no
+  lugar do compilador e o `CARGO_HOME` aponta para outra pasta do `cargo`.
 - **`local\presentmon\`:** o `PresentMon-*.exe`, sem conferir a assinatura.
 - **`local\medicao\`:** o `reinicio\estado.json` e os outros arquivos de
   estado dizem o que a volta grava no registro e no driver, sem uma lista do
