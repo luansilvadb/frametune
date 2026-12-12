@@ -18,6 +18,10 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # v1: o cache v0 foi compilado com o workspace inteiro e não serve
+          # para os quatro crates abaixo.
+          prefix-key: v1-rust
       # Só os crates que vão no app e a ferramenta de assinatura. O laboratório
       # (nvt-medir, nvt-sim, nvt-cena, nvt-ambiente, nvt-bevy) fica fora: quem
       # mexe nele roda os comandos do CONTRIBUTING.md.
