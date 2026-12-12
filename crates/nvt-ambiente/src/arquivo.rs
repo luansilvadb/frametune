@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// Lê um JSON; ausente = `None`, ilegível = erro (o arquivo fica onde está).
-pub(crate) fn ler<T: DeserializeOwned>(caminho: &Path) -> Result<Option<T>, String> {
+pub fn ler<T: DeserializeOwned>(caminho: &Path) -> Result<Option<T>, String> {
     match fs::read(caminho) {
         Ok(b) => serde_json::from_slice(&b)
             .map(Some)
@@ -19,7 +19,7 @@ pub(crate) fn ler<T: DeserializeOwned>(caminho: &Path) -> Result<Option<T>, Stri
 }
 
 /// Grava de forma atômica: arquivo temporário novo e troca pelo definitivo.
-pub(crate) fn gravar<T: Serialize>(caminho: &Path, valor: &T) -> Result<(), String> {
+pub fn gravar<T: Serialize>(caminho: &Path, valor: &T) -> Result<(), String> {
     let json = serde_json::to_vec_pretty(valor).map_err(|e| e.to_string())?;
     gravar_bytes(caminho, &json)
 }
@@ -45,7 +45,7 @@ pub(crate) fn gravar_bytes(caminho: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Apaga o arquivo; ausente não é erro.
-pub(crate) fn apagar(caminho: &Path) -> Result<(), String> {
+pub fn apagar(caminho: &Path) -> Result<(), String> {
     match fs::remove_file(caminho) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             Err(format!("apagar {}: {e}", nome(caminho)))
