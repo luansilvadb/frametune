@@ -32,6 +32,7 @@ use nvt_ambiente::{
 use serde_json::{Value, json};
 
 use crate::candidatos::{self, Fonte};
+use crate::reinicio;
 use crate::sim::Simulador;
 use crate::{PASTA, opcao};
 
@@ -292,17 +293,29 @@ pub fn regras_atuais() -> Result<Option<Value>, String> {
 
 // ── voltar e estado ─────────────────────────────────────────────────────────
 
-/// `nvt-medir voltar`: candidato → regras → preparo, comparando com o
-/// snapshot de antes; os arquivos do ambiente só somem quando tudo voltou.
+/// `nvt-medir voltar`: o ambiente ([`desfazer`]) e a campanha com reinício
+/// (`reinicio.rs`); uma falha num não impede a volta do outro.
 pub fn voltar() -> Result<(), String> {
     // Ctrl+C no meio não corta o Desfazer pela metade.
     interrupcao::instalar();
+    match (desfazer(), reinicio::voltar()) {
+        (Ok(false), Ok(false)) => {
+            println!("nada a voltar.");
+            Ok(())
+        }
+        (Err(a), Err(b)) => Err(format!("{a}\n{b}")),
+        (a, b) => a.and(b).map(|_| ()),
+    }
+}
+
+/// Candidato → regras → preparo, comparando com o snapshot de antes; os
+/// arquivos do ambiente só somem quando tudo voltou. Falso = nada a voltar.
+pub fn desfazer() -> Result<bool, String> {
     let pasta = Path::new(PASTA);
     let candidato = candidatos::estado(pasta)?;
     let pend = pendente(&pasta_ambiente())?;
     if candidato.is_none() && pend.is_none() {
-        println!("nada a voltar.");
-        return Ok(());
+        return Ok(false);
     }
     if let Some(c) = &candidato {
         println!("candidato ligado: {c}");
@@ -324,12 +337,12 @@ pub fn voltar() -> Result<(), String> {
             ""
         }
     );
-    Ok(())
+    Ok(true)
 }
 
 /// `nvt-medir estado`: candidato ligado, regras aplicadas e preparo do
-/// ambiente, exes de teste no DRS e o perfil de teste. "nada aplicado" só
-/// com tudo vazio.
+/// ambiente, campanha com reinício, exes de teste no DRS e o perfil de teste.
+/// "nada aplicado" só com tudo vazio.
 pub fn estado() -> Result<(), String> {
     let pasta = Path::new(PASTA);
     let mut limpo = true;
@@ -347,6 +360,17 @@ pub fn estado() -> Result<(), String> {
             println!("ambiente: {p}");
         }
         None => println!("ambiente: sem regras aplicadas nem preparo"),
+    }
+    match reinicio::resumo() {
+        Ok(None) => println!("campanha com reinício: nenhuma"),
+        Ok(Some(r)) => {
+            limpo = false;
+            println!("{r}");
+        }
+        Err(e) => {
+            limpo = false;
+            println!("campanha com reinício: não lida ({e})");
+        }
     }
     match nvt_ambiente::exes_de_teste_no_drs() {
         Ok(v) if v.is_empty() => {

@@ -97,7 +97,7 @@ pub const AQUECER_SESSAO: u32 = 2;
 /// Aquecimento térmico no começo da execução, em segundos.
 const AQUECER_EXECUCAO: u32 = 45;
 /// Sessões por lado na descoberta e na confirmação.
-const BLOCOS: u32 = 4;
+pub(crate) const BLOCOS: u32 = 4;
 /// Passada do corte (depois dela, 2 contra 2).
 const CORTE: u32 = 2;
 /// Classe de prioridade alta do Windows (`HIGH_PRIORITY_CLASS`).
@@ -139,10 +139,10 @@ pub(crate) fn carimbo() -> String {
 }
 
 /// Gerador pseudoaleatório pequeno (xorshift64*), sem dependências.
-struct Sorteio(u64);
+pub(crate) struct Sorteio(u64);
 
 impl Sorteio {
-    fn novo(semente: u64) -> Self {
+    pub(crate) fn novo(semente: u64) -> Self {
         Self(semente.max(1))
     }
     fn proximo(&mut self) -> u64 {
@@ -273,12 +273,7 @@ impl Opcoes {
 
     /// Grupos mascarados numa API.
     fn fora(&self, api: &str) -> Vec<Grupo> {
-        self.sim
-            .mascara()
-            .iter()
-            .filter(|(a, _)| *a == api)
-            .map(|(_, g)| *g)
-            .collect()
+        self.sim.fora(api)
     }
 }
 
@@ -331,7 +326,7 @@ pub fn estratos(lista: &[&'static str], apis: &[String]) -> Vec<Estrato> {
 /// Ordem das sessões de um estrato numa passada: sorteada nas passadas
 /// ímpares e invertida nas pares (se os rótulos não mudaram). `memoria`
 /// guarda a última ordem de cada estrato.
-fn ordem(
+pub(crate) fn ordem(
     chave: &str,
     rotulos: &[&'static str],
     memoria: &mut BTreeMap<String, Vec<&'static str>>,
@@ -1267,25 +1262,32 @@ pub fn montar_meta(e: &EntradaMeta<'_>) -> Value {
     m
 }
 
-fn gravar_meta(pasta: &Path, lista: &[&'static str], o: &Opcoes, base: &Base) -> Value {
+/// Marca de [`commit_da_arvore`] com `crates/` ou `regras/` fora do commit.
+pub(crate) const MUDANCAS: &str = "+mudanças";
+
+/// Commit da árvore; com código ou regras fora do commit a execução não é
+/// reproduzível só pelo hash, e ele leva [`MUDANCAS`].
+pub(crate) fn commit_da_arvore() -> String {
     let commit = Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .unwrap_or_default();
-    // Código com mudanças fora do commit: a execução não é reproduzível só
-    // pelo hash.
     let sujo = Command::new("git")
         .args(["status", "--porcelain", "--", "crates", "regras"])
         .output()
         .is_ok_and(|o| !o.stdout.is_empty());
-    let commit = if sujo {
-        format!("{commit}+mudanças")
+    if sujo {
+        format!("{commit}{MUDANCAS}")
     } else {
         commit
-    };
-    let (driver, gpu) = match nvt_drs::NvApi::load() {
+    }
+}
+
+/// (Driver, GPU) pela NVAPI; vazios quando ela não responde.
+pub(crate) fn driver_e_gpu() -> (String, String) {
+    match nvt_drs::NvApi::load() {
         Ok(api) => (
             api.driver_version()
                 .map(|v| format!("{}.{:02}", v.major(), v.minor()))
@@ -1296,9 +1298,13 @@ fn gravar_meta(pasta: &Path, lista: &[&'static str], o: &Opcoes, base: &Base) ->
                 .unwrap_or_default(),
         ),
         Err(_) => (String::new(), String::new()),
-    };
+    }
+}
+
+fn gravar_meta(pasta: &Path, lista: &[&'static str], o: &Opcoes, base: &Base) -> Value {
+    let (driver, gpu) = driver_e_gpu();
     let m = montar_meta(&EntradaMeta {
-        commit,
+        commit: commit_da_arvore(),
         driver,
         gpu,
         lista,
@@ -1461,7 +1467,7 @@ fn tempo(inicio: Instant) -> String {
     format!("{} min {:02} s", s / 60, s % 60)
 }
 
-fn conferir_nada_ligado() -> Result<(), String> {
+pub(crate) fn conferir_nada_ligado() -> Result<(), String> {
     match candidatos::estado(Path::new(PASTA))? {
         Some(c) => Err(format!(
             "“{c}” ainda está ligado: rode `nvt-medir voltar` antes"
@@ -1804,6 +1810,84 @@ fn calibrar_com(o: &Opcoes, n: u32, base: &mut Base) -> Result<String, String> {
     }
     std::fs::write(execucao.join("relatorio.txt"), &t).map_err(|e| e.to_string())?;
     Ok(t)
+}
+
+/// Passadas a mais que [`medir_boot`] faz quando a trava recusa sessões.
+pub(crate) const PASSADAS_EXTRAS: u32 = 3;
+
+/// Opções de um boot de campanha: a cena fixada nas APIs que o simulador
+/// decide.
+fn opcoes_boot(sim: Simulador, semente: u64) -> Opcoes {
+    Opcoes {
+        sim,
+        uteis: UTEIS_PADRAO,
+        ciclo: CICLO_PADRAO,
+        apis: sim
+            .apis_decisivas()
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect(),
+        semente,
+        latencia: None,
+        pipeline: false,
+        controle: false,
+        sem_corte: false,
+        sem_limitrofe: false,
+        base_de: None,
+    }
+}
+
+/// Um simulador num boot de uma campanha com reinício (`reinicio.rs`):
+/// aquecimento e `n` bases válidas do cenário `livre` em cada API que ele
+/// decide, em `pasta/livre/<api>/`. O lado da campanha já está no Windows:
+/// aqui só há bases.
+pub(crate) fn medir_boot(sim: Simulador, pasta: &Path, semente: u64, n: u32) -> Result<(), String> {
+    let o = opcoes_boot(sim, semente);
+    conferir_nada_ligado()?;
+    let mut base = Base::abrir(sim, None)?;
+    let r = medir_boot_com(&o, pasta, n, &mut base);
+    let fechado = base.fechar();
+    r?;
+    fechado
+}
+
+fn medir_boot_com(o: &Opcoes, pasta: &Path, n: u32, base: &mut Base) -> Result<(), String> {
+    let sim = o.sim.compilar()?;
+    std::fs::create_dir_all(pasta).map_err(|e| format!("{}: {e}", pasta.display()))?;
+    gravar_meta(pasta, &[], o, base);
+    let estratos = estratos(&[], &o.apis);
+    let vivos: BTreeMap<String, Vec<&'static str>> =
+        estratos.iter().map(|e| (e.rotulo(), Vec::new())).collect();
+    let mut rodada = Rodada::nova(&sim, pasta, o, base);
+    rodada.aquecer(&estratos)?;
+    let mut faltam = n;
+    for p in 1..=n + PASSADAS_EXTRAS {
+        rodada.passada(p, n, &estratos, &vivos, None)?;
+        faltam = 0;
+        for e in &estratos {
+            let validas = relatorio::sessoes(&e.pasta(pasta))?
+                .get("base")
+                .map_or(0, Vec::len) as u32;
+            faltam = faltam.max(n.saturating_sub(validas));
+        }
+        if faltam == 0 {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "{}: faltam {faltam} sessões válidas depois de {PASSADAS_EXTRAS} passadas a mais",
+        o.sim.nome()
+    ))
+}
+
+/// Segundos estimados de [`medir_boot`], sem recusas.
+pub(crate) fn segundos_do_boot(sim: Simulador, n: u32) -> f64 {
+    let apis = sim.apis_decisivas().len() as f64;
+    let custo = sim.custo_sessao();
+    let aquecer = f64::from(AQUECER_EXECUCAO) + (apis - 1.0) * 10.0 + apis * (1.0 + custo);
+    // 1,5 s: a captura do PresentMon começa antes de cada passada.
+    let passada = apis * (f64::from(AQUECER_SESSAO + UTEIS_PADRAO) + custo) + 1.5;
+    aquecer + f64::from(n) * passada
 }
 
 /// Base do cenário `livre` em cada API contra as execuções anteriores
