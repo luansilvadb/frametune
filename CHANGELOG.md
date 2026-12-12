@@ -5,6 +5,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.13.0] - 2026-12-12
+
 - O app liga o agendamento de GPU acelerado por hardware do Windows, se estiver desligado.
 - Esse ajuste vale depois de reiniciar o PC e volta no Desfazer tudo.
 
@@ -197,7 +199,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.12.1...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.13.0
 [0.12.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.12.1
 [0.12.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.12.0
 [0.11.2]: https://github.com/luansilvadb/frametune/releases/tag/v0.11.2
