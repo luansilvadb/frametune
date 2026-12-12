@@ -3,7 +3,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::super::sozinho::{
-    FOLGA, Fim, PcSozinho, Volta, continuar_com, iniciar_com, voltar_com, xml_tarefa,
+    FOLGA, Fim, PRAZO_S, PcSozinho, Volta, continuar_com, iniciar_com, voltar_com, xml_tarefa,
 };
 use super::*;
 
@@ -56,6 +56,9 @@ impl PcSozinho for PcFalso {
         }
         self.so.reinicios += 1;
         Ok(())
+    }
+    fn agora_s(&self) -> u64 {
+        self.ligou_s + self.boot.ligado_ms / 1000
     }
 }
 
@@ -270,6 +273,44 @@ fn reinicio_que_o_kit_nao_pediu_para_a_campanha() {
         }
         b.parou();
     }
+}
+
+#[test]
+fn reinicio_barrado_vence_em_poucos_minutos() {
+    const DIAS: i64 = 3 * 24 * 3600;
+    let prazo = PRAZO_S as i64;
+    // O boot começa tarde: o pedido ficou no disco e só depois alguém
+    // reiniciou. Ou o relógio mudou, e não dá para saber.
+    let atrasar = |b: &mut Bancada, s: i64| {
+        b.pc.reiniciar();
+        b.pc.ligou_s = b.pc.ligou_s.checked_add_signed(s).unwrap();
+        b.logon()
+    };
+    for (atraso, vale) in [
+        (prazo - 90, true),
+        (prazo, false),
+        (DIAS, false),
+        (-DIAS, false),
+    ] {
+        let mut b = Bancada::nova("so-prazo");
+        b.sozinha("hags-1").unwrap();
+        let r = atrasar(&mut b, atraso);
+        if vale {
+            assert_eq!(r, Ok(Fim::Reiniciando));
+            assert!(matches!(b.logons(), Ok(Fim::Acabou(..))));
+            continue;
+        }
+        let e = r.unwrap_err();
+        assert!(e.contains("não aconteceu em até 5 min"), "{e}");
+        assert_eq!(b.pc.so.reinicios, 1);
+        assert!(b.pc.esperas.is_empty(), "nada é medido");
+        b.parou();
+    }
+
+    // O último só confere o original: termina a qualquer hora.
+    let mut b = Bancada::na_volta("so-prazo-fim");
+    assert!(matches!(atrasar(&mut b, DIAS), Ok(Fim::Acabou(_, a)) if a.is_empty()));
+    b.tudo_igual();
 }
 
 #[test]

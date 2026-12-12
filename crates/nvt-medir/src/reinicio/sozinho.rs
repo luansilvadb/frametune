@@ -9,8 +9,9 @@
 //! **Nunca um laço de reinícios.** Cada logon gasta o pedido que o trouxe
 //! ([`Pedidos::pedido`]), no disco, antes de medir. Um boot que o kit não
 //! pediu (queda de energia, tela azul, modo de segurança, janela fechada no
-//! meio) não encontra pedido, e a campanha para. Há também um teto
-//! ([`FOLGA`]).
+//! meio) não encontra pedido, e a campanha para. O pedido também vence
+//! ([`PRAZO_S`]): barrado agora, não vale para um reinício de dias depois. Há
+//! ainda um teto ([`FOLGA`]).
 //!
 //! **Parar é voltar.** Qualquer erro, Ctrl+C ou `nvt-medir voltar` devolve o
 //! registro ao original e tira a tarefa, e nada mais reinicia sozinho: o
@@ -44,6 +45,9 @@ pub(super) const FOLGA: usize = 3;
 const CONTAGEM_S: u64 = 30;
 /// Se o PC não reiniciar neste tempo, algum programa segurou.
 const REINICIAR_S: u64 = 120;
+/// Entre o pedido e o começo do boot que ele trouxe: [`REINICIAR_S`] e folga
+/// para o Windows fechar e a placa-mãe ligar.
+pub(super) const PRAZO_S: u64 = 5 * 60;
 /// A tarefa esquecida vence sozinha: uma semana.
 const VALIDADE_S: u64 = 7 * 24 * 3600;
 const TAREFA: &str = "nvt-medir-reinicio";
@@ -52,9 +56,39 @@ const TAREFA: &str = "nvt-medir-reinicio";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Pedidos {
     feitos: usize,
-    /// Boot em que o kit pediu o último; o logon seguinte o gasta.
-    pedido: Option<IdBoot>,
+    /// O último; o logon seguinte o gasta.
+    pedido: Option<Pedido>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Pedido {
+    /// [`IdBoot::id`] do boot em que o kit pediu.
+    boot: u32,
+    /// Hora do pedido, em segundos desde 1970.
+    hora_s: u64,
+}
+
+impl Pedido {
+    /// Foi este pedido que trouxe o boot de agora? A hora é a do começo do
+    /// boot, e não a do logon, que pode demorar.
+    fn conferir(&self, boot: IdBoot, agora_s: u64) -> Result<(), String> {
+        if boot.id != self.boot.wrapping_add(1) {
+            return Err(NAO_PEDIU.into());
+        }
+        let comeco = agora_s.saturating_sub(boot.ligado_ms / 1000);
+        // Para os dois lados: um relógio que andou para trás também não prova
+        // o prazo.
+        if comeco.abs_diff(self.hora_s) > PRAZO_S {
+            return Err(format!(
+                "o reinício pedido não aconteceu em até {} min (algum programa o segurou, ou o relógio do Windows mudou)",
+                PRAZO_S / 60
+            ));
+        }
+        Ok(())
+    }
+}
+
+const NAO_PEDIU: &str = "o PC reiniciou, ou a sessão acabou, sem o kit pedir (queda de energia, tela azul, janela fechada ou outro programa)";
 
 /// O PC, a tarefa de logon e quem está na frente dele.
 pub(super) trait PcSozinho: Pc {
@@ -68,6 +102,8 @@ pub(super) trait PcSozinho: Pc {
     fn contagem(&mut self, texto: &str) -> Result<(), String>;
     /// Reinicia o PC; erro = ele não reiniciou.
     fn pedir_reinicio(&mut self) -> Result<(), String>;
+    /// Hora do Windows, em segundos desde 1970.
+    fn agora_s(&self) -> u64;
 }
 
 /// O que um comando ou um logon deixou.
@@ -117,10 +153,8 @@ fn logon<P: PcSozinho>(pc: &mut P, raiz: &Path, mut c: super::Campanha) -> Resul
     }
     let boot = pc.boot()?;
     // Na volta tanto faz quem reiniciou: só falta conferir o original.
-    if !voltando && !pedido.is_some_and(|antes| boot.id == antes.id.wrapping_add(1)) {
-        return Err(
-            "o PC reiniciou, ou a sessão acabou, sem o kit pedir (queda de energia, tela azul, janela fechada ou outro programa)".into(),
-        );
+    if !voltando {
+        pedido.ok_or(NAO_PEDIU)?.conferir(boot, pc.agora_s())?;
     }
     match espera(boot.ligado_ms) {
         // Também antes de conferir: logo depois do logon a tela, o driver e o
@@ -171,7 +205,10 @@ fn reiniciar<P: PcSozinho>(pc: &mut P, raiz: &Path) -> Result<Fim, String> {
         s.feitos,
         LIMITE_S / 60
     ))?;
-    s.pedido = Some(pc.boot()?);
+    s.pedido = Some(Pedido {
+        boot: pc.boot()?.id,
+        hora_s: pc.agora_s(),
+    });
     c.gravar(raiz)?;
     pc.pedir_reinicio()?;
     Ok(Fim::Reiniciando)
@@ -315,12 +352,9 @@ impl PcSozinho for PcReal {
     fn criar_tarefa(&mut self) -> Result<(), String> {
         let sid = conta_que_entra(self.sistema())?;
         let exe = std::env::current_exe().map_err(|e| format!("executável do kit: {e}"))?;
-        let agora = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
         // UTF-16 LE com BOM, como o `schtasks /XML` espera.
         let xml: Vec<u8> = std::iter::once(0xFEFF_u16)
-            .chain(xml_tarefa(&sid, &exe, agora + VALIDADE_S).encode_utf16())
+            .chain(xml_tarefa(&sid, &exe, self.agora_s() + VALIDADE_S).encode_utf16())
             .flat_map(u16::to_le_bytes)
             .collect();
         let arquivo = raiz_campanhas().join("tarefa.xml");
@@ -371,6 +405,12 @@ impl PcSozinho for PcReal {
         Err(format!(
             "o PC não reiniciou em {REINICIAR_S} s: algum programa aberto segurou"
         ))
+    }
+
+    fn agora_s(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
     }
 }
 

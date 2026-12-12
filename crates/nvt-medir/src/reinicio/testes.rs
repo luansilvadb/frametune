@@ -70,6 +70,8 @@ struct PcFalso {
     /// Recusa descarregar o registro para o disco.
     disco_falha: bool,
     boot: IdBoot,
+    /// Hora em que este boot começou, em segundos.
+    ligou_s: u64,
     vale: Efetivo,
     /// VBS e HVCI presos ligados pelo firmware, sem sinal no registro.
     uefi: bool,
@@ -111,6 +113,7 @@ impl PcFalso {
                 id: 7,
                 ligado_ms: 3_600_000,
             },
+            ligou_s: 1_800_000_000,
             vale,
             uefi: false,
             maquina: Maquina {
@@ -150,6 +153,8 @@ impl PcFalso {
             hags: Some(ler(VIDEO, "HwSchMode") != Some(1)),
             ..self.vale
         };
+        // Fechar o Windows e ligar a placa-mãe.
+        self.ligou_s += self.boot.ligado_ms / 1000 + 60;
         self.boot = IdBoot {
             id: self.boot.id + 1,
             ligado_ms: 60_000,
