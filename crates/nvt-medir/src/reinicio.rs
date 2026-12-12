@@ -31,7 +31,7 @@
 //! (trava de UEFI, política) para a campanha em vez de medir a coisa errada.
 //!
 //! **Trava de anticheat.** Nada é desligado se um jogo instalado exigir a
-//! proteção, nem sem fonte oficial que confirme que ele não exige
+//! proteção, nem sem fonte oficial que diga que ele não exige
 //! ([`Levantamento::impedimentos`]); é conferida no começo e a cada boot.
 //!
 //! **Volta.** Os originais vão para o disco antes de cada gravação, com o
@@ -39,6 +39,12 @@
 //! `nvt-medir voltar` desfaz em qualquer ponto, mesmo quando a trava ou a
 //! identidade do PC recusam continuar; se o boot ainda tem um lado valendo,
 //! pede mais um reinício e confere.
+//!
+//! **Queda de energia.** O Windows segura a escrita do registro na memória,
+//! e uma queda pode trazer de volta o lado anterior. Por isso cada gravação
+//! é descarregada para o disco ([`Pc::descarregar`]) antes de a campanha a
+//! dar por feita, e o registro é comparado com o de antes da campanha, não
+//! com o que ela acha que falta desfazer ([`Campanha::reaver`]).
 //!
 //! Tudo fica em `local/medicao/reinicio/`: `estado.json` (a campanha em
 //! andamento) e `<carimbo>/` (um `boot-NN/` por boot, `voltar.reg`,
@@ -48,12 +54,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nvt_ambiente::sistema::{self, AjusteSistema, Local, OriginalSistema, Sistema, SistemaReal};
+use nvt_ambiente::sistema::{
+    self, AjusteSistema, Anterior, Local, OriginalSistema, Sistema, SistemaReal,
+};
 use nvt_ambiente::{
     Efetivo, Estado, IdBoot, Levantamento, Protecao, Raiz, apagar_json, conferir_frametune,
-    gravar_json, ler_json, recursos_de_hipervisor, vbs_travado,
+    gravar_bytes, gravar_json, ler_json, recursos_de_hipervisor, vbs_travado,
 };
 use serde::{Deserialize, Serialize};
+use windows_sys::Win32::System::Registry::RegFlushKey;
 
 use crate::ambiente::{self, interrupcao, pasta_ambiente};
 use crate::auto::{self, BLOCOS, Sorteio};
@@ -244,6 +253,9 @@ trait Pc {
     type S: Sistema;
     fn sistema(&self) -> &Self::S;
     fn sistema_mut(&mut self) -> &mut Self::S;
+    /// Põe no disco o que o registro gravou: daqui em diante, nem uma queda
+    /// de energia desfaz.
+    fn descarregar(&mut self) -> Result<(), String>;
     fn boot(&self) -> Result<IdBoot, String>;
     fn efetivo(&self) -> Result<Efetivo, String>;
     fn maquina(&self) -> Result<Maquina, String>;
@@ -286,6 +298,33 @@ enum Etapa {
     Voltando(IdBoot),
 }
 
+/// Um valor do registro antes da campanha.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Antes {
+    local: Local,
+    dword: Option<u32>,
+    /// Chaves que não existiam, da mais funda para a raiz.
+    ausentes: Vec<String>,
+}
+
+impl Antes {
+    fn ler<S: Sistema>(s: &S, local: Local) -> Result<Self, String> {
+        Ok(Self {
+            dword: s.ler_dword(local.raiz, &local.chave, &local.valor)?,
+            ausentes: sistema::ausentes(s, local.raiz, &local.chave),
+            local,
+        })
+    }
+
+    fn original(&self) -> OriginalSistema {
+        OriginalSistema {
+            local: self.local.clone(),
+            anterior: Anterior::Dword(self.dword),
+            criadas: self.ausentes.clone(),
+        }
+    }
+}
+
 /// Uma campanha em andamento (`estado.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Campanha {
@@ -297,7 +336,7 @@ struct Campanha {
     /// Estado efetivo antes da campanha (o do lado `base`).
     original: Efetivo,
     /// Registro de antes da campanha, em todo valor que ela pode gravar.
-    valores: Vec<(Local, Option<u32>)>,
+    valores: Vec<Antes>,
     /// O que está fora do original agora, para o motor desfazer.
     originais: Vec<OriginalSistema>,
     agenda: Vec<Passo>,
@@ -334,6 +373,27 @@ impl Campanha {
             sistema: self.originais.clone(),
             ..Estado::default()
         }
+    }
+
+    /// O registro destoa do de antes da campanha onde `originais` não diz?
+    /// (Uma queda desfez uma volta já conferida, ou outro programa mexeu.)
+    /// Então volta a contar como fora do original, para o motor regravar.
+    fn reaver<S: Sistema>(&mut self, s: &S) -> Result<bool, String> {
+        let mut achou = false;
+        for a in &self.valores {
+            let l = &a.local;
+            if !self.originais.iter().any(|o| o.local.mesmo(l))
+                && s.ler_dword(l.raiz, &l.chave, &l.valor)? != a.dword
+            {
+                println!(
+                    "{} não está como antes da campanha: regravando",
+                    l.descricao()
+                );
+                self.originais.push(a.original());
+                achou = true;
+            }
+        }
+        Ok(achou)
     }
 
     /// O próximo boot; `None` = todos medidos.
@@ -393,13 +453,13 @@ fn agenda(candidatos: &[String], fase: Fase, semente: u64) -> Result<Vec<Passo>,
 }
 
 /// Os originais num `.reg`: a saída se o kit não rodar.
-fn texto_reg(valores: &[(Local, Option<u32>)]) -> String {
+fn texto_reg(valores: &[Antes]) -> String {
     let mut t = String::from("Windows Registry Editor Version 5.00\r\n");
-    for (l, v) in valores {
-        let dado = v.map_or_else(|| "-".to_owned(), |v| format!("dword:{v:08x}"));
+    for a in valores {
+        let dado = (a.dword).map_or_else(|| "-".to_owned(), |v| format!("dword:{v:08x}"));
         t.push_str(&format!(
             "\r\n[HKEY_LOCAL_MACHINE\\{}]\r\n\"{}\"={dado}\r\n",
-            l.chave, l.valor
+            a.local.chave, a.local.valor
         ));
     }
     t
@@ -465,7 +525,7 @@ fn iniciar_com<P: Pc>(
     } else {
         pc.levantar()
     };
-    let mut valores: Vec<(Local, Option<u32>)> = Vec::new();
+    let mut valores: Vec<Antes> = Vec::new();
     let mut motivos = Vec::new();
     for nome in candidatos {
         let c = candidato(nome)?;
@@ -473,9 +533,8 @@ fn iniciar_com<P: Pc>(
             motivos.push(format!("{nome}: {m}"));
         }
         for (l, _) in c.locais() {
-            if !valores.iter().any(|(x, _)| x.mesmo(&l)) {
-                let atual = pc.sistema().ler_dword(l.raiz, &l.chave, &l.valor)?;
-                valores.push((l, atual));
+            if !valores.iter().any(|a| a.local.mesmo(&l)) {
+                valores.push(Antes::ler(pc.sistema(), l)?);
             }
         }
     }
@@ -494,12 +553,54 @@ fn iniciar_com<P: Pc>(
         feitos: 0,
         etapa: Etapa::AGravar,
     };
-    let pasta = c.pasta(raiz);
-    std::fs::create_dir_all(&pasta)
-        .and_then(|()| std::fs::write(pasta.join("voltar.reg"), texto_reg(&c.valores)))
-        .map_err(|e| format!("{}: {e}", pasta.display()))?;
+    let reg = c.pasta(raiz).join("voltar.reg");
+    gravar_bytes(&reg, texto_reg(&c.valores).as_bytes())?;
     c.gravar(raiz)?;
-    seguir(pc, raiz, c)
+    seguir(pc, raiz, c).map_err(|e| com_saida(pc, raiz, &e))
+}
+
+/// O erro, como o PC fica e a saída: quem para no meio não pode achar que
+/// está tudo como antes.
+fn com_saida<P: Pc>(pc: &P, raiz: &Path, erro: &str) -> String {
+    let Ok(Some(c)) = ler(raiz) else {
+        return erro.to_owned();
+    };
+    let antes = &c.original;
+    let agora = pc.efetivo();
+    let desligadas: Vec<&str> = agora.as_ref().map_or_else(
+        |_| Vec::new(),
+        |agora| {
+            [
+                ("VBS", antes.vbs, agora.vbs),
+                ("integridade de memória (HVCI)", antes.hvci, agora.hvci),
+                (
+                    "mitigação do Spectre v2",
+                    antes.spectre_v2,
+                    agora.spectre_v2,
+                ),
+                ("mitigação do Meltdown", antes.kva_shadow, agora.kva_shadow),
+            ]
+            .into_iter()
+            .filter_map(|(nome, antes, agora)| (antes && !agora).then_some(nome))
+            .collect()
+        },
+    );
+    let registro_igual = c.valores.iter().all(|a| {
+        let l = &a.local;
+        pc.sistema().ler_dword(l.raiz, &l.chave, &l.valor) == Ok(a.dword)
+    });
+    let saida = if !desligadas.is_empty() {
+        format!(
+            "ATENÇÃO: a proteção segue desligada neste PC ({}). Para ligar de volta, rode `nvt-medir voltar` e reinicie",
+            desligadas.join(", ")
+        )
+    } else if !registro_igual || agora != Ok(c.original) {
+        "o PC não está como antes da campanha. Para desistir, rode `nvt-medir voltar` e reinicie"
+            .to_owned()
+    } else {
+        "o PC está como antes da campanha. Para desistir, rode `nvt-medir voltar`".to_owned()
+    };
+    format!("{erro}\n{saida}")
 }
 
 /// Grava o lado do próximo boot ou, com todos medidos, escreve o relatório e
@@ -514,6 +615,7 @@ fn seguir<P: Pc>(pc: &mut P, raiz: &Path, mut c: Campanha) -> Result<Andamento, 
     };
     let boot = pc.boot()?;
     let quer = pedido(&lado)?;
+    c.reaver(pc.sistema())?;
     let s = pc.sistema_mut();
     let mut ajustes = Vec::new();
     for (local, para) in &quer {
@@ -543,6 +645,7 @@ fn seguir<P: Pc>(pc: &mut P, raiz: &Path, mut c: Campanha) -> Result<Andamento, 
     if !r.falhas.is_empty() {
         return Err(format!("não gravou tudo: {}", r.falhas.join("; ")));
     }
+    pc.descarregar()?;
     c.etapa = Etapa::Gravado(boot);
     c.gravar(raiz)?;
     Ok(Andamento::Reiniciar)
@@ -572,11 +675,14 @@ fn conferir_campanha<P: Pc>(pc: &P, c: &Campanha) -> Result<(), String> {
 /// O registro e o estado efetivo deste boot são os do lado?
 fn conferir_lado<P: Pc>(pc: &P, c: &Campanha, lado: &str) -> Result<Efetivo, String> {
     let quer = pedido(lado)?;
-    for (l, original) in &c.valores {
+    for Antes {
+        local: l, dword: d, ..
+    } in &c.valores
+    {
         let certo = quer
             .iter()
             .find(|(x, _)| x.mesmo(l))
-            .map_or(*original, |(_, v)| Some(*v));
+            .map_or(*d, |(_, v)| Some(*v));
         let atual = pc.sistema().ler_dword(l.raiz, &l.chave, &l.valor)?;
         if atual != certo {
             return Err(format!(
@@ -618,6 +724,10 @@ fn espera(ligado_ms: u64) -> Result<Duration, String> {
 
 /// Depois de um reinício: confere e mede o boot, e segue para o próximo.
 fn continuar_com<P: Pc>(pc: &mut P, raiz: &Path) -> Result<Andamento, String> {
+    proximo(pc, raiz).map_err(|e| com_saida(pc, raiz, &e))
+}
+
+fn proximo<P: Pc>(pc: &mut P, raiz: &Path) -> Result<Andamento, String> {
     let mut c = ler(raiz)?.ok_or("nenhuma campanha em andamento")?;
     match c.etapa {
         Etapa::Voltando(_) => return desfazer(pc, raiz, c),
@@ -714,7 +824,10 @@ fn voltar_com<P: Pc>(pc: &mut P, raiz: &Path) -> Result<Option<Andamento>, Strin
 /// Registro de volta ao original e, se o estado deste boot já é o de antes,
 /// campanha arquivada; senão, falta um reinício. Desfaz antes de conferir
 /// qualquer coisa: nem a trava nem a identidade do PC seguram a volta.
+///
+/// Só arquiva com todo valor igual ao de antes, relido e já no disco.
 fn desfazer<P: Pc>(pc: &mut P, raiz: &Path, mut c: Campanha) -> Result<Andamento, String> {
+    let regravou = c.reaver(pc.sistema())?;
     let r = sistema::desfazer(pc.sistema_mut(), &mut c.estado(), |e| {
         c.originais.clone_from(&e.sistema);
         c.gravar(raiz)
@@ -726,28 +839,20 @@ fn desfazer<P: Pc>(pc: &mut P, raiz: &Path, mut c: Campanha) -> Result<Andamento
             c.pasta(raiz).join("voltar.reg").display()
         ));
     }
-    let mut avisos = Vec::new();
-    for (l, original) in &c.valores {
-        let atual = pc.sistema().ler_dword(l.raiz, &l.chave, &l.valor)?;
-        if atual != *original {
-            avisos.push(format!(
-                "{} mudou fora do kit: está {}, e antes da campanha era {}",
-                l.descricao(),
-                dword(atual),
-                dword(*original)
-            ));
-        }
-    }
+    pc.descarregar()?;
     let boot = pc.boot()?;
     let efetivo = pc.efetivo();
-    if !efetivo.as_ref().is_ok_and(|e| *e == c.original) {
+    let mut aviso = None;
+    if efetivo != Ok(c.original) {
         match c.etapa {
-            Etapa::Voltando(antes) if boot.depois_de(&antes) => avisos.push(format!(
-                "o registro voltou, mas o estado deste boot não é o de antes da campanha\n  antes: {}\n  agora: {}",
-                c.original,
-                efetivo.map_or_else(|e| format!("não lido ({e})"), |e| e.to_string())
-            )),
-            Etapa::Voltando(_) => return Ok(Andamento::Reiniciar),
+            // Reiniciou com o registro já certo, e mesmo assim não é o de antes.
+            Etapa::Voltando(antes) if !regravou && boot.depois_de(&antes) => {
+                aviso = Some(format!(
+                    "o registro voltou, mas o estado deste boot não é o de antes da campanha\n  antes: {}\n  agora: {}",
+                    c.original,
+                    efetivo.map_or_else(|e| format!("não lido ({e})"), |e| e.to_string())
+                ));
+            }
             _ => {
                 c.etapa = Etapa::Voltando(boot);
                 c.gravar(raiz)?;
@@ -757,9 +862,7 @@ fn desfazer<P: Pc>(pc: &mut P, raiz: &Path, mut c: Campanha) -> Result<Andamento
     }
     gravar_json(&c.pasta(raiz).join("campanha.json"), &c)?;
     apagar_json(&arquivo(raiz))?;
-    Ok(Andamento::Voltou(
-        (!avisos.is_empty()).then(|| avisos.join("\n")),
-    ))
+    Ok(Andamento::Voltou(aviso))
 }
 
 // ── Leitura e veredito ──────────────────────────────────────────────────────
@@ -984,6 +1087,17 @@ impl Pc for PcReal {
         &mut self.0
     }
 
+    fn descarregar(&mut self) -> Result<(), String> {
+        use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE};
+        // Todo valor da campanha fica nesta colmeia.
+        winreg::RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey_with_flags("SYSTEM", KEY_QUERY_VALUE)
+            .and_then(|k| descarregar_colmeia(&k))
+            .map_err(|e| {
+                format!("o registro foi gravado, mas não deu para pôr no disco: {e}; rode de novo")
+            })
+    }
+
     fn boot(&self) -> Result<IdBoot, String> {
         IdBoot::ler(&self.0)
     }
@@ -1044,6 +1158,17 @@ impl Pc for PcReal {
             auto::medir_boot(s, &pasta.join(s.nome()), semente, SESSOES_BOOT)?;
         }
         Ok(())
+    }
+}
+
+/// Escreve no disco, agora, o que a colmeia da chave tem só na memória.
+fn descarregar_colmeia(k: &winreg::RegKey) -> std::io::Result<()> {
+    // SAFETY: `k` está emprestada, então o handle fica aberto até o fim da
+    // chamada, que não guarda nada dele.
+    let r = unsafe { RegFlushKey(k.raw_handle()) };
+    match r {
+        0 => Ok(()),
+        e => Err(std::io::Error::from_raw_os_error(e as i32)),
     }
 }
 
@@ -1186,9 +1311,7 @@ fn continuar() -> Result<(), String> {
     interrupcao::instalar();
     conferir_administrador()?;
     let raiz = raiz_campanhas();
-    let a = continuar_com(&mut PcReal::novo(), &raiz).map_err(|e| {
-        format!("{e}\npara desistir e voltar ao original, em qualquer ponto: `nvt-medir voltar`")
-    })?;
+    let a = continuar_com(&mut PcReal::novo(), &raiz)?;
     anunciar(&raiz, &a)
 }
 

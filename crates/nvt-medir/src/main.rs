@@ -1,8 +1,9 @@
 //! `nvt-medir`: kit de medição dos candidatos a regra (`regras/candidatos-atlas.md`
 //! e `regras/candidatos-drs.md`).
 //!
-//! Só para desenvolvimento: não entra no MSI. Rode da raiz do repositório,
-//! num terminal de administrador (gravar no driver e no registro exige).
+//! Só para desenvolvimento: não entra no MSI. Rode num terminal de
+//! administrador (gravar no driver e no registro exige), de qualquer pasta;
+//! `relatorio <pasta>`, `decidir` e `inventario`, da raiz do repositório.
 //!
 //! ```text
 //! nvt-medir conferir [--sim X]       só lê: nome e valor atual de cada setting candidata
@@ -74,7 +75,7 @@ const PROCESSO_PADRAO: &str = "wardogsclient-win64-shipping.exe";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Err(e) = reinicio::conferir_sem_campanha(&args) {
+    if let Err(e) = ir_para_a_raiz(&args).and_then(|()| reinicio::conferir_sem_campanha(&args)) {
         eprintln!("erro: {e}");
         return ExitCode::FAILURE;
     }
@@ -113,6 +114,23 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// O estado do kit (originais, campanha com reinício) fica em
+/// `local/medicao/` do repositório: lido a partir de outra pasta, o `voltar`
+/// diria que não há nada a voltar. Quem recebe caminhos fica onde está.
+fn ir_para_a_raiz(args: &[String]) -> Result<(), String> {
+    let recebe_caminho = match args.first().map(String::as_str) {
+        Some("decidir" | "inventario") => true,
+        Some("relatorio") => args.len() > 1,
+        _ => false,
+    };
+    if recebe_caminho {
+        return Ok(());
+    }
+    let raiz = nvt_ambiente::raiz_repositorio();
+    std::env::set_current_dir(&raiz)
+        .map_err(|e| format!("{} (onde o kit foi compilado): {e}", raiz.display()))
 }
 
 const AJUDA: &str = "uso: nvt-medir conferir [--sim X] | ligar <candidato> [--sim X] | voltar | estado | \

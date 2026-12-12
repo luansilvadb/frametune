@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 # Lê `regras/jogos.toml` no `decidir` (gatilho dos exes genéricos).
 toml.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_Registry"] }
 winreg.workspace = true
 
 [lints]

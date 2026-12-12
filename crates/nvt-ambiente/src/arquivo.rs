@@ -25,7 +25,7 @@ pub fn gravar<T: Serialize>(caminho: &Path, valor: &T) -> Result<(), String> {
 }
 
 /// Como [`gravar`], com o conteúdo pronto.
-pub(crate) fn gravar_bytes(caminho: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn gravar_bytes(caminho: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(pasta) = caminho.parent() {
         fs::create_dir_all(pasta).map_err(|e| format!("{}: {e}", pasta.display()))?;
     }

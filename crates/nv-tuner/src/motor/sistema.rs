@@ -177,7 +177,7 @@ fn anterior<S: Sistema>(s: &S, l: &Local) -> Result<Anterior, String> {
 }
 
 /// Chaves de `chave` para cima que ainda não existem (da mais funda à raiz).
-fn ausentes<S: Sistema>(s: &S, raiz: Raiz, chave: &str) -> Vec<String> {
+pub fn ausentes<S: Sistema>(s: &S, raiz: Raiz, chave: &str) -> Vec<String> {
     let mut v = Vec::new();
     let mut atual = chave.to_owned();
     while !s.chave_existe(raiz, &atual) {

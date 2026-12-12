@@ -32,7 +32,7 @@ mod trava;
 mod vigilia;
 
 pub use ambiente::{Ambiente, Etapa, Relato, etapas, pendente};
-pub use arquivo::{apagar as apagar_json, gravar as gravar_json, ler as ler_json};
+pub use arquivo::{apagar as apagar_json, gravar as gravar_json, gravar_bytes, ler as ler_json};
 pub use congelado::DrsCongelado;
 pub use efetivo::{Efetivo, IdBoot, recursos_de_hipervisor, vbs_travado};
 pub use frametune::conferir_frametune;
