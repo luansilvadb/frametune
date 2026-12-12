@@ -32,7 +32,7 @@ use nvt_ambiente::{IdBoot, Raiz, gravar_bytes};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Andamento, Etapa, LIMITE_S, Pc, PcReal, conferir_administrador, desligadas, espera, ler,
+    Alvo, Andamento, Etapa, LIMITE_S, Pc, PcReal, conferir_administrador, desligadas, espera, ler,
     minutos_por_boot, preparar, proximo, raiz_campanhas, seguir, vez,
 };
 use crate::ambiente::{self, interrupcao};
@@ -122,12 +122,12 @@ pub(super) fn iniciar_com<P: PcSozinho>(
     pc: &mut P,
     raiz: &Path,
     id: String,
-    candidatos: &[String],
+    alvo: &Alvo,
     semente: u64,
 ) -> Result<Fim, String> {
     // Um erro daqui não mexeu no PC, nem na tarefa de uma campanha já aberta.
     let pedidos = Some(Pedidos::default());
-    let c = preparar(pc, raiz, id, candidatos, semente, pedidos)?;
+    let c = preparar(pc, raiz, id, alvo, semente, pedidos)?;
     pc.criar_tarefa()
         .and_then(|()| seguir(pc, raiz, c))
         .and_then(|_| reiniciar(pc, raiz))
@@ -286,26 +286,30 @@ fn parar<P: PcSozinho>(pc: &mut P, raiz: &Path, motivo: &str) -> String {
 
 // ── O PC de verdade ─────────────────────────────────────────────────────────
 
-/// `reinicio iniciar … --sozinho`.
+/// `reinicio iniciar … --sozinho` e `reinicio confirmar … --sozinho`.
 pub(super) fn iniciar(
     pc: &mut PcReal,
     raiz: &Path,
     id: String,
-    candidatos: &[String],
+    alvo: &Alvo,
     semente: u64,
 ) -> Result<(), String> {
     interrupcao::conferir()?;
     vez::vigiar(raiz);
-    let boots = (candidatos.len() + 1) * crate::auto::BLOCOS as usize;
+    let boots = (alvo.candidatos.len() + 1) * crate::auto::BLOCOS as usize;
+    let dobro = match alvo.descoberta {
+        Some(_) => "",
+        None => ", ou perto do dobro se algo melhorar e for preciso confirmar",
+    };
     println!(
-        "a campanha vai sozinha até o fim: até {} reinícios e ~{:.0} min medindo, ou perto do dobro se algo melhorar e for preciso confirmar\n\
+        "a campanha vai sozinha até o fim: até {} reinícios e ~{:.0} min medindo{dobro}\n\
          agora: salve e feche os seus programas\n\
          a cada reinício: entre no Windows (senha ou PIN, se ele pedir) e não use o PC\n\
          para parar: Ctrl+C na janela da campanha, ou `nvt-medir voltar` num terminal de administrador",
         boots + 1,
         minutos_por_boot() * boots as f64
     );
-    iniciar_com(pc, raiz, id, candidatos, semente).map(|_| ())
+    iniciar_com(pc, raiz, id, alvo, semente).map(|_| ())
 }
 
 /// `reinicio continuar --sozinho`: o que a tarefa roda em cada logon. A janela

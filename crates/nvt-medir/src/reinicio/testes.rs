@@ -77,8 +77,9 @@ struct PcFalso {
     uefi: bool,
     maquina: Maquina,
     instalados: Levantamento,
-    /// Frametime de um boot, em 1/1024 ms.
-    frametime: fn(&Efetivo, u32) -> u32,
+    regras: Value,
+    /// Frametime de um boot numa API, em 1/1024 ms.
+    frametime: fn(&Efetivo, u32, &str) -> u32,
     esperas: Vec<Duration>,
     /// Interrompe a próxima medição no meio.
     cai: bool,
@@ -124,7 +125,8 @@ impl PcFalso {
                 commit: "abc1234".into(),
             },
             instalados: Levantamento::default(),
-            frametime: |_, _| 4096,
+            regras: json!({"sha_settings": "s", "sha_base": "b"}),
+            frametime: |_, _, _| 4096,
             esperas: Vec::new(),
             cai: false,
             so: sozinho::PcSo::default(),
@@ -193,6 +195,9 @@ impl Pc for PcFalso {
     fn maquina(&self) -> Result<Maquina, String> {
         Ok(self.maquina.clone())
     }
+    fn regras(&self) -> Result<Value, String> {
+        Ok(self.regras.clone())
+    }
     fn levantar(&self) -> Levantamento {
         self.instalados.clone()
     }
@@ -202,8 +207,12 @@ impl Pc for PcFalso {
         Ok(())
     }
     fn medir_boot(&mut self, pasta: &Path, _: u64) -> Result<(), String> {
-        let k = (self.frametime)(&self.vale, self.boot.id);
+        for s in Simulador::TODOS {
+            let meta = json!({"cena": s.cena(), "gpu": self.maquina.gpu, "regras": self.regras});
+            gravar_json(&pasta.join(s.nome()).join("meta.json"), &meta)?;
+        }
         for api in apis() {
+            let k = (self.frametime)(&self.vale, self.boot.id, api.nome);
             let dir = pasta.join(api.sim.nome()).join("livre").join(api.nome);
             gravar_fts(&dir, BASE, k, SESSOES_BOOT);
             if std::mem::take(&mut self.cai) {
@@ -247,7 +256,8 @@ impl Bancada {
 
     fn iniciar(&mut self, candidatos: &[&str]) -> Result<Andamento, String> {
         let c: Vec<String> = candidatos.iter().map(|c| (*c).to_owned()).collect();
-        iniciar_com(&mut self.pc, &self.raiz, "c1".into(), &c, self.semente)
+        let alvo = Alvo::descobrir(c);
+        iniciar_com(&mut self.pc, &self.raiz, "c1".into(), &alvo, self.semente)
     }
 
     fn continuar(&mut self) -> Result<Andamento, String> {
@@ -312,7 +322,7 @@ impl Bancada {
 }
 
 /// 3 % mais rápido sem HAGS; o resto não muda nada.
-fn sem_hags_ganha(e: &Efetivo, boot: u32) -> u32 {
+fn sem_hags_ganha(e: &Efetivo, boot: u32, _: &str) -> u32 {
     let k = if e.hags == Some(false) { 3973 } else { 4096 };
     k + boot * 7 % 5
 }
@@ -370,9 +380,9 @@ fn a_ordem_sorteada_se_inverte_a_cada_bloco() {
 fn diferenca_entre_boots_nao_vira_ganho() {
     // Um PC que muda sozinho, com o candidato sem efeito nenhum: 1 % mais
     // rápido a cada boot, ou boots bons e ruins com até 6 % de distância.
-    let tendencia: fn(&Efetivo, u32) -> u32 = |_, n| 4096 - n * 41;
-    let sorte: fn(&Efetivo, u32) -> u32 =
-        |_, n| 4096 + (n.wrapping_mul(0x9E37_79B1) >> 16) % 7 * 41;
+    let tendencia: fn(&Efetivo, u32, &str) -> u32 = |_, n, _| 4096 - n * 41;
+    let sorte: fn(&Efetivo, u32, &str) -> u32 =
+        |_, n, _| 4096 + (n.wrapping_mul(0x9E37_79B1) >> 16) % 7 * 41;
     for semente in 1..=8 {
         for frametime in [tendencia, sorte] {
             let mut b = Bancada::nova("ruido");
@@ -382,6 +392,160 @@ fn diferenca_entre_boots_nao_vira_ganho() {
             let r = b.ate_o_fim();
             assert!(r.contains("\nhags-1: fora"), "{r}");
         }
+    }
+}
+
+/// Sem HAGS, o DX11 fica 4 % mais lento e o Vulkan 3 % mais rápido.
+fn hags_ganha_no_dx11(e: &Efetivo, boot: u32, api: &str) -> u32 {
+    let k = match (api, e.hags) {
+        ("dx11", Some(false)) => 4260,
+        ("vulkan", Some(false)) => 3973,
+        _ => 4096,
+    };
+    k + boot * 7 % 5
+}
+
+#[test]
+fn so_confirma_a_mesma_medicao() {
+    type Estraga = fn(&mut Bancada);
+    let casos: [(&str, Estraga); 8] = [
+        ("Windows 26300.1 → 2", |b| {
+            b.pc.maquina.windows = "2".into()
+        }),
+        ("GPU RTX 2060 SUPER → 2", |b| {
+            b.pc.maquina.gpu = "2".into()
+        }),
+        ("driver 621.40 → 2", |b| b.pc.maquina.driver = "2".into()),
+        ("tela 1920×1080 a 144 Hz → 2", |b| {
+            b.pc.maquina.tela = "2".into();
+        }),
+        ("estado do Windows", |b| b.pc.vale.hvci = false),
+        ("cena do nvt-sim ou regras do app", |b| {
+            b.pc.regras["sha_base"] = "outra".into();
+        }),
+        ("cena do nvt-bevy ou regras do app", |b| {
+            let meta = b.raiz.join("c1/boot-03/nvt-bevy/meta.json");
+            let mut m: Value = ler_json(&meta).unwrap().unwrap();
+            m["cena"] = "outra".into();
+            gravar_json(&meta, &m).unwrap();
+        }),
+        ("cena do nvt-sim ou regras do app", |b| {
+            std::fs::remove_file(b.raiz.join("c1/boot-08/nvt-sim/meta.json")).unwrap();
+        }),
+    ];
+    let confirmar = |b: &mut Bancada, id: &str| {
+        let alvo = Alvo::confirmar(&b.raiz, id)?;
+        iniciar_com(&mut b.pc, &b.raiz, "c2".into(), &alvo, 7)
+    };
+    let nada = |b: &Bancada| {
+        b.registro_igual();
+        assert!(ler(&b.raiz).unwrap().is_none());
+        assert!(!b.raiz.join("c2").exists());
+    };
+    for (motivo, estraga) in casos {
+        let mut b = Bancada::nova("outra-medicao");
+        b.pc.frametime = hags_ganha_no_dx11;
+        b.iniciar(&["hags-1"]).unwrap();
+        b.ate_o_fim();
+        estraga(&mut b);
+        let e = confirmar(&mut b, "c1").unwrap_err();
+        assert!(e.contains("porque mudou") && e.contains(motivo), "{e}");
+        nada(&b);
+    }
+
+    // Não é uma descoberta inteira: não existe, parou no meio ou já foi
+    // confirmada pelo kit.
+    let mut b = Bancada::nova("sem-descoberta");
+    assert!(confirmar(&mut b, "c1").unwrap_err().contains("não há essa"));
+    b.iniciar(&["hags-1"]).unwrap();
+    b.pc.reiniciar();
+    b.continuar().unwrap();
+    b.voltar_e_conferir();
+    assert!(confirmar(&mut b, "c1").unwrap_err().contains("até o fim"));
+    let mut b = Bancada::nova("ja-confirmada");
+    b.pc.frametime = sem_hags_ganha;
+    b.iniciar(&["hags-1"]).unwrap();
+    b.ate_o_fim();
+    assert!(confirmar(&mut b, "c1").unwrap_err().contains("até o fim"));
+    // Quem ganhou foi o candidato; o original só foi 1,5 % melhor numa API.
+    let mut b = Bancada::nova("nada-a-confirmar");
+    b.pc.frametime = |e, _, api| match (api, e.hags) {
+        ("dx11", Some(false)) => 4157,
+        ("vulkan", Some(false)) => 3973,
+        _ => 4096,
+    };
+    b.iniciar(&["hags-1"]).unwrap();
+    b.ate_o_fim();
+    let e = confirmar(&mut b, "c1").unwrap_err();
+    assert!(e.contains("não há o que confirmar"), "{e}");
+    nada(&b);
+}
+
+#[test]
+fn a_melhora_confirma_no_grupo_em_que_apareceu() {
+    /// (Oscilação, frametime p99, CPU→tela) de um lado.
+    type Lado = (f64, f64, f64);
+    let api = &apis()[0];
+    let sentido = ("hags-1", BASE);
+    // Na descoberta, o original só passou de 2 % na latência.
+    let descoberta: [Lado; 2] = [(1.0, 4.07, 10.4), (1.0, 4.0, 10.0)];
+    let casos: [([Lado; 2], &str, Efeito); 4] = [
+        // Agora também na estabilidade, que vem antes e não pode esconder a
+        // latência.
+        (
+            [(1.0, 4.1, 10.4), (1.0, 4.0, 10.0)],
+            "CONFIRMOU: melhora (latência), de novo em CPU→tela média -3.85%",
+            Efeito::Melhora(Grupo::Latencia),
+        ),
+        (
+            [(1.0, 4.1, 10.0), (1.0, 4.0, 10.0)],
+            "NÃO CONFIRMOU: melhora (latência) só na descoberta (na confirmação: melhora (estabilidade))",
+            Efeito::Neutro,
+        ),
+        // Repetiu, mas abaixo dos 2 %.
+        (
+            [(1.0, 4.0, 10.19), (1.0, 4.0, 10.0)],
+            "NÃO CONFIRMOU: melhora (latência) só na descoberta (na confirmação: sem efeito)",
+            Efeito::Neutro,
+        ),
+        // Repetiu, com uma piora que a descoberta não tinha.
+        (
+            [(1.0, 4.0, 10.4), (1.05, 4.0, 10.0)],
+            "piora (estabilidade) na confirmação (na descoberta: melhora (latência))",
+            Efeito::Piora(Grupo::Estabilidade),
+        ),
+    ];
+    for (confirmacao, texto, efeito) in casos {
+        let mut m = BTreeMap::new();
+        for (fase, lados) in [
+            (Fase::Descoberta, descoberta),
+            (Fase::Confirmacao, confirmacao),
+        ] {
+            for (lado, (oscilacao, ft, tela)) in ["hags-1", BASE].into_iter().zip(lados) {
+                let boots = (0..4).map(|i| {
+                    let k = 1.0 + f64::from(i) / 1e4;
+                    Sessao {
+                        rotulo: lado.into(),
+                        frames: 1,
+                        oscilacao: oscilacao * k,
+                        fps_medio: 250.0,
+                        low_1: 200.0,
+                        ft_p99: ft * k,
+                        tela_media: Some(tela * k),
+                        tela_p99: None,
+                        entrada_tela_media: None,
+                        entrada_tela_p99: None,
+                        entrada_media: None,
+                        entrada_p99: None,
+                        inicio_ms: None,
+                        modo: String::new(),
+                    }
+                });
+                m.insert((fase, lado.to_owned(), api.nome), boots.collect());
+            }
+        }
+        let r = confirmou(&Medidos(m), sentido, api);
+        assert_eq!(r, (texto.to_owned(), efeito));
     }
 }
 
