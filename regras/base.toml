@@ -132,8 +132,8 @@ status = "estavel"
 escopo = "global"
 impacto_visual = "nenhum"
 prioridade = 50
-motivo = "No DX11 medido, o HAGS ligado deu menos latência e mais FPS; no DX12 e no Vulkan foi um pouco pior em estabilidade. Entrou por decisão do dono, sem a rodada de confirmação. Vale no próximo reinício do PC; o app não reinicia."
-evidencia = "Uma rodada só, sem confirmação: nvt-medir reinicio, campanha 20261212-151048, 4 boots ligado e 4 desligado, 3 sessões de 12 s por API em cada um. Ligado contra desligado: DX11 (nvt-sim) CPU→tela média −3,75% e FPS médio +3,32%; DX12 (nvt-bevy) 1% low −1,50%, pior; Vulkan (nvt-bevy) oscilação +5,01%, pior. Só uma RTX 2060 SUPER, driver 621.40, em cenas de teste; sem medição em outra GPU nem em jogo."
+motivo = "No DX11 medido, o HAGS ligado deu menos latência e mais FPS; no DX12 foi um pouco pior em estabilidade e nos picos de latência, e no Vulkan, em estabilidade. Entrou por decisão do dono, sem a rodada de confirmação. Vale no próximo reinício do PC; o app não reinicia."
+evidencia = "Uma rodada só, sem confirmação: nvt-medir reinicio, campanha 20261212-151048, 4 boots ligado e 4 desligado, 3 sessões de 12 s por API em cada um. Ligado contra desligado: DX11 (nvt-sim) CPU→tela média −3,75% e FPS médio +3,32%; DX12 (nvt-bevy) 1% low −1,50% e entrada→tela p99 +1,13%, piores; Vulkan (nvt-bevy) oscilação +5,01%, pior. Só uma RTX 2060 SUPER, driver 621.40, em cenas de teste; sem medição em outra GPU nem em jogo."
 
 [regra.quando]
 hags_suportado = true

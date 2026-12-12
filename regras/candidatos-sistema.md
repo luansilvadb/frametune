@@ -96,14 +96,17 @@ Quanto a própria base variou entre os 4 boots dela:
   ou outra versão do Windows.
 - **HAGS ligado: regra por decisão do dono, sem confirmação.** Lida ao
   contrário (ligado contra desligado), a descoberta dá melhora no DX11
-  (latência: CPU→tela média −3,75 %, com FPS médio +3,32 %) e piora de
-  estabilidade no DX12 (1% low −1,50 %) e no Vulkan (oscilação +5,01 %). O
-  DX12 só aparece neste sentido porque o critério pede 2 % para melhora e 1 %
-  para piora. Pelo critério isso seria CONSULTAR, e ainda faltariam 4 + 4
-  boots novos (`reinicio confirmar`). Em 12/12/2026 o dono, avisado das duas
-  coisas, aceitou só esta rodada: `hags-ligado`, em `base.toml`. Com a regra
-  no repositório, o `reinicio confirmar 20261212-151048` recusa, porque as
-  regras mudaram; confirmar agora pede uma campanha nova.
+  (latência: CPU→tela média −3,75 %, com FPS médio +3,32 %), piora no DX12
+  de estabilidade (1% low −1,50 %) e de latência (entrada→tela p99 +1,13 %) e
+  piora de estabilidade no Vulkan (oscilação +5,01 %). O DX12 só aparece
+  neste sentido porque o critério pede 2 % para melhora e 1 % para piora. A
+  latência do DX12 fica fora da decisão, pela máscara do Bevy; as duas
+  pioras de estabilidade contam. Pelo critério isso seria CONSULTAR, e ainda
+  faltariam 4 + 4 boots novos (`reinicio confirmar`). Em 12/12/2026 o dono,
+  avisado das duas coisas, aceitou só esta rodada: `hags-ligado`, em
+  `base.toml`. Com a regra no repositório, o
+  `reinicio confirmar 20261212-151048` recusa, porque as regras mudaram;
+  confirmar agora pede uma campanha nova.
 - **`hags-2`.** Não se aplica a este PC, que já tem o HAGS ligado.
 
 ## Candidatos
