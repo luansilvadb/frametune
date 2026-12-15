@@ -17,9 +17,18 @@ As regras ficam em [`regras/`](regras/). Leia antes o
    ou cena, ou fonte oficial. O critério está em
    [`regras/candidatos-drs.md`](regras/candidatos-drs.md#critério). Opinião ou
    “dica de fórum” não basta.
-3. **Só regra confirmada entra.** O app aplica só regras `estavel`: medição em
-   pelo menos uma GPU da arquitetura alvo e sem regressão de estabilidade
-   (estabilidade > latência > FPS). Proposta sem medição fica na issue ou no PR.
+3. **Só regra que passa na régua entra.** O app aplica só regras `estavel`,
+   com medição em pelo menos uma GPU da arquitetura alvo e sem regressão de
+   estabilidade (estabilidade > latência > FPS), por um de dois caminhos:
+   ganho medido e confirmado
+   ([critério](regras/candidatos-drs.md#critério)); ou fonte oficial
+   (Microsoft, NVIDIA ou o fabricante do hardware) dizendo que o ajuste ajuda
+   em jogo, mais medição no simulador com `sem piora: sim`, sem rodada de
+   confirmação ([detalhes](regras/candidatos-drs.md#fonte-oficial-e-sem-piora)).
+   Documentação que só descreve o ajuste e fonte da comunidade (fóruns, Blur
+   Busters, AtlasOS, NVIDIA Profile Inspector, imprensa) não valem como fonte.
+   Pelo segundo caminho, a regra é escrita à mão, com a fonte e a medição na
+   `evidencia`. Proposta sem medição fica na issue ou no PR.
 4. **Impacto visual honesto** e condições explícitas, como descrito no guia.
 5. **Sem dados pessoais** em regras, evidências, logs ou capturas.
 
@@ -136,6 +145,12 @@ decisão; com `--aplicar` e `regras/` limpo no git, grava o que passou em
 `regras/base.toml` (e em `regras/settings.toml`, se a setting for nova), com
 a evidência.
 
+O `decidir` também imprime, logo abaixo da decisão de cada candidato, a linha
+`sem piora: sim`, `sem piora: não (…)` ou `sem piora: indeterminado (…)`, pela
+regra de piora do critério e sem rodada de confirmação, e guarda o veredito em
+`decisoes-conjuntas.json`. Ele não muda a decisão nem o que o `--aplicar`
+grava, e o `indeterminado` aparece quando faltam sessões ou APIs medidas.
+
 VBS, HVCI, mitigações de CPU e HAGS só valem depois de reiniciar o PC. Num
 terminal de administrador, com a conta que entra no Windows:
 
@@ -148,6 +163,16 @@ cargo run --release -p nvt-medir -- reinicio confirmar <campanha> --sozinho  # o
 O `confirmar` recebe o nome da pasta da campanha em `local\medicao\reinicio\` e
 repete a comparação dela em boots novos (o critério está em
 [`candidatos-drs.md`](regras/candidatos-drs.md#com-reinício)).
+
+O `plano` mostra, de cada candidato, o que impede a medição neste PC (`FORA:`,
+inclusive o que a trava de anticheat bloqueia) e o que a trava só avisa
+(`AVISO:`). Ela bloqueia só a proteção que uma fonte oficial diz ser exigida
+por um anticheat instalado, e também bloqueia, se a varredura falhar, todo
+candidato que desliga proteção. O `iniciar` e o `confirmar` repetem os avisos
+antes de gravar qualquer coisa (com `--sozinho`, antes da contagem de 30 s do
+primeiro reinício). No fim, o relatório da campanha traz `sem piora: sim`,
+`não (…)` ou `indeterminado (…)` de cada candidato, e o `campanha.json` guarda
+o veredito.
 
 Antes, pause o Windows Update, salve tudo e feche os programas; até o fim,
 não mexa no repositório.

@@ -55,7 +55,7 @@ Todas acessadas em 04/12/2026, fora as com data própria. Nenhum valor do regist
 | [M16] | Microsoft Learn, `PRIORITY_HINT` | https://learn.microsoft.com/en-us/windows/win32/api/winbase/ne-winbase-priority_hint |
 | [M17] | Microsoft Support, KB4073119, mitigações de execução especulativa (acesso em 12/12/2026) | https://support.microsoft.com/help/4073119 |
 | [M18] | Riot Games, requisitos de segurança do Vanguard (acesso em 12/12/2026) | https://support.riotgames.com/en-us/riot/performance/vanguard-security-requirements |
-| [M19] | Microsoft Support, Options to optimize gaming performance in Windows 11 (06/10/2022 segundo [C3]). **Não pôde ser aberta** em 15/12/2026: a URL responde 301 para a página inicial do suporte; as frases vêm da imprensa e não estão conferidas ([retriagem](#a-fonte-da-microsoft-sobre-integridade-de-memória-e-vmp)) | https://support.microsoft.com/en-us/windows/options-to-optimize-gaming-performance-in-windows-11-a255f612-2949-4373-a566-ff6f3f474613 |
+| [M19] | Microsoft Support, Options to optimize gaming performance in Windows 11 (06/10/2022 segundo [C3]). **Retirado:** em 15/12/2026 a URL responde 301 para a página inicial do suporte; frases só pela imprensa ([C3]–[C5]). Não conta como fonte oficial a favor ([retriagem](#a-fonte-da-microsoft-sobre-integridade-de-memória-e-vmp)) | https://support.microsoft.com/en-us/windows/options-to-optimize-gaming-performance-in-windows-11-a255f612-2949-4373-a566-ff6f3f474613 |
 | [M20] | Microsoft Learn, `SetPriorityClass` (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setpriorityclass |
 | [M21] | Microsoft Learn, Scheduling Priorities (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/procthread/scheduling-priorities |
 | [M22] | Windows IT Pro Blog (Microsoft), Expanding memory integrity protection across Windows devices (01/09/2026; acesso em 15/12/2026) | https://techcommunity.microsoft.com/blog/windows-itpro-blog/expanding-memory-integrity-protection-across-windows-devices/4551984 |
@@ -241,8 +241,9 @@ retriadas abaixo.
 endereço `prod.support.services.microsoft.com/…` que o [C5] linka respondem
 HTTP 301 para a página inicial do suporte (`/en-us`). Um GUID inexistente
 responde 404 e outro artigo do mesmo suporte ([M6]) abre, então o servidor
-conhece o artigo e não o entrega: não dá para saber se foi retirado ou movido.
-Uma leitura por agente de páginas só trouxe o menu do site. A API do Wayback
+conhece o artigo e não o entrega: só por isso não dá para saber se foi
+retirado ou movido, e o dono o trata como retirado (decisão abaixo). Uma
+leitura por agente de páginas só trouxe o menu do site. A API do Wayback
 Machine informa uma cópia de 17/10/2025, mas a rede deste ambiente bloqueou o
 acesso e o bloqueio não foi contornado. Sem a página, não há data do artigo (o
 [C3], de 06/10/2022, diz que o documento saiu naquele dia) e nada abaixo está
@@ -257,13 +258,15 @@ conferido nela. O que segue é o que as três matérias reproduzem:
 | (d) Mitigações de CPU | Nenhuma das três matérias menciona mitigações de CPU, Spectre ou Meltdown. |
 | (e) Ressalva de segurança | "Gamers who want to prioritize performance have the option to turn off these features while gaming and turn them back on when finished playing. However, if turned off, the device may be vulnerable to threats." ([C4], [C3]). Em português: quem quer priorizar o desempenho pode desligar esses recursos enquanto joga e religá-los ao terminar, mas, desligados, o dispositivo pode ficar vulnerável a ameaças. O [C3] traz ainda "Our recommendation remains that for the best protection people keep features on" ("a recomendação segue sendo manter os recursos ligados para a melhor proteção"), sem separar se é do artigo ou de uma declaração de Pavan Davuluri, da Microsoft. |
 
-**O que isso vale pela régua.** Se o texto se confirmar, a primeira frase é a
-Microsoft dizendo que desligar a integridade de memória (junto com a VMP)
-pode ajudar em jogo, sem número e só "em alguns cenários". Isso cabe no
-caminho (i) para a integridade de memória (linha 33), mas não para a VBS
-inteira (linha 32) nem para as mitigações de CPU (linha 35), que o artigo, pelas
-matérias, não cita. **Falta alguém abrir [M19] num navegador (ou a cópia
-arquivada) e conferir as frases.**
+**O que isso vale pela régua: nada a favor.** Decisão do dono (15/12/2026):
+[M19] não conta como fonte oficial a favor, porque foi retirado pelo autor, é
+contrariado por [M22] (em 01/09/2026 a Microsoft anunciou que vai ligar a
+integridade de memória e a VBS por atualização, respeitando quem já desligou)
+e recomendava desligar só durante o jogo, junto com a VMP, e religar ao
+terminar, enquanto o `hvci-0` desliga só a HVCI e de forma permanente. Por
+isso o `hvci-0`, como o `vbs-0` e o `mitigacoes-cpu-0`, só entra pelo caminho
+(ii), ganho medido e confirmado. A tabela acima fica como registro do que a
+imprensa reproduz; não é preciso conferir as frases em [M19].
 
 Fontes oficiais lidas em 15/12/2026 que tocam no assunto, e por que não
 bastam:
@@ -308,11 +311,13 @@ uma; onde a régua poderia mudar algo, está dito.
 Ordem de medição desta rodada: `hvci-0`, `vbs-0`, `mitigacoes-cpu-0`. Proteções
 do Windows (VBS, HVCI, mitigações de CPU) só entrarão no app como opção
 desligada por padrão; isso é trabalho de outra fase. Os desfechos das três
-linhas não mudam: seguem a medir com reinício.
+linhas não mudam: seguem a medir com reinício. As três entram só pelo caminho
+(ii), ganho medido e confirmado, cada uma com descoberta e confirmação em boots
+novos (comandos em "Validade das medições antigas").
 
 | # | Candidato | Caminho de entrada pela régua nova | Fonte |
 |---|---|---|---|
-| 33 | `hvci-0` | **Fonte oficial + sem piora, condicionada a conferir [M19].** Se as frases se confirmarem, vale o caminho (i) e basta a medição sem piora. Sem a conferência, nenhuma fonte oficial lida diz que desligar ajuda em jogo ([M11] e [M22] não bastam), e o caminho é o (ii), ganho medido e confirmado. A fonte trata a integridade de memória e a VMP juntas; o `hvci-0` desliga só a primeira (a VMP é a linha 89, W4). | [M19] (via [C3], [C4], [C5]); [M11]; [M22] |
+| 33 | `hvci-0` | **Ganho medido e confirmado** (ii). Sem fonte oficial a favor: o dono decidiu em 15/12/2026 que [M19] não conta (retirado pelo autor, contrariado por [M22], e recomendava desligar só durante o jogo, junto com a VMP, enquanto o `hvci-0` desliga só a HVCI e de forma permanente), e [M11] e [M22] não bastam. A VMP é a linha 89 (W4). | [M19] (via [C3], [C4], [C5]; não conta); [M11]; [M22] |
 | 32 | `vbs-0` | **Ganho medido e confirmado** (ii). Sem fonte oficial a favor: [M19], pelas matérias, não cita a VBS inteira. A integridade de memória roda sobre a VBS ([M11]: "running kernel mode code integrity within the isolated virtual environment of VBS"), então o `vbs-0` desliga a HVCI junto; por isso o `hvci-0` vem antes, e um ganho do `vbs-0` só vale como da VBS se passar do que o `hvci-0` mostrar. | [M11], [M19], [M22] |
 | 35 | `mitigacoes-cpu-0` | **Ganho medido e confirmado** (ii). Sem fonte oficial a favor: [M17] só fala de impacto de desempenho em geral ao ligar mitigações, e [M19], pelas matérias, não cita mitigações. | [M17], [M19] |
 
@@ -370,15 +375,22 @@ medição é o mesmo, mas o `decidir` só compara o sha, não o efeito.
   cargo run --release -p nvt-medir -- reinicio iniciar mitigacoes-cpu-0 --sozinho
   ```
 
+  A confirmação em boots novos depende do que a descoberta mostrar. Se o
+  candidato melhorar sem piora, o próprio `iniciar` marca mais 4 boots de cada
+  lado na mesma campanha. Se o original for o melhor, a confirmação é
+  `reinicio confirmar <campanha> --sozinho`, com o nome da pasta da campanha em
+  `local\medicao\reinicio\` (como no `hags-1`; o critério está em
+  [`candidatos-drs.md`](candidatos-drs.md#com-reinício)).
+
 ### Resultado
 
 **Linhas que viram candidatas pela régua nova: nenhuma.** As linhas 21 e 22
 seguem fora (sem fonte oficial a favor e sem ganho medido), e as não
 alcançadas seguem não alcançadas. Seguem a medir com reinício, já candidatas
 desde 12/12/2026, as linhas 33 (`hvci-0`), 32 (`vbs-0`) e 35
-(`mitigacoes-cpu-0`), nessa ordem, cada uma pelo caminho da tabela acima. Em
-aberto: conferir o texto de [M19] (o que decide se a 33 entra pelo caminho i
-ou pelo ii).
+(`mitigacoes-cpu-0`), nessa ordem, as três pelo caminho (ii), ganho medido e
+confirmado. Nada em aberto sobre [M19]: o dono decidiu que ele não conta como
+fonte oficial a favor, então a 33 não depende de conferir o texto dele.
 
 ## Registro
 
@@ -472,4 +484,4 @@ ou pelo ii).
 | 86 | Economia de energia (24H2) | Configurações > Energia | outro | global | desligada na tomada | descartado: W4 (também W5) | — |
 | 87 | Taxa de atualização dinâmica (DRR) | configuração de tela | outro | global | só telas com DRR (notebook) | descartado: W7 | — |
 | 88 | Exclusões do Defender por política | HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions\Paths → `<caminho>` | DWORD, nome = caminho | por pasta | — | descartado: W4 (reduz segurança) | — |
-| 89 | Plataforma de Máquina Virtual (Virtual Machine Platform, VMP) | recurso opcional do Windows, em "Turn Windows features on or off" ([C3]) | recurso opcional | global | desligar o recurso, junto com a integridade de memória ([M19], via [C3] e [C5]); religar ao terminar de jogar | descartado: W4 (o recurso não é valor do registro nem item de REG_SZ; também W1: pode pedir reinício, [C3]). Entrou na retriagem de 15/12/2026; a fonte [M19] não foi conferida na página | [M19], [C3], [C5] |
+| 89 | Plataforma de Máquina Virtual (Virtual Machine Platform, VMP) | recurso opcional do Windows, em "Turn Windows features on or off" ([C3]) | recurso opcional | global | desligar o recurso, junto com a integridade de memória ([M19], via [C3] e [C5]); religar ao terminar de jogar | descartado: W4 (o recurso não é valor do registro nem item de REG_SZ; também W1: pode pedir reinício, [C3]). Entrou na retriagem de 15/12/2026; a fonte [M19] está retirada (frases só pela imprensa) e não conta como fonte oficial a favor | [M19], [C3], [C5] |

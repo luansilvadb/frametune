@@ -20,14 +20,31 @@ do crate `nv-tuner` e embutidas no binário.
 - Regras são dados, não código: revisáveis em PR e testáveis isoladamente.
 - A preferência do usuário (limite de FPS) manda na setting que governa.
 - Não há teto de qualidade: `impacto_visual` é informativo e toda regra
-  estável entra, qualquer que seja o impacto, leve ou forte.
+  estável entra, qualquer que seja o impacto, leve ou forte. A exceção são
+  os ajustes que reduzem a segurança do PC (VBS, HVCI e mitigações de CPU),
+  que seguem o último item desta lista.
 - Regra que gasta mais energia ou esquenta mais vale só com o jogo aberto,
   no perfil do jogo. Energia ou clock fora do jogo (perfil global ou ajuste
   do Windows sempre ativo) vai para decisão humana.
 - Toda regra tem motivo e evidência, sem dados pessoais.
-- Só regras `estavel`, com evidência medida, entram no app. Exceção:
-  `hags-ligado` entrou por decisão do dono, com uma rodada só e sem a
-  confirmação que o critério pede
+- Só regras `estavel` entram no app, por um de dois caminhos
+  ([critério](candidatos-drs.md#fonte-oficial-e-sem-piora)):
+  1. **Fonte oficial mais sem piora.** Microsoft, NVIDIA ou o fabricante do
+     hardware diz que o ajuste ajuda em jogo (desempenho, frametime ou
+     latência), e a medição no simulador dá `sem piora: sim`, sem rodada de
+     confirmação. A regra é escrita à mão em `regras/`, com a fonte e a
+     medição na `evidencia`: o `decidir --aplicar` não grava este caminho.
+  2. **Ganho medido e confirmado**, o caminho de sempre. É o único que o
+     `decidir --aplicar` grava.
+
+  Não contam como fonte oficial: documentação que só descreve o ajuste;
+  comunidade (fóruns, Blur Busters, AtlasOS, NVIDIA Profile Inspector,
+  imprensa); fonte retirada pelo próprio autor. "Não alcançado" pelo
+  simulador não é "sem piora". A régua vale para trás: a retriagem de
+  15/12/2026 não achou candidato novo
+  ([resultado](candidatos-drs.md#retriagem-pela-régua-de-15122026)).
+  Exceção: `hags-ligado` entrou por decisão do dono, com uma rodada só e sem
+  a confirmação que o critério pede
   ([resultado](candidatos-sistema.md#resultado-do-hags-1-12122026)).
 - Regra só sai com piora medida: tirá-la melhora a medição, com
   confirmação, e nenhuma API piora. Sem ganho no simulador ela fica, e o `motivo` anota
@@ -37,9 +54,22 @@ do crate `nv-tuner` e embutidas no binário.
   Desfazer tudo volta. HKLM a tarefa do logon grava; HKCU só a janela, na
   sessão do usuário. Nada que o AtlasOS já aplique.
 - Ajuste que exige reiniciar o PC só entra medido com reinício, pela mesma
-  régua ([Com reinício](candidatos-drs.md#com-reinício)). Proteção exigida por
-  um jogo instalado, ou sem fonte oficial que confirme que ele não a exige,
-  fica ligada. O app só grava o registro; quem reinicia o PC é o usuário.
+  régua ([Com reinício](candidatos-drs.md#com-reinício)). A trava de anticheat
+  do laboratório bloqueia só a proteção que uma fonte oficial diz ser
+  exigida por um anticheat instalado (hoje: Riot Vanguard, VBS e HVCI;
+  FACEIT, VBS). Nos demais, a fonte não diz, a entrada não tem fonte ou o
+  anticheat está fora da tabela: a medição só avisa. Se a varredura falhar,
+  todo candidato que desliga proteção fica bloqueado. O app só grava o
+  registro; quem reinicia o PC é o usuário.
+- Ajuste que reduz a segurança do PC (VBS, HVCI, mitigações de CPU) nunca
+  entra automático. Se algum passar na régua, entra só como opção na janela,
+  desligada por padrão, com o texto do que se perde. Um interruptor serve a
+  VBS e a HVCI; as mitigações de CPU, se passarem, têm interruptor próprio.
+  Com a opção ligada: se a proteção for religada fora do app, ele não a
+  regrava, desliga o interruptor e avisa na janela; se um jogo que exige a
+  proteção for instalado, a tarefa do logon devolve a proteção ao original
+  (vale no próximo reinício) e a janela diz qual jogo pediu. O app ainda não
+  tem essa opção: ela só será feita se algum candidato passar.
 
 ## Medição
 
@@ -63,7 +93,9 @@ do crate `nv-tuner` e embutidas no binário.
 - **Com reinício.** VBS, HVCI, mitigações de CPU e HAGS só valem depois de
   reiniciar e são medidos pelo `nvt-medir reinicio`, que conta boots no lugar
   de sessões, sem rodada limítrofe. Ele só reinicia o PC com `--sozinho` e
-  não propõe regra. A regra `hags-ligado` não entra na base do `auto`: o
+  não propõe regra. O relatório da campanha diz, de cada candidato,
+  `sem piora: sim`, `não (…)` ou `indeterminado (…)` e grava o veredito no
+  `campanha.json`. A regra `hags-ligado` não entra na base do `auto`: o
   efeito dela só viria no boot seguinte.
 - **Protocolo antigo.** As 3 sessões de 60 s de
   [`candidatos-atlas.md`](candidatos-atlas.md) valem para a captura manual em
@@ -72,7 +104,11 @@ do crate `nv-tuner` e embutidas no binário.
   `auto` gravando em `regras/`); onde ele diverge deste, vale este.
 - **Decisão.** O `auto` só mede e propõe. Só o `nvt-medir decidir … --aplicar`
   grava em `regras/`, com `regras/` limpo no git; ajuste do Windows que exige
-  chave nova na lista permitida sai dele como proposta e entra à mão.
+  chave nova na lista permitida sai dele como proposta e entra à mão. O
+  `decidir` também imprime, de cada candidato, `sem piora: sim`, `não (…)` ou
+  `indeterminado (…)` e guarda o veredito no `decisoes-conjuntas.json`, sem
+  mudar a decisão nem o que o `--aplicar` grava. A regra do caminho de fonte
+  oficial mais sem piora entra à mão.
 - **Registros.** Cada setting do driver considerada fica em
   [`varredura-inspector.md`](varredura-inspector.md) e cada ajuste do Windows
   em [`varredura-windows.md`](varredura-windows.md), com o desfecho.
