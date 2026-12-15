@@ -37,13 +37,25 @@
 //! mesmas regras, e o relatório lê as duas no sentido “original contra
 //! candidato”. A campanha da descoberta só é lida.
 //!
+//! **Sem piora.** O relatório diz, de cada candidato, `sem piora: sim`,
+//! `não (métrica e API que pioraram)` ou `indeterminado (motivo)`
+//! ([`SemPiora`]): a regra de piora de sempre (`Piora` ou `Misto`), por API,
+//! sobre os boots da descoberta e, se houve, os da confirmação. É o segundo
+//! caminho de entrada da régua (fonte oficial a favor mais medição sem
+//! piora): não pede boots a mais, não muda a decisão e não grava nada em
+//! `regras/`. Também vai para o `sem_piora` do `campanha.json`.
+//!
 //! **Gravar não é valer.** Depois do reinício, o registro e o estado efetivo
 //! ([`Efetivo`]) têm de ser exatamente os do lado: um ajuste que não pegou
 //! (trava de UEFI, política) para a campanha em vez de medir a coisa errada.
 //!
-//! **Trava de anticheat.** Nada é desligado se um jogo instalado exigir a
-//! proteção, nem sem fonte oficial que diga que ele não exige
-//! ([`Levantamento::impedimentos`]); é conferida no começo e a cada boot.
+//! **Trava de anticheat.** Uma proteção só não é desligada se um anticheat
+//! instalado a exige, segundo uma fonte oficial registrada, ou se algo não deu
+//! para conferir ([`Levantamento::impedimentos`]); é conferida no começo e a
+//! cada boot. Anticheat instalado sem essa exigência na tabela não bloqueia:
+//! vira aviso ([`Levantamento::avisos`]), no `plano` e no começo do `iniciar`
+//! e do `confirmar`, antes de qualquer gravação (e, com `--sozinho`, antes da
+//! contagem do primeiro reinício). Detalhes em `nvt-ambiente`, `trava.rs`.
 //!
 //! **Volta.** Os originais vão para o disco antes de cada gravação, com o
 //! mesmo motor do Desfazer tudo do app, e também num `voltar.reg`.
@@ -79,7 +91,10 @@ use windows_sys::Win32::System::Registry::RegFlushKey;
 use crate::ambiente::{self, interrupcao, pasta_ambiente};
 use crate::auto::{self, BLOCOS, Sorteio};
 use crate::estatistica::{ALFA_CONFIRMA, ALFA_DESCOBERTA};
-use crate::relatorio::{self, Decisao, Efeito, GANHO_MINIMO, Grupo, METRICAS, Sessao, mediana};
+use crate::relatorio::{
+    self, Decisao, Efeito, EfeitoDeEstrato, Fases, GANHO_MINIMO, Grupo, METRICAS, SemPiora, Sessao,
+    mediana,
+};
 use crate::sim::Simulador;
 use crate::{PASTA, opcao};
 
@@ -415,6 +430,11 @@ struct Campanha {
     /// Com `--sozinho`: os reinícios que o kit já pediu.
     #[serde(default)]
     sozinho: Option<sozinho::Pedidos>,
+    /// Veredito de “sem piora” de cada candidato, calculado quando todos os
+    /// boots estão medidos ([`sem_piora`]); vazio antes disso e nas
+    /// campanhas arquivadas antes de existir.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sem_piora: BTreeMap<String, SemPiora>,
 }
 
 /// Registro de um boot medido (`boot-NN/boot.json`).
@@ -552,6 +572,20 @@ fn texto_reg(valores: &[Antes]) -> String {
     t
 }
 
+/// O que a trava de anticheat avisa, sem bloquear, de cada candidato, na
+/// ordem em que foram pedidos: `<candidato>: <aviso>`.
+fn avisos_da_trava(
+    instalados: &Levantamento,
+    candidatos: &[String],
+) -> Result<Vec<String>, String> {
+    let mut v = Vec::new();
+    for nome in candidatos {
+        let c = candidato(nome)?;
+        v.extend((instalados.avisos(c.desliga).into_iter()).map(|a| format!("{}: {a}", c.nome)));
+    }
+    Ok(v)
+}
+
 /// Por que este candidato não pode ser medido neste PC; vazio = pode.
 fn recusas<S: Sistema>(
     s: &S,
@@ -629,6 +663,11 @@ fn preparar<P: Pc>(
     } else {
         pc.levantar()
     };
+    // Antes de qualquer gravação (e do reinício, com `--sozinho`), mesmo que
+    // um bloqueio recuse a campanha em seguida.
+    for a in avisos_da_trava(&instalados, candidatos)? {
+        println!("AVISO: {a}");
+    }
     let mut valores: Vec<Antes> = Vec::new();
     let mut motivos = Vec::new();
     for nome in candidatos {
@@ -658,6 +697,7 @@ fn preparar<P: Pc>(
         feitos: 0,
         etapa: Etapa::AGravar,
         sozinho,
+        sem_piora: BTreeMap::new(),
     };
     let reg = c.pasta(raiz).join("voltar.reg");
     gravar_bytes(&reg, texto_reg(&c.valores).as_bytes())?;
@@ -750,7 +790,12 @@ fn com_saida<P: Pc>(pc: &P, raiz: &Path, erro: &str) -> String {
 /// volta ao original.
 fn seguir<P: Pc>(pc: &mut P, raiz: &Path, mut c: Campanha) -> Result<Andamento, String> {
     let Some(lado) = c.passo().map(|p| p.lado.clone()) else {
-        let t = texto(&c, &medidos(raiz, &c)?)?;
+        let m = medidos(raiz, &c)?;
+        // Guardado na campanha arquivada, junto do relatório.
+        c.sem_piora = (c.candidatos.iter())
+            .map(|nome| (nome.clone(), sem_piora(&m, nome)))
+            .collect();
+        let t = texto(&c, &m)?;
         let destino = c.pasta(raiz).join("relatorio.txt");
         std::fs::write(&destino, &t).map_err(|e| format!("{}: {e}", destino.display()))?;
         println!("{t}");
@@ -1162,7 +1207,52 @@ fn pior(e: &Efeito) -> bool {
     matches!(e, Efeito::Piora(_) | Efeito::Misto(_))
 }
 
-/// Relatório de um candidato: a decisão e as comparações por API e fase.
+/// As fases medidas do `par` numa API, para dizer o que piorou.
+fn fases<'a>(m: &'a Medidos, par: (&str, &str), api: &Api) -> Fases<'a> {
+    let confirmacao = m.par(Fase::Confirmacao, par, api);
+    Fases {
+        descoberta: m.par(Fase::Descoberta, par, api),
+        confirmacao: (!confirmacao.1.is_empty()).then_some(confirmacao),
+        rodada: None,
+        rodada_confirmacao: None,
+    }
+}
+
+/// Veredito de “sem piora” de um candidato contra a base: a regra de piora de
+/// sempre ([`pior`]: `Piora` ou `Misto`), API por API, sobre os boots da
+/// descoberta e, se houve, os da confirmação. A piora de qualquer fase conta,
+/// tenha a outra repetido ou não. Não pede confirmação: o candidato que
+/// ninguém confirmou vale pela descoberta. Boots a menos que o mínimo, em
+/// qualquer API, deixam o veredito indeterminado. Não muda a decisão.
+fn sem_piora(m: &Medidos, nome: &str) -> SemPiora {
+    let par = (BASE, nome);
+    let estratos: Vec<EfeitoDeEstrato> = apis()
+        .iter()
+        .map(|api| {
+            let [descoberta, confirmacao] = FASES.map(|f| m.efeito(f, par, api));
+            let descoberta = descoberta.unwrap_or(Efeito::Insuficiente);
+            let efeito = [Some(descoberta), confirmacao]
+                .into_iter()
+                .flatten()
+                .find(pior)
+                .unwrap_or(descoberta);
+            let pioras = if pior(&efeito) {
+                relatorio::pioras(&fases(m, par, api), &api.fora)
+            } else {
+                Vec::new()
+            };
+            EfeitoDeEstrato {
+                estrato: api.nome.to_owned(),
+                efeito,
+                pioras,
+            }
+        })
+        .collect();
+    relatorio::sem_piora(&estratos, &[], "boots")
+}
+
+/// Relatório de um candidato: a decisão, o veredito de “sem piora” e as
+/// comparações por API e fase.
 fn texto_candidato(m: &Medidos, nome: &str) -> String {
     let mut efeitos = Vec::new();
     let mut t = String::new();
@@ -1187,7 +1277,7 @@ fn texto_candidato(m: &Medidos, nome: &str) -> String {
         }
     }
     let decisao = relatorio::texto_decisao(relatorio::decisao(&efeitos), None);
-    format!("\n{nome}: {decisao}\n{t}")
+    format!("\n{nome}: {decisao}\n {}\n{t}", sem_piora(m, nome).linha())
 }
 
 /// O que os boots novos dizem, numa API, do que a descoberta mostrou: o texto
@@ -1249,10 +1339,13 @@ fn texto_confirmacao(c: &Campanha, m: &Medidos, nome: &str) -> Result<String, St
         .filter(|(a, b)| a != b)
         .unzip();
     let decisao = relatorio::texto_decisao(relatorio::decisao(&efeitos), None);
+    // O veredito é do candidato contra o original, ao contrário das linhas
+    // da confirmação, que leem o original contra o candidato.
     Ok(format!(
-        "\n{} contra {} (o original contra o {nome}): {decisao}\n{t}",
+        "\n{} contra {} (o original contra o {nome}): {decisao}\n {} — o {nome} contra o original\n{t}",
         de.join(" · "),
-        para.join(" · ")
+        para.join(" · "),
+        sem_piora(m, nome).linha()
     ))
 }
 
@@ -1512,6 +1605,9 @@ fn plano(pedidos: &[String]) -> Result<(), String> {
         }
         for m in motivos {
             println!("  FORA: {m}");
+        }
+        for a in instalados.avisos(c.desliga) {
+            println!("  AVISO: {a}");
         }
     }
     if livres > 0 {

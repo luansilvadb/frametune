@@ -483,3 +483,15 @@ tratadas como as documentadas.
 - **Pendente:** o lote r2 (valores da retriagem do `Reference.xml`) e o DX11
   do lote 6 (sessões insuficientes) não foram medidos neste ciclo; veja
   [Estado da convergência](varredura-inspector.md#estado-da-convergência).
+
+## Retriagem pela régua de 15/12/2026
+
+Decisão do dono (15/12/2026): uma regra também entra com fonte oficial (NVIDIA, Microsoft ou fabricante do hardware) que diga que o ajuste ajuda em jogo, mais medição no simulador sem piora; documentação que só descreve a setting e fonte de comunidade não contam, e "não alcançado" não é "sem piora". Os candidatos desta página e os dos lotes da varredura foram retriados: 66 candidatos de driver, dos quais 24 com SemEfeito e medida suficiente. **Nenhum vira candidato**: 22 não têm fonte oficial a favor, e os 2 que têm texto oficial (Threaded optimization e Negative LOD bias) só têm descrição, ou fonte do OpenGL no Linux. O detalhe, as fontes e as contagens estão em [Retriagem pela régua de 15/12/2026](varredura-inspector.md#retriagem-pela-régua-de-15122026).
+
+- **`threaded-optimization-on`, `threaded-optimization-off`, `lod-bias-clamp` e `ansel-off`:** sem efeito, sem fonte oficial a favor. Os três primeiros foram remedidos em 04/12 (lotes 1 e 5) e valem esses resultados; a medição do `ansel-off` é de 02/12 e o `decidir` a recusa (sem as regras no `meta.json`).
+- **`vulkan-present-dxgi`, `af-otimizacoes-on`, `low-latency-on`, `platform-boost-jogo`:** com piora, fora. O `af-otimizacoes-on` tem texto oficial de ganho, mas a piora (medida em 02/12) e a regra `baseline-filtragem-pela-aplicacao` o mantêm fora.
+- **`shader-cache-ilimitado`:** o simulador não alcança o mecanismo, e o texto oficial não diz que Ilimitado ajuda.
+- **`energia-global`:** barrado pelo princípio de energia fora do jogo.
+- **`vsync_tear_control`, `gsync_app_mode` e Resizable BAR:** seguem inalcançáveis.
+- **Rejulgamentos:** não mudam; a régua é de entrada, e a regra só sai com piora medida.
+- **Medição antiga:** as execuções de 04/12 não se juntam com medição de hoje, porque o sha de `base.toml` e `settings.toml` mudou em 12/12 (regra `hags-ligado`); qualquer candidato que entrar precisa ser medido de novo.

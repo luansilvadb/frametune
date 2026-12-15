@@ -9,6 +9,12 @@
 //!   `[[sistema]]` no catálogo (`PROMOVER-WINDOWS`) nunca são gravados.
 //! - **Evidência** (M6): cita cada execução (id, simulador, APIs contadas,
 //!   GPU, driver, cena, Hz e sha das regras) e os ganhos medidos.
+//! - **Sem piora**: o `decidir` acrescenta, a cada candidato, a linha
+//!   `sem piora: sim | não (métrica e API) | indeterminado (motivo)`
+//!   ([`relatorio::SemPiora`]), pela regra de piora de sempre e sem rodada de
+//!   confirmação, e a grava em `decisoes-conjuntas.json` (campo `sem_piora`).
+//!   Não muda a decisão nem o que o `--aplicar` grava em `regras/`: a regra
+//!   que entra por fonte oficial mais medição sem piora é escrita à mão.
 //! - **Rodada limítrofe** (M18, PRD §6.6): o `decidir` lê a rodada de cada
 //!   estrato das subpastas `limitrofe/` e `limitrofe-confirmacao/` da mesma
 //!   execução declarada para aquela API (rodada sem a descoberta → recusa).
@@ -27,7 +33,7 @@ use serde_json::{Value, json};
 use crate::auto::{self, Decidido};
 use crate::candidatos::{self, AjusteWindows, ModeloRegra, ModeloSetting};
 use crate::estatistica::{ALFA_CONFIRMA, ALFA_DESCOBERTA};
-use crate::relatorio::{self, Decisao, Efeito};
+use crate::relatorio::{self, Decisao, Efeito, EfeitoDeEstrato, SemPiora};
 use crate::sim::Simulador;
 
 /// Executáveis de nome genérico na base de jogos (`regras/jogos.toml`):
@@ -674,6 +680,94 @@ pub fn juntar(entradas: &[(Declarada, Efeitos)]) -> BTreeMap<String, Conjunta> {
         .collect()
 }
 
+/// O que piorou, por fase, num estrato (`<cenário>/<api>`) de uma execução
+/// declarada; vazio se a execução ou o estrato não estão lá.
+fn pioras_declaradas(
+    execs: &[Declarada],
+    execucao: &str,
+    estrato: &str,
+    candidato: &str,
+) -> Result<Vec<String>, String> {
+    let Some(d) = execs.iter().find(|d| d.id == execucao) else {
+        return Ok(Vec::new());
+    };
+    let mascara = relatorio::mascara_do_meta(&d.meta);
+    for (cenario, api, pasta) in relatorio::pastas_estratos(&d.pasta) {
+        if format!("{cenario}/{api}") == estrato {
+            let fora = relatorio::fora_na_api(&mascara, &api);
+            return relatorio::pioras_do_estrato(&pasta, candidato, &fora);
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// Veredito de “sem piora” de cada candidato da decisão conjunta
+/// ([`relatorio::sem_piora`]): a regra de piora de sempre sobre o efeito de
+/// cada estrato declarado, com a métrica que piorou lida das sessões da
+/// execução, e as APIs que faltam como lacuna. Só lê; não muda a decisão nem
+/// o que o `--aplicar` grava em `regras/`.
+pub fn vereditos_sem_piora(
+    execs: &[Declarada],
+    conjuntas: &BTreeMap<String, Conjunta>,
+) -> Result<BTreeMap<String, SemPiora>, String> {
+    let mut v = BTreeMap::new();
+    for (candidato, c) in conjuntas {
+        let mut estratos = Vec::new();
+        for (execucao, estrato, efeito) in &c.efeitos {
+            let pioras = if matches!(efeito, Efeito::Piora(_) | Efeito::Misto(_)) {
+                pioras_declaradas(execs, execucao, estrato, candidato)?
+            } else {
+                Vec::new()
+            };
+            estratos.push(EfeitoDeEstrato {
+                estrato: format!("{execucao}/{estrato}"),
+                efeito: *efeito,
+                pioras,
+            });
+        }
+        let sem_piora = relatorio::sem_piora(&estratos, &c.faltam, "sessões");
+        v.insert(candidato.clone(), sem_piora);
+    }
+    Ok(v)
+}
+
+/// As linhas de cada candidato no `decidir`: os efeitos por estrato, a
+/// decisão e, em seguida, o veredito de “sem piora”.
+fn texto_decisoes(
+    conjuntas: &BTreeMap<String, Conjunta>,
+    sem_piora: &BTreeMap<String, SemPiora>,
+) -> String {
+    let mut t = String::new();
+    for (c, j) in conjuntas {
+        let lista: Vec<String> = j
+            .efeitos
+            .iter()
+            .map(|(x, s, e)| format!("{x}/{s}: {e}"))
+            .collect();
+        let falta = if j.faltam.is_empty() {
+            String::new()
+        } else {
+            format!(" (falta {})", j.faltam.join(", "))
+        };
+        let pela = if relatorio::rodada(j.decisao, &so_efeitos(j)).is_some() {
+            " (entrou pela rodada limítrofe)"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            t,
+            "{c:<30} {}\n{:<30} → {}{falta}{pela}",
+            lista.join(" · "),
+            "",
+            relatorio::texto_decisao(j.decisao, candidatos::rejulga(c))
+        );
+        if let Some(v) = sem_piora.get(c) {
+            let _ = writeln!(t, "{:<30}   {}", "", v.linha());
+        }
+    }
+    t
+}
+
 /// Executáveis da base de jogos (`regras/jogos.toml`).
 fn exes_da_base(jogos: &str) -> Vec<String> {
     let Ok(v) = toml::from_str::<toml::Value>(jogos) else {
@@ -1198,6 +1292,7 @@ pub fn decidir(args: &[String]) -> Result<(), String> {
 
     let (entradas, avaliacoes) = ler_execucoes(&execs)?;
     let conjuntas = juntar(&entradas);
+    let sem_piora = vereditos_sem_piora(&execs, &conjuntas)?;
     let mut ganhos_por: BTreeMap<String, Ganhos> = BTreeMap::new();
     for (c, j) in &conjuntas {
         if j.decisao == Decisao::Promover {
@@ -1219,30 +1314,7 @@ pub fn decidir(args: &[String]) -> Result<(), String> {
     let plano = planejar(&conjuntas, &execs, &ganhos_por, &catalogo, &jogos, &id);
 
     let mut t = cabecalho;
-    for (c, j) in &conjuntas {
-        let lista: Vec<String> = j
-            .efeitos
-            .iter()
-            .map(|(x, s, e)| format!("{x}/{s}: {e}"))
-            .collect();
-        let falta = if j.faltam.is_empty() {
-            String::new()
-        } else {
-            format!(" (falta {})", j.faltam.join(", "))
-        };
-        let pela = if relatorio::rodada(j.decisao, &so_efeitos(j)).is_some() {
-            " (entrou pela rodada limítrofe)"
-        } else {
-            ""
-        };
-        let _ = writeln!(
-            t,
-            "{c:<30} {}\n{:<30} → {}{falta}{pela}",
-            lista.join(" · "),
-            "",
-            relatorio::texto_decisao(j.decisao, candidatos::rejulga(c))
-        );
-    }
+    t.push_str(&texto_decisoes(&conjuntas, &sem_piora));
     t.push('\n');
     t.push_str(&relatorio::texto_tendencias(&tendencias_declaradas(
         &execs,
@@ -1343,15 +1415,19 @@ pub fn decidir(args: &[String]) -> Result<(), String> {
     let cenas: Vec<String> = execs.iter().map(|d| d.texto("cena").to_owned()).collect();
     let mut conj = auto::ler_decisoes(auto::DECISOES_CONJUNTAS);
     for (c, j) in &conjuntas {
+        let decidido = Decidido::novo(
+            j.decisao,
+            &so_efeitos(j),
+            format!("decidir {id}"),
+            String::new(),
+            cenas.clone(),
+        );
         conj.insert(
             c.clone(),
-            Decidido::novo(
-                j.decisao,
-                &so_efeitos(j),
-                format!("decidir {id}"),
-                String::new(),
-                cenas.clone(),
-            ),
+            match sem_piora.get(c) {
+                Some(v) => decidido.com_sem_piora(v.clone()),
+                None => decidido,
+            },
         );
     }
     auto::gravar_decisoes(auto::DECISOES_CONJUNTAS, &conj)?;
@@ -2085,6 +2161,109 @@ id = \"c\"
         let _ = std::fs::remove_dir_all(&r);
         assert!(feitas.is_empty());
         assert_eq!((s.as_str(), b.as_str()), (SETTINGS_REAL, BASE_REAL));
+    }
+
+    #[test]
+    fn decidir_diz_se_houve_piora_sem_mudar_a_decisao() {
+        use relatorio::gravar_fts;
+        let raiz = pasta_de_teste("decidir-sem-piora");
+        let pasta = raiz.join("e1");
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join("meta.json"), meta_bevy().to_string()).unwrap();
+        let d = Declarada {
+            id: "e1".into(),
+            pasta: pasta.clone(),
+            meta: meta_bevy(),
+            apis: vec!["dx12".into()],
+        };
+        let dx12 = pasta.join("livre/dx12");
+        gravar_fts(&dx12, "base", 4096, 4);
+        // 5 % mais lento, igual à base, 5 % mais rápido e só 3 sessões.
+        gravar_fts(&dx12, "pior", 4300, 4);
+        gravar_fts(&dx12, "igual", 4096, 4);
+        gravar_fts(&dx12, "melhor", 3900, 4);
+        gravar_fts(&dx12, "curto", 4300, 3);
+        let (entradas, _) = ler_execucoes(std::slice::from_ref(&d)).unwrap();
+        let conj = juntar(&entradas);
+        let v = vereditos_sem_piora(std::slice::from_ref(&d), &conj).unwrap();
+        // Uma API que ninguém mediu fica como lacuna.
+        let mut faltando = conj["igual"].clone();
+        faltando.faltam = vec!["dx11".into()];
+        let faltando = BTreeMap::from([("igual".to_owned(), faltando)]);
+        let v_faltando = vereditos_sem_piora(std::slice::from_ref(&d), &faltando).unwrap();
+        let _ = std::fs::remove_dir_all(&raiz);
+
+        // A decisão é a de sempre.
+        assert_eq!(conj["pior"].decisao, Decisao::Descartar);
+        assert_eq!(conj["igual"].decisao, Decisao::SemEfeito);
+        assert_eq!(conj["melhor"].decisao, Decisao::Insuficiente);
+        assert_eq!(conj["curto"].decisao, Decisao::Insuficiente);
+        // O veredito: a métrica e a API que pioraram, sem confirmação pedida.
+        let SemPiora::Nao(pioras) = &v["pior"] else {
+            panic!("{:?}", v["pior"]);
+        };
+        assert_eq!(pioras.len(), 1, "{pioras:?}");
+        assert!(
+            pioras[0].starts_with("e1/livre/dx12: frametime p99 +4.")
+                && pioras[0].contains("1% low -"),
+            "{pioras:?}"
+        );
+        assert_eq!(v["igual"], SemPiora::Sim);
+        assert_eq!(v["melhor"], SemPiora::Sim);
+        assert_eq!(
+            v["curto"].linha(),
+            "sem piora: indeterminado (e1/livre/dx12: sessões insuficientes (4 de cada lado, no mínimo))"
+        );
+        assert_eq!(
+            v_faltando["igual"],
+            SemPiora::Indeterminado(vec!["falta medir dx11".into()])
+        );
+        // No texto do `decidir`, a linha vem logo depois da decisão.
+        let t = texto_decisoes(&conj, &v);
+        let linhas: Vec<&str> = t.lines().collect();
+        let depois = |decisao: &str| {
+            let i = linhas.iter().position(|l| l.ends_with(decisao)).unwrap();
+            linhas[i + 1].trim_start()
+        };
+        assert!(
+            depois("→ fora: piora").starts_with("sem piora: não (e1/livre/dx12: frametime p99 +4."),
+            "{t}"
+        );
+        assert_eq!(depois("→ fora: sem ganho medido"), "sem piora: sim");
+        // Sem veredito (nunca no `decidir`), o texto é o de antes.
+        assert!(!texto_decisoes(&conj, &BTreeMap::new()).contains("sem piora"));
+    }
+
+    #[test]
+    fn decisao_guarda_o_veredito_e_le_arquivo_antigo() {
+        // `decisoes-conjuntas.json` de antes do veredito.
+        let antigo = r#"{"decisao":"Promover","execucao":"decidir x","cena":"","cenas":["c"],"rodada":"limitrofe"}"#;
+        let lido: Decidido = serde_json::from_str(antigo).unwrap();
+        assert_eq!(lido.sem_piora, None);
+        assert_eq!(lido.decisao, Decisao::Promover);
+        let novo = |e: &[Efeito]| {
+            Decidido::novo(Decisao::SemEfeito, e, "x".into(), "c".into(), Vec::new())
+        };
+        // Sem veredito, o campo nem aparece.
+        let sem = serde_json::to_value(novo(&[])).unwrap();
+        assert!(sem.get("sem_piora").is_none());
+        // Com ele, o campo vai e volta, nas três formas.
+        for (v, json) in [
+            (SemPiora::Sim, json!("sim")),
+            (
+                SemPiora::Nao(vec!["dx11: oscilação +1.86%".into()]),
+                json!({"nao": ["dx11: oscilação +1.86%"]}),
+            ),
+            (
+                SemPiora::Indeterminado(vec!["falta medir dx11".into()]),
+                json!({"indeterminado": ["falta medir dx11"]}),
+            ),
+        ] {
+            let d = novo(&[]).com_sem_piora(v);
+            let valor = serde_json::to_value(&d).unwrap();
+            assert_eq!(valor["sem_piora"], json);
+            assert_eq!(serde_json::from_value::<Decidido>(valor).unwrap(), d);
+        }
     }
 
     #[test]

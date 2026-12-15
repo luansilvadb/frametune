@@ -36,6 +36,15 @@ medição, lida ao contrário, saiu a regra `hags-ligado`, por decisão do dono.
 | `mitigacoes-cpu-0` | mitigações de Spectre v2 e Meltdown desligadas (`FeatureSettingsOverride` e `FeatureSettingsOverrideMask` = 3) |
 | `hags-1`, `hags-2` | HAGS desligado ou ligado (`HwSchMode` = 1 ou 2); mede-se o contrário do estado do PC |
 
+**Caminho para entrar (régua de 15/12/2026).** Ordem de medição desta
+rodada. Proteções do Windows só entram no app como opção desligada por padrão.
+
+| Ordem | Candidato | Caminho | Fonte |
+|---|---|---|---|
+| 1 | `hvci-0` | fonte oficial + sem piora, condicionada a conferir o artigo da Microsoft ([M19], que não pôde ser aberta em 15/12/2026); sem a conferência, ganho medido e confirmado | [retriagem](varredura-windows.md#retriagem-pela-régua-de-15122026), linha 33 |
+| 2 | `vbs-0` | ganho medido e confirmado (sem fonte oficial a favor) | [retriagem](varredura-windows.md#retriagem-pela-régua-de-15122026), linha 32 |
+| 3 | `mitigacoes-cpu-0` | ganho medido e confirmado (sem fonte oficial a favor) | [retriagem](varredura-windows.md#retriagem-pela-régua-de-15122026), linha 35 |
+
 Desligar proteção depende da trava de anticheat, e trava de UEFI impede a
 troca. Com a VBS desligada, o que usa o hipervisor (Hyper-V, WSL, Sandbox)
 precisa ser conferido: o `reinicio plano` lista o que está ligado no PC.
