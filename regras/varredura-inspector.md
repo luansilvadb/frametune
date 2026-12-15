@@ -149,6 +149,131 @@ Ordem do §7.E (E1); o descarte cita o filtro, e a referência começa com `mec�
 - **Mescla ao regerar**: linhas com desfecho `triagem: …` ou referência `mecânico: …` são recalculadas; qualquer outro desfecho (escrito na triagem ou na medição) é preservado com a referência, por ID. No fim da fase E nenhuma linha fica em `triagem:` nem `pendente`.
 - **Revisão das F1 pela política de fonte** (E1, 2026-12-04): toda linha `descartada: F1` foi revista com a regra nova. As que passaram a ter valor nomeado citável no `Reference.xml` saíram do F1 mecânico e passaram de novo por F2–F13, com a referência `E1 (revisão da fonte): …` (29: descartada: F12 7; descartada: F4 4; descartada: F5 5; descartada: F6 7; descartada: F9 4; pendente (lote r) 2); as que seguem sem valor nomeado ficam `descartada: F1` (40, com o motivo na referência).
 
+## Retriagem pela régua de 15/12/2026
+
+Régua nova do dono (15/12/2026): uma regra entra no app (i) com fonte oficial (NVIDIA, Microsoft ou fabricante do hardware) que diga que o ajuste ajuda em jogo (desempenho, frametime ou latência) mais medição no simulador sem piora pela regra de piora do projeto (piora de 1 % ou mais com p ≤ 1/20, em 4 sessões ou mais por lado), ou (ii) com ganho medido e confirmado, como antes. Documentação que só descreve a setting (nome e valores no `NvApiDriverSettings.h` ou no Inspector) e fonte de comunidade (fóruns, Blur Busters, AtlasOS, guias de terceiros, imprensa, o próprio Inspector) não contam a favor, e "não alcançado" pelo simulador não conta como "sem piora". Só o critério de evidência muda: os outros princípios de [`regras/README.md`](README.md#princípios) continuam valendo, e o candidato que eles barram continua fora.
+
+A régua vale para trás: esta seção retria todo candidato de driver (par ID e valor) com desfecho registrado neste arquivo, em [`candidatos-drs.md`](candidatos-drs.md) (candidatos, rejulgamentos e fase D) e em [`candidatos-atlas.md`](candidatos-atlas.md). Regra ativa não é retriada: a régua muda a entrada, e a saída segue "regra só sai com piora medida". Nada foi medido nem gravado no driver ou no registro: só se leram os registros, o `meta.json` das execuções de `local/medicao/execucoes/` (fora do git), o código do `nvt-medir` e as fontes da NVIDIA abaixo.
+
+### Contagens por grupo
+
+| Grupo | Candidatos | Destino |
+|---|---|---|
+| 1. SemEfeito com medida suficiente em todas as APIs em que age (corte em 2 contra 2 conta: nem melhora nem piora podiam mais aparecer) | 24 | retriados na tabela abaixo |
+| 2. SemEfeito, mas com uma API sem sessões suficientes | 11 | à parte |
+| 3. Com piora (Descartar) | 10 | fora |
+| 4. Consultar | 1 | fora |
+| 5. Inalcançados ou não alcançados pelo simulador | 5 | fora |
+| 6. Barrados pelo princípio de energia ou clock fora do jogo | 2 | fora |
+| 7. Pendentes (lotes r e r2, sem decisão) | 13 | fora |
+| **Total** | **66** | |
+
+Os 43 candidatos dos lotes 1 a 8 se distribuem assim: 23 no grupo 1, 11 no 2, 7 no 3 (6 Descartar e o `drs-20d690f8-1`, recusado pela trava), 1 no 4 e 1 no 5 (`drs-00a89790-100`). Os outros 23 vêm das demais seções: `ansel-off` (grupo 1), `platform-boost-jogo`, `af-otimizacoes-on` e `low-latency-on` (grupo 3), 4 no grupo 5, 2 no 6 e os 13 do grupo 7. As 17 linhas "já medida" do registro não são candidatos: 16 são as settings das regras ativas e 1 é o `platform-boost-jogo`, contado no grupo 3.
+
+### Retriados (grupo 1)
+
+Coluna "Medição antiga serve?": **A** = execução de 04/12 com as regras de então, que só serve para ler; **B** = execução de 02/12 sem as regras no `meta.json`, que não serve. As duas explicações estão em [A medição antiga serve?](#a-medição-antiga-serve). As fontes O1 e O2 estão em [Fontes oficiais consultadas](#fontes-oficiais-consultadas).
+
+| # | ID e valor | Candidato no medidor | Setting | Desfecho anterior | Fonte oficial a favor | Medição antiga serve? |
+|---|---|---|---|---|---|---|
+| 1 | `0x006EA977` = `0x00080000` | `drs-006ea977-80000` | Device Thread Queue Size | lote 1: SemEfeito (DX12 cortado em 2×2) | sem fonte oficial a favor | só para ler (A) |
+| 2 | `0x00C63A79` = `0x00000002` | `drs-00c63a79-2` | Max GPU CMD Size: High Command Queue | lote 1: SemEfeito (a rodada limítrofe do Vulkan disparou e não confirmou) | sem fonte oficial a favor | só para ler (A) |
+| 3 | `0x20C1221E` = `0x00000001` | `drs-20c1221e-1` | Threaded optimization: On | lote 1: SemEfeito nas 3 APIs; em 02/12 (`threaded-optimization-on`) deu piora no DX11, atribuída à deriva da ordem fixa | não: O1 só descreve; O2 é de OpenGL no Linux | só para ler (A) |
+| 4 | `0x20C1221E` = `0x00000002` | `drs-20c1221e-2` | Threaded optimization: Off | lote 1: SemEfeito nas 3 APIs; em 02/12 também sem efeito | sem fonte oficial a favor | só para ler (A) |
+| 5 | `0x20324987` = `0x00000001` | `drs-20324987-1` | Vulkan/OpenGL Present Method - Flags: DISABLE_FULLSCREEN_OPT | lote 2: SemEfeito (Vulkan) | sem fonte oficial a favor | só para ler (A) |
+| 6 | `0x20324987` = `0x00000002` | `drs-20324987-2` | idem: DISABLE_THREAD | lote 2: SemEfeito (Vulkan) | sem fonte oficial a favor | só para ler (A) |
+| 7 | `0x20324987` = `0x00000004` | `drs-20324987-4` | idem: ENABLE_DFLIP_ALWAYS | lote 2: SemEfeito (Vulkan) | sem fonte oficial a favor | só para ler (A) |
+| 8 | `0x20D690F8` = `0x00000000` | `drs-20d690f8-0` | Vulkan/OpenGL present method: Prefer native | lote 2: SemEfeito (Vulkan) | sem fonte oficial a favor | só para ler (A) |
+| 9 | `0x001ABC0F` = `0x40000000` | `drs-001abc0f-40000000` | VA reservada ao shader heap (DX12): 1 GB | lote 4: SemEfeito (DX12) | sem fonte oficial a favor | só para ler (A) |
+| 10 | `0x001ABC0F` = `0x80000000` | `drs-001abc0f-80000000` | idem: 2 GB | lote 4: SemEfeito (DX12) | sem fonte oficial a favor | só para ler (A) |
+| 11 | `0x00313536` = `0x00000800` | `drs-00313536-800` | PS Async Shader Scheduler Flags: DISABLE_MULTI_APP_THREAD_HEURISTIC | lote 4: SemEfeito | sem fonte oficial a favor | só para ler (A) |
+| 12 | `0x00313537` = `0x00000001` | `drs-00313537-1` | Max optional shader compilation threads | lote 4: SemEfeito | sem fonte oficial a favor | só para ler (A) |
+| 13 | `0x00313537` = `0x00000004` | `drs-00313537-4` | idem | lote 4: SemEfeito | sem fonte oficial a favor | só para ler (A) |
+| 14 | `0x0092D8B9` = `0x00000002` | `drs-0092d8b9-2` | Constant Folding - GPU Pixel Shaders: ENABLED_ALWAYS | lote 4: SemEfeito | sem fonte oficial a favor | só para ler (A) |
+| 15 | `0x00D74EF6` = `0x07184358` | `drs-00d74ef6-7184358` | Offline Shader Compile: Off | lote 4: SemEfeito (Vulkan cortado em 2×2) | sem fonte oficial a favor | só para ler (A) |
+| 16 | `0x0019BB68` = `0x00000001` | `drs-0019bb68-1` | Texture filtering - Negative LOD bias: Clamp | lote 5: SemEfeito; em 02/12 (`lod-bias-clamp`) deu piora de 0,7 % no DX11, atribuída à deriva | não: O1 só descreve | só para ler (A) |
+| 17 | `0x00738E8F` = `0x00000008` | `drs-00738e8f-8` | Texture filtering - LOD Bias: +1,0 | lote 5: SemEfeito (rodada limítrofe do Vulkan não confirmou) | sem fonte oficial a favor | só para ler (A) |
+| 18 | `0x00738E8F` = `0x00000018` | `drs-00738e8f-18` | idem: +3,0 | lote 5: SemEfeito | sem fonte oficial a favor | só para ler (A) |
+| 19 | `0x000C0584` = `0x37299934` | `drs-000c0584-37299934` | 0x000C0584 (sem nome) | lote 5: SemEfeito (rodada limítrofe do Vulkan não confirmou) | sem fonte oficial a favor | só para ler (A) |
+| 20 | `0x00313536` = `0x00000400` | `drs-00313536-400` | PS Async Shader Scheduler Flags: LIMIT_OPTIMIZED_SHADER_RECOMPILE_TO_ONE_THREAD | lote 8: SemEfeito | sem fonte oficial a favor | só para ler (A) |
+| 21 | `0x000C0584` = `0x37299934` com `0x000C0585` = `0x00000018` | `drs-000c0584-000c0585` | par sem nome, como no perfil de Marvel Rivals | lote 8: SemEfeito | sem fonte oficial a favor | só para ler (A) |
+| 22 | `0x00110999` = `0x00001000` | `drs-00110999-1000` | Bytes do ring buffer por contexto imediato do D3D11 | lote 8: SemEfeito (DX11) | sem fonte oficial a favor | só para ler (A) |
+| 23 | `0x00035AED` = `0x00000001` | `drs-00035aed-1` | Modo de bind de CBV: DX12_CBV_BIND_MODE_LEGACY | lote 8: SemEfeito (DX12) | sem fonte oficial a favor | só para ler (A) |
+| 24 | `0x1035DB89` = `0x00000000` | `ansel-off` | NVIDIA Predefined Ansel Usage: desligado | 02/12 (protocolo antigo, ordem fixa): sem efeito nas 3 APIs; o registro o deixou em F5 | sem fonte oficial a favor | não (B) |
+
+"Sem fonte oficial a favor" quer dizer: procurei e não achei texto oficial que diga que o ajuste ajuda em jogo (detalhes e limites da busca em [Fontes oficiais consultadas](#fontes-oficiais-consultadas)); não prova que ela não exista. No DX12 do Bevy o grupo latência está mascarado (`MASCARA_BEVY` em `crates/nvt-medir/src/sim.rs`), então nas linhas com DX12 "sem piora" vale para estabilidade e FPS; nas linhas 9, 10 e 23, que só agem no DX12, a latência nunca foi decidida. As linhas 3 e 4 (`OGL_THREAD_CONTROL`) podem ser, como a `0x00A89790` do grupo 5, "não alcançadas": a única fonte oficial sobre o mecanismo (O2) é do driver OpenGL, e os simuladores são DX11, DX12 e Vulkan.
+
+### Fora da retriagem, por grupo
+
+- **Com piora (10).** Ficam fora: `0x0005F512` = `0x53855200` (lote 1; DX11: oscilação +69,6 %, CPU→tela média +73,2 %), `0x002ECAF2` = `0x1` (otimização trilinear, lote 5; DX11: frametime p99 +59,1 %; DX12: FPS −10,77 %), os quatro de baixa confiança do lote 7, medidos com o PC em uso (`0x0069367A` = `0x0`, `0x00DB3858` = `0x00100000`, `0x10255BB7` = `0x1` e `0x10D34DEA` = `0x8`; a piora só aparece no complemento `20261204-192118` e a execução anterior diz o contrário, então só se firma remedindo com o PC ocioso, e sem fonte oficial isso não muda nada), `platform-boost-jogo` (`0x10834FFE` = `0x1`; fase D, piora de estabilidade no Vulkan na rodada limítrofe), `vulkan-present-dxgi` (`0x20D690F8` = `0x1`; 02/12: oscilação +242 %; no lote 2 a trava recusou 8 de 8 sessões porque a apresentação vira composta e sem tearing, o que também bate no princípio de não ir contra o `sync-desligado`), `af-otimizacoes-on` (`0x0084CD70` = `0x1` e `0x00E73211` = `0x1`; 02/12: Vulkan com 1% low −18 % e FPS −2 %, DX11 com oscilação +4 %) e `low-latency-on` (`0x0005F543` = `0x1`, `0x10835000` = `0x0` e `0x007BA09E` = `0x1`; 02/12: DX11 com oscilação +8 %; além disso a regra ativa `baseline-baixa-latencia-ultra` já é o Ultra completo, mais forte).
+- **Consultar (1).** `0x10115C8D` = `0x1` (External Quiet Mode, perfil do jogo; lote 3): melhora de oscilação junto de piora, porque limita o jogo a cerca de 50 FPS (FPS −62,7 % no DX12 e entrada→tela +139 % no DX11). O líder não promoveu. Também é energia, só por jogo.
+- **Sem medida suficiente (11, à parte).** `0x00AE785C` = `0x1` (PowerThrottle no perfil do jogo; lote 3: DX12 com 3 contra 4 sessões válidas por perda de primeiro plano, DX11 cortado); os oito do lote 6 (`0x005E3DFF` = `0x0`, `0x008E7FC9` = `0x2`, `0x10255BA4` = `0x1`, `0x10828F18` = `0x1`, `0x000BC863` = `0x1`, `0x00172938` = `0x0`, `0x00481376` = `0x0` e `0x0049C741` = `0x00020020`; DX12 e Vulkan sem efeito, mas o DX11 ficou sem medida porque o `nvt-sim` perdeu o primeiro plano e a base teve 3 sessões válidas); e os dois do lote 7 que deram SemEfeito (`0x00BADBE4` = `0x40000003` e `0x10D949E1` = `0x0`; o Bevy ficou com 3 contra 4 sessões válidas no complemento, com o PC em uso). O `decidir` deu "sem ganho medido" nos três subgrupos, mas uma piora na API sem sessões não estaria vista. Fora o PowerThrottle (nome no `.h`) e o Deferred Barrier Execution (nome só no `Reference.xml`), os IDs não têm nome, o que torna improvável achar fonte oficial; não busquei fonte para estes.
+- **Inalcançados ou não alcançados (5).** `0x00A89790` = `0x00000100` (lote 4: o próprio registro, na auditoria E1, achado 8, diz que é o limiar de um filtro do driver que os simuladores não usam, e que o SemEfeito "não diz nada sobre jogos que usem esse filtro"), `vsync_tear_control` (`0x005A375C`: só age com o V-Sync ligado e a trava recusa a sessão), `gsync_app_mode` (`0x1194F158`: a tela de medição não tem VRR), Resizable BAR por perfil (a GPU de medição é Turing e não tem rBAR) e `shader-cache-ilimitado` (`0x00AC8497` = `0xFFFFFFFF`: o cache do simulador ocupa poucos MB, muito abaixo do padrão de 16 GB, então subir o teto não muda nada, como diz o F12; as medições de 02/12 não passam disso).
+- **Barrados por princípio (2).** `energia-global` (`0x1057EB71` = `0x1` no perfil global: energia fora do jogo vai para decisão humana) e o P-State 0 do guia do Atlas (`DisableDynamicPstate` e `0x50166C5E` = `0x0`: clock fora do jogo e exige reinício; FPS +2,9 % e 1% low +11,2 % no limite do ruído).
+- **Pendentes (13).** Lote r, sem `decidir`: `0x00987251` = `0x4`, `0x2` e `0x3` (Silk), `0x00F4889B` = `0x2`, `0x00C63A79` = `0x1` e `0x0005F512` = `0x89624578`. Lote r2, não medido: `0x208845AC` = `0x2`, `0x0092D8BA` = `0x2`, `0x20C0DEF0` = `0x2`, `0x00313536` = `0x1000`, `0x0049C741` = `0x8`, `0x00132A94` = `0x1` e `0x00ACFCC0` = `0x1`.
+- **Regras ativas.** As settings que `baseline-baixa-latencia-ultra`, `baseline-shader-cache`, `baseline-indicadores-desligados`, `baseline-filtragem-pela-aplicacao`, `filtragem-alto-desempenho`, `sync-desligado` e `energia-desempenho-maximo-por-jogo` gravam seguem como estão, e os rejulgamentos `sem-*` de [`candidatos-drs.md`](candidatos-drs.md#rejulgamento-das-regras-ativas-ciclo-de-0412-simulador-bevy-e-nvt-sim) testam a saída de regra, não a entrada de candidato.
+
+### Fontes oficiais consultadas
+
+Lidas em 15/12/2026. Nenhuma fonte de comunidade conta.
+
+- **O1.** NVIDIA Control Panel Help, "Manage 3D Settings (reference)": <https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-gb/mergedProjects/nv3dENG/Manage_3D_Settings_(reference).htm> (rodapé "©2005 - 2023 NVIDIA Corporation"; a página usa a grafia britânica). Frases:
+  - Threaded optimization (linha 3): "Threaded optimisation allows applications to take advantage of multiple CPUs." ("A otimização com threads permite que os aplicativos aproveitem várias CPUs.") Só descreve; não diz que ajuda.
+  - Negative LOD bias (linha 16): "Clamp prevents applications from using a negative LOD bias (the value is clamped to 0) when anisotropic filtering is used." ("Clamp impede que os aplicativos usem LOD bias negativo, limitado a 0, com filtragem anisotrópica.") Só descreve.
+  - Shader Cache Size (grupo 5; "introduced in Release 495"): "setting a size limit too small may cause the driver to remove shaders you still make use of and cause game play stutters." ("um limite pequeno demais pode fazer o driver remover shaders que ainda se usam e causar engasgos no jogo.") A mesma página recomenda "Set a size limit which is large enough to cover the set of games you normally use, but not too large that it exceeds your available hard drive disk space." ("Defina um limite grande o bastante para os jogos que você usa, mas não tão grande que passe do espaço livre em disco.") Não diz que Ilimitado ajuda; diz que o limite deve caber nos jogos.
+  - Com fonte a favor, mas fora por outro motivo: Trilinear optimisation (`0x002ECAF2`, piora medida): "Texture filtering - Trilinear optimisation improves texture filtering performance by allowing bilinear filtering on textures in parts of the scene where trilinear filtering is not necessary." ("A otimização trilinear melhora o desempenho da filtragem de textura ao permitir filtragem bilinear onde a trilinear não é necessária.") Anisotropic filter optimisation (`0x0084CD70`, piora medida em 02/12): "Texture filtering - Anisotropic filter optimisation improves performance by limiting trilinear filtering to the primary texture stage where the general appearance and colour of objects is determined." ("A otimização do filtro anisotrópico melhora o desempenho ao limitar a filtragem trilinear ao estágio de textura primário.") Anisotropic sample optimisation (`0x00E73211`) só descreve: "limits the number of anisotropic samples used based on texel size".
+  - Com fonte a favor, mas pendente: SILK Smoothness (`0x00987251`, lote r): "SILK Smoothness reduces stutter in games caused by variations in CPU or GPU workloads." ("O SILK Smoothness reduz engasgos em jogos causados por variação de carga da CPU ou da GPU.") No mesmo texto: "High: Applies additional smoothing, but may result in observable input lag." e "Ultra: Applies maximum smoothing and eliminates most stuttering and hitching in games. May result in unacceptable lag in some games." ("High: mais suavização, mas pode causar atraso de entrada perceptível." e "Ultra: suavização máxima e elimina a maior parte dos engasgos em jogos; pode causar atraso inaceitável em alguns jogos.") O `Off` é "Disabled": sem fonte a favor. Não confirmei se o NVIDIA App ou o Painel atual ainda mostram a opção.
+- **O2.** README do driver NVIDIA para Linux, "Chapter 11. Specifying OpenGL Environment Variable Settings", seção "Threaded Optimizations" (versão 580.65.06): <https://download.nvidia.com/XFree86/Linux-x86_64/580.65.06/README/openglenvvariables.html>. Frase: "These optimizations typically benefit CPU-intensive applications, but might cause a decrease of performance in applications that heavily rely on synchronous OpenGL calls such as glGet*. Because of this, they are currently disabled by default." ("Essas otimizações costumam beneficiar aplicativos que usam muito a CPU, mas podem piorar o desempenho de aplicativos que dependem de chamadas OpenGL síncronas como glGet*. Por isso estão desligadas por padrão.") É a mais próxima de uma fonte a favor, mas não vale: é do OpenGL no Linux, diz "costumam" e traz a ressalva; e os simuladores são DX11, DX12 e Vulkan, então o mecanismo que ela descreve não foi exercitado e "não alcançado" não é "sem piora". Não conferi se a versão mais nova do README diz o mesmo.
+- **O3.** NVIDIA Control Panel Quick Start Guide, DU-05479-550_v01 (janeiro de 2024): <https://us.download.nvidia.com/Windows/552.44/552.44-nvidia-control-panel-quick-start-guide.pdf>. Só uma tabela de recursos com nomes e valores (inclui Threaded optimization, Shader Cache Size e Negative LOD bias); nenhuma frase de ganho.
+- **Release notes dos drivers 526.86, 546.33, 551.52, 555.85, 560.81 e 576.80** (`us.download.nvidia.com/Windows/<versão>/<versão>-win11-win10-release-notes.pdf`; o 576.80 é `576.80-win10-win11-nsd-release-notes.pdf`): o texto extraído não cita "present method", "threaded optimization", "shader cache size", "SILK" nem "negative LOD". Não li as notas do 621.40 do PC de medição.
+- **Buscas sem resultado**, restritas a nvidia.com, nvidia.custhelp.com, developer.nvidia.com, docs.nvidia.com e us.download.nvidia.com, pelos nomes de Vulkan/OpenGL present method, Device Thread Queue Size, Max GPU CMD Size, Deferred Barrier Execution, Heap Compression Support, PS Async Shader Scheduler, Max optional shader compilation threads, Static Object Threshold, ring buffer do contexto imediato do D3D11, modo de bind de CBV, VA do shader heap, Constant Folding, Offline Shader Compile, LOD bias, Ansel e PowerThrottle: nenhuma página oficial cita a setting com alegação de ganho (a referência da NVAPI, `docs.nvidia.com/nvapi`, só dá o nome e os valores do PowerThrottle). Os IDs sem nome (`0x000C0584`, `0x000C0585` e os dos lotes 6 e 7) não têm o que buscar por nome e não foram buscados. O fórum de desenvolvedores da NVIDIA (threads 35081, 208287, 299584 e 329070) traz perguntas e respostas de usuários e de um funcionário sobre outro assunto, sem texto sobre ganho destas settings; fórum é comunidade pela régua. Não abri artigos do `nvidia.custhelp.com` além do que a busca devolveu (nenhum sobre estas settings) nem os guias do NVIDIA App.
+- **Microsoft e fabricantes de placa:** não busquei; nenhuma destas settings é do Windows nem da placa.
+
+### A medição antiga serve?
+
+O `decidir` ([`promocao.rs`](../crates/nvt-medir/src/promocao.rs)) compara as regras das execuções assim:
+
+- `validar_declaradas` recusa execução sem `regras` no `meta.json` ("medida antes do ambiente do repositório: meça de novo") e execuções declaradas juntas com `sha_settings` ou `sha_base` diferentes ("regras diferentes (sha)"), além de GPU, driver, capacidades, Hz e cena diferentes (a cena tem de ser a atual do simulador).
+- `decidir --aplicar` só grava com `regras/` limpo no git e compara o sha de cada execução com o das regras da árvore (`regras_atuais`): se mudou, recusa ("as regras da árvore mudaram depois destas execuções: meça de novo; nada aplicado").
+- O sha é o SHA-256 do texto inteiro de `settings.toml` e de `base.toml`, com fins de linha normalizados (`crates/nvt-ambiente/src/regras.rs`): qualquer mudança, até de comentário, troca o sha.
+
+O que está nas execuções (12 primeiras letras do sha): todas as dos lotes 1 a 8 e do lote r, de `20261204-153416` a `20261204-203422`, têm `sha_settings` `90cb7a6e6b48` e `sha_base` `81559a4dd95c`, que são os dos arquivos do commit `5c1a9e5`; as de hoje dão `be61088efcf5` e `7ee5646120ca`, porque o `base.toml` ganhou a regra `hags-ligado` e o `settings.toml` o `[[sistema]]` `hags` (commits `d33dbe0` e `5feef6b`, de 12/12). As execuções de 02/12 e `20261203-211038` têm `regras` nulo.
+
+- **A (linhas 1 a 23).** As execuções de 04/12 ainda se juntam entre si (mesmo sha, e a cena de cada simulador é a atual: `nvt-bevy 2 (cidade procedural, semente 1)` e `nvt-sim 3 (ciclo 6 s, 12 s úteis, QPC)`), então, pelo código, o `decidir` sem `--aplicar` ainda aceita juntá-las e reler o "sem piora" delas (não rodei). Na prática a base é a mesma: o kit congela o HAGS como desconhecido e a regra que o liga não entra na base do medidor (`crates/nvt-ambiente/src/congelado.rs`); li isso no código e não conferi rodando o `ambiente plano`. Mas **não serve para uma regra entrar**: uma execução nova (sha de hoje) não se junta com as de 04/12 ("regras diferentes (sha)") e o `--aplicar` recusa as antigas. **Para qualquer candidato que virar candidato, é preciso medir de novo.**
+- **B (linha 24).** A medição de 02/12 não tem `regras` no `meta.json`: o `decidir` a recusa e pede para medir de novo. Foi feita com a base antiga (o FrameTune instalado ligado), ordem fixa e 3 sessões de 60 s.
+
+Comandos, num terminal de administrador na raiz, com o FrameTune desligado e fechado e o PC sem uso (veja [`CONTRIBUTING.md`](../CONTRIBUTING.md#medir)); `<candidato>` é o nome da coluna "Candidato no medidor" (o `auto` aceita mais de um nome na mesma chamada) e `<execução …>` é a pasta que cada `auto` imprime:
+
+```powershell
+cargo run --release -p nvt-medir -- estado                                  # tem de dizer "nada aplicado"
+cargo run --release -p nvt-medir -- checar <candidato> --sim bevy
+cargo run --release -p nvt-medir -- auto <candidato> --sim bevy --plano
+cargo run --release -p nvt-medir -- auto <candidato> --sim bevy             # DX12 e Vulkan, onde o candidato age
+cargo run --release -p nvt-medir -- auto <candidato> --apis dx11            # DX11 (nvt-sim), onde o candidato age
+cargo run --release -p nvt-medir -- decidir <execução bevy>:dx12,vulkan <execução nvt-sim>:dx11
+```
+
+Um candidato que só age numa API declara só ela no `decidir` (por exemplo `<execução bevy>:vulkan`) e dispensa o outro simulador. O `decidir` hoje só promove com **melhora** confirmada (`Decisao::Promover`); `SemEfeito` sai como "fora (sem ganho medido)". O `--aplicar` não grava regra pelo caminho (i) da régua: quem entrar por ele entra à mão em `regras/base.toml` (e `regras/settings.toml`, se a setting for nova), com a evidência escrita, como o `hags-ligado`.
+
+**Efeito nos pendentes e no que ficou à parte.** O "Estado da convergência" acima já prevê que as execuções Bevy de 04/12 só juntam com as novas enquanto as regras não mudarem e manda refazê-las se mudarem. Elas mudaram em 12/12, então a condição se cumpriu: completar o DX11 do lote r e do lote 6 pede refazer também o Bevy, e as linhas `decidir 20261204-202043:dx12,vulkan <execução nova>:dx11` e `decidir 20261204-181056:dx12,vulkan <execução nova>:dx11` daquele bloco já não valem. Os comandos, no lugar delas:
+
+```powershell
+cargo run --release -p nvt-medir -- auto lote-r --sim bevy
+cargo run --release -p nvt-medir -- auto lote-r --apis dx11
+cargo run --release -p nvt-medir -- decidir <execução bevy>:dx12,vulkan <execução nvt-sim>:dx11
+cargo run --release -p nvt-medir -- auto lote-6 --sim bevy
+cargo run --release -p nvt-medir -- auto lote-6 --apis dx11
+cargo run --release -p nvt-medir -- decidir <execução bevy>:dx12,vulkan <execução nvt-sim>:dx11
+```
+
+### Resultado
+
+**Nenhum candidato vira candidato pela régua nova.** Dos 24 retriados, 22 ficam sem fonte oficial a favor. Em 2 (linhas 3 e 16) há texto oficial (O1 nas duas, O2 na 3), mas só descreve a setting ou é de OpenGL no Linux, que o simulador não exercita; e nenhum tem ganho medido pelo caminho (ii). Os 11 do grupo 2 não se retriam sem medida suficiente. Ficam registrados para o dono:
+
+- **Silk (lote r, pendente).** É o único com fonte oficial dizendo que ajuda em jogo (O1, `reduces stutter in games`): `0x00987251` = `0x2` (High) e `0x3` (Ultra). A medição está interrompida (sem DX11), o High já mostrou piora de estabilidade no DX12 como observação (frametime p99 +4,64 %), e a própria fonte avisa que High e Ultra podem custar latência. Só vira candidato se completar sem piora; a medição de 04/12 não se junta com o DX11 que falta (mudança de sha em 12/12).
+- **Trilinear e AF (com piora).** `0x002ECAF2` = `0x1` e `0x0084CD70` = `0x1` têm texto oficial de ganho (O1), mas a piora medida os deixa fora. A piora do `af-otimizacoes-on` vem de 02/12, medida com ordem fixa e numa execução em que o PC mudou de regime na 3ª rodada, como [`candidatos-drs.md`](candidatos-drs.md#resultado) reconhece; o 1% low −18 % no Vulkan é maior que a deriva que o arquivo descreve, então não afirmo que seja ruído. A setting só atua quando o driver controla o AF (descrição em `regras/settings.toml`) e a regra de higiene `baseline-filtragem-pela-aplicacao` deixa o AF com a aplicação: remedir só faz sentido se o dono mexer nessa política.
+- **Shader Cache Size.** O1 não diz que Ilimitado ajuda; o simulador não alcança o mecanismo; fica fora pelos dois motivos.
+
 ## Registro
 
 | ID | Nome | Fontes | No driver (prova) | Padrão | Valores citáveis (fonte) | Desfecho | Referência |

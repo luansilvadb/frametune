@@ -549,6 +549,147 @@ fn a_melhora_confirma_no_grupo_em_que_apareceu() {
     }
 }
 
+/// A linha “sem piora” de um candidato no relatório.
+fn linha_sem_piora(relatorio: &str) -> &str {
+    let mut linhas = relatorio
+        .lines()
+        .filter(|l| l.trim_start().starts_with("sem piora:"));
+    let linha = linhas.next().expect("sem a linha de sem piora");
+    assert!(linhas.next().is_none(), "mais de uma linha: {relatorio}");
+    linha
+}
+
+#[test]
+fn relatorio_diz_se_houve_piora_sem_mudar_a_decisao() {
+    // Ganho confirmado e candidato sem efeito: nenhum dos dois piorou.
+    let mut b = Bancada::nova("sem-piora-sim");
+    b.pc.frametime = sem_hags_ganha;
+    b.iniciar(&["hags-1", "mitigacoes-cpu-0"]).unwrap();
+    let r = b.ate_o_fim();
+    let promover =
+        "\nhags-1: PROMOVER: melhora confirmada e não piora em nenhuma API\n sem piora: sim\n";
+    assert!(r.contains(promover), "{r}");
+    let fora = "\nmitigacoes-cpu-0: fora: sem ganho medido\n sem piora: sim\n";
+    assert!(r.contains(fora), "{r}");
+    // Guardado na campanha arquivada, e a leitura de uma campanha de antes
+    // dele segue valendo.
+    let c: Campanha = ler_json(&b.raiz.join("c1/campanha.json")).unwrap().unwrap();
+    let esperado = [
+        ("hags-1", SemPiora::Sim),
+        ("mitigacoes-cpu-0", SemPiora::Sim),
+    ];
+    assert_eq!(c.sem_piora, esperado.map(|(n, v)| (n.to_owned(), v)).into());
+    let mut velha = serde_json::to_value(&c).unwrap();
+    velha.as_object_mut().unwrap().remove("sem_piora").unwrap();
+    let velha: Campanha = serde_json::from_value(velha).unwrap();
+    assert!(velha.sem_piora.is_empty());
+
+    // O DX11 piora 4 % e o Vulkan melhora: a decisão segue CONSULTAR, e a
+    // linha diz a métrica e a API que pioraram, só elas.
+    let mut b = Bancada::nova("sem-piora-nao");
+    b.pc.frametime = hags_ganha_no_dx11;
+    b.iniciar(&["hags-1"]).unwrap();
+    let r = b.ate_o_fim();
+    assert!(r.contains("\nhags-1: CONSULTAR"), "{r}");
+    let linha = linha_sem_piora(&r);
+    assert!(
+        linha.starts_with(" sem piora: não (dx11: frametime p99 +"),
+        "{linha}"
+    );
+    assert!(
+        linha.contains(", 1% low -3.") && linha.ends_with(')'),
+        "{linha}"
+    );
+    assert!(
+        !linha.contains("dx12") && !linha.contains("vulkan"),
+        "{linha}"
+    );
+    let c: Campanha = ler_json(&b.raiz.join("c1/campanha.json")).unwrap().unwrap();
+    assert!(matches!(&c.sem_piora["hags-1"], SemPiora::Nao(v) if v.len() == 1));
+}
+
+#[test]
+fn sem_piora_nos_boots_medidos() {
+    let api = &apis()[0];
+    // `n` boots de um lado, com a oscilação de `osc` (o resto não muda).
+    let boots = |lado: &str, osc: f64, n: u32| -> Vec<Sessao> {
+        (0..n)
+            .map(|i| Sessao {
+                rotulo: lado.into(),
+                frames: 1,
+                oscilacao: osc * (1.0 + f64::from(i) / 1e4),
+                fps_medio: 250.0,
+                low_1: 200.0,
+                ft_p99: 4.0,
+                tela_media: Some(10.0),
+                tela_p99: None,
+                entrada_tela_media: None,
+                entrada_tela_p99: None,
+                entrada_media: None,
+                entrada_p99: None,
+                inicio_ms: None,
+                modo: String::new(),
+            })
+            .collect()
+    };
+    let cand = "hags-1";
+    let medidos = |lados: &[(Fase, &str, &str, f64, u32)]| {
+        let mut m = BTreeMap::new();
+        for (fase, lado, api, osc, n) in lados {
+            let nome = apis().into_iter().find(|a| a.nome == *api).unwrap().nome;
+            m.insert((*fase, (*lado).to_owned(), nome), boots(lado, *osc, *n));
+        }
+        Medidos(m)
+    };
+    // Todas as APIs, só a descoberta, sem diferença: sem piora, e sem pedir
+    // confirmação.
+    let todas = |osc_cand: f64, n_dx11: u32| {
+        let mut v = Vec::new();
+        for a in apis() {
+            let n = if a.nome == "dx11" { n_dx11 } else { 4 };
+            v.push((Fase::Descoberta, BASE, a.nome, 10.0, 4));
+            v.push((Fase::Descoberta, cand, a.nome, osc_cand, n));
+        }
+        v
+    };
+    assert_eq!(sem_piora(&medidos(&todas(10.0, 4)), cand), SemPiora::Sim);
+    // Boots a menos que o mínimo, ou um candidato que nem foi medido numa API.
+    let mut curto = todas(10.0, 3);
+    curto.retain(|(f, l, a, ..)| !(*f == Fase::Descoberta && *l == cand && *a == "vulkan"));
+    let v = sem_piora(&medidos(&curto), cand);
+    assert_eq!(
+        v.linha(),
+        "sem piora: indeterminado (dx11: boots insuficientes (4 de cada lado, no mínimo); \
+         vulkan: boots insuficientes (4 de cada lado, no mínimo))"
+    );
+    // Piora na descoberta vale mais que o que faltou.
+    let v = sem_piora(&medidos(&todas(13.0, 3)), cand);
+    let SemPiora::Nao(pioras) = &v else {
+        panic!("{v:?}");
+    };
+    assert_eq!(pioras.len(), 2, "{v:?}");
+    assert_eq!(pioras[0], "dx12: oscilação +30.00%");
+    assert_eq!(pioras[1], "vulkan: oscilação +30.00%");
+    // A piora que só os boots da confirmação mostraram também conta, e a
+    // linha diz a fase.
+    let mut so_na_confirmacao = todas(10.0, 4);
+    so_na_confirmacao.push((Fase::Confirmacao, BASE, api.nome, 10.0, 4));
+    so_na_confirmacao.push((Fase::Confirmacao, cand, api.nome, 13.0, 4));
+    let v = sem_piora(&medidos(&so_na_confirmacao), cand);
+    assert_eq!(
+        v,
+        SemPiora::Nao(vec![format!(
+            "{}: oscilação +30.00% na confirmação",
+            api.nome
+        )])
+    );
+    // Confirmação sem piora, mesmo com melhora na descoberta: continua "sim".
+    let mut confirmada = todas(7.0, 4);
+    confirmada.push((Fase::Confirmacao, BASE, api.nome, 10.0, 4));
+    confirmada.push((Fase::Confirmacao, cand, api.nome, 7.0, 4));
+    assert_eq!(sem_piora(&medidos(&confirmada), cand), SemPiora::Sim);
+}
+
 #[test]
 fn voltar_em_qualquer_ponto_devolve_o_original() {
     let candidatos = ["vbs-0", "hvci-0", "mitigacoes-cpu-0", "hags-1"];
@@ -720,6 +861,110 @@ fn trava_de_anticheat_no_comeco_e_no_meio() {
     assert!(b.continuar().unwrap_err().contains("Riot Vanguard"));
     assert_eq!(b.pc.registro.valores, registro);
     b.voltar_e_conferir();
+}
+
+fn nomes(lados: &[&str]) -> Vec<String> {
+    lados.iter().map(|c| (*c).to_owned()).collect()
+}
+
+#[test]
+fn anticheat_sem_exigencia_na_tabela_avisa_e_deixa_medir() {
+    // Fonte que não diz (Easy Anti-Cheat), entrada sem fonte (BattlEye) e
+    // anticheat fora da tabela: nenhum bloqueia, todos avisam.
+    for anticheat in ["Easy Anti-Cheat", "BattlEye", "Anticheat fora da tabela"] {
+        for c in ["vbs-0", "hvci-0", "mitigacoes-cpu-0"] {
+            let mut b = Bancada::nova("aviso-sem-exigencia");
+            b.pc.instalar(anticheat);
+            assert_eq!(b.iniciar(&[c]).unwrap(), Andamento::Reiniciar, "{c}");
+            let a = avisos_da_trava(&b.pc.instalados, &nomes(&[c])).unwrap();
+            assert_eq!(a.len(), 1, "{anticheat}: {c}: {a:?}");
+            assert!(
+                a[0].starts_with(&format!("{c}: {anticheat} (jogo): ")),
+                "{a:?}"
+            );
+            b.voltar_e_conferir();
+        }
+    }
+    // Um anticheat que aparece no meio, sem exigência, não para a campanha.
+    let mut b = Bancada::nova("aviso-no-meio");
+    b.iniciar(&["vbs-0"]).unwrap();
+    b.ate(|c| c.passo().unwrap().lado == "vbs-0");
+    b.pc.instalar("Easy Anti-Cheat");
+    assert_eq!(b.continuar().unwrap(), Andamento::Reiniciar);
+    b.voltar_e_conferir();
+    // Os avisos seguem a ordem do pedido, um por candidato.
+    let mut b = Bancada::nova("aviso-ordem");
+    b.pc.instalar("Easy Anti-Cheat");
+    let a = avisos_da_trava(&b.pc.instalados, &nomes(&["hvci-0", "hags-1", "vbs-0"])).unwrap();
+    let a: Vec<&str> = a.iter().map(|l| l.split(':').next().unwrap()).collect();
+    assert_eq!(a, ["hvci-0", "vbs-0"]);
+    assert!(avisos_da_trava(&b.pc.instalados, &nomes(&["tudo-errado"])).is_err());
+}
+
+#[test]
+fn faceit_bloqueia_vbs_0_e_deixa_hvci_0_com_aviso() {
+    let mut b = Bancada::nova("faceit");
+    b.pc.instalar("FACEIT");
+    let e = b.iniciar(&["vbs-0"]).unwrap_err();
+    assert!(e.contains("vbs-0: FACEIT (jogo) exige VBS"), "{e}");
+    b.tudo_igual();
+    // O hvci-0 mantém a VBS: passa, com o aviso do que o FACEIT não exige.
+    assert_eq!(b.iniciar(&["hvci-0"]).unwrap(), Andamento::Reiniciar);
+    let a = avisos_da_trava(&b.pc.instalados, &nomes(&["hvci-0"])).unwrap();
+    assert_eq!(a.len(), 1, "{a:?}");
+    assert!(a[0].starts_with("hvci-0: FACEIT (jogo): não há exigência de integridade"));
+    b.voltar_e_conferir();
+    // Junto de outro candidato que passa, o que o FACEIT exige ainda recusa.
+    let e = b.iniciar(&["hvci-0", "vbs-0"]).unwrap_err();
+    assert!(e.contains("vbs-0: FACEIT (jogo) exige VBS"), "{e}");
+    assert!(!e.contains("hvci-0:"), "{e}");
+    b.tudo_igual();
+}
+
+#[test]
+fn vanguard_bloqueia_a_vbs_e_a_hvci_e_deixa_a_cpu_com_aviso() {
+    let mut b = Bancada::nova("vanguard");
+    b.pc.instalar("Riot Vanguard");
+    for c in ["vbs-0", "hvci-0"] {
+        let e = b.iniciar(&[c]).unwrap_err();
+        assert!(
+            e.contains(&format!("{c}: Riot Vanguard (jogo) exige ")),
+            "{e}"
+        );
+        b.tudo_igual();
+    }
+    assert_eq!(
+        b.iniciar(&["mitigacoes-cpu-0"]).unwrap(),
+        Andamento::Reiniciar
+    );
+    let a = avisos_da_trava(&b.pc.instalados, &nomes(&["mitigacoes-cpu-0"])).unwrap();
+    assert_eq!(a.len(), 1, "{a:?}");
+    b.voltar_e_conferir();
+}
+
+#[test]
+fn falha_da_varredura_bloqueia_todo_candidato_que_desliga_protecao() {
+    let mut b = Bancada::nova("varredura-falha");
+    b.pc.instalados.falhas.push("Steam: negado".into());
+    for c in ["vbs-0", "hvci-0", "mitigacoes-cpu-0"] {
+        let e = b.iniciar(&[c]).unwrap_err();
+        assert!(
+            e.contains(&format!(
+                "{c}: não deu para conferir os jogos instalados: Steam: negado"
+            )),
+            "{e}"
+        );
+        b.tudo_igual();
+    }
+    // Quem não desliga proteção não depende da varredura.
+    assert_eq!(b.iniciar(&["hags-1"]).unwrap(), Andamento::Reiniciar);
+    b.voltar_e_conferir();
+    // E sem anticheat nem falha, nada a bloquear nem a avisar.
+    let limpo = Levantamento::default();
+    let todos = nomes(&["vbs-0", "hvci-0", "mitigacoes-cpu-0", "hags-1", "hags-2"]);
+    assert!(avisos_da_trava(&limpo, &todos).unwrap().is_empty());
+    let b = Bancada::nova("varredura-limpa");
+    assert!(b.pc.instalados.falhas.is_empty() && b.pc.instalados.achados.is_empty());
 }
 
 #[test]

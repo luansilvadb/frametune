@@ -3,8 +3,9 @@
 O guia de pós-instalação do AtlasOS manda o usuário configurar a NVIDIA à
 mão ([drivers de GPU](https://atlasos.net/docs/essential-setup/drivers/gpu/)).
 Cada item abaixo é só um **candidato**: vira regra `estavel` em `base.toml`
-quando uma medição mostrar ganho em frametime, 1% low ou entrada→fóton.
-Estar no guia do Atlas não conta como evidência.
+por ganho medido e confirmado ou por fonte oficial mais medição sem piora
+([detalhes](candidatos-drs.md#fonte-oficial-e-sem-piora)).
+Estar no guia do Atlas não conta como evidência. O AtlasOS não é fonte oficial.
 
 O nv-tuner não mexe no que o Atlas já faz no Windows. A taxa de atualização
 máxima e a faixa dinâmica completa, que o guia também pede, não estão nesta

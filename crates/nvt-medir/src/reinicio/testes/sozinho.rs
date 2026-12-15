@@ -238,6 +238,17 @@ fn confirmar_repete_a_descoberta_do_original() {
         // 4 × 4 boots de cada fase nas três APIs.
         assert_eq!(r.matches("descoberta (4 × 4 boots)").count(), 3);
         assert_eq!(r.matches("confirmação (4 × 4 boots)").count(), 3);
+        // O veredito de “sem piora” é do candidato contra o original, nas
+        // duas fases: o DX11 já tinha piorado na descoberta, e os boots novos
+        // não desfazem isso. O que melhorou no Vulkan não entra.
+        let linha = linha_sem_piora(&r);
+        assert!(
+            linha.starts_with(" sem piora: não (dx11: frametime p99 +"),
+            "{linha}"
+        );
+        assert!(linha.ends_with(") — o hags-1 contra o original"), "{linha}");
+        assert!(!linha.contains("vulkan"), "{linha}");
+        assert!(matches!(c.sem_piora.get("hags-1"), Some(SemPiora::Nao(_))));
     }
 }
 

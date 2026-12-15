@@ -55,9 +55,17 @@ Todas acessadas em 04/12/2026, fora as com data própria. Nenhum valor do regist
 | [M16] | Microsoft Learn, `PRIORITY_HINT` | https://learn.microsoft.com/en-us/windows/win32/api/winbase/ne-winbase-priority_hint |
 | [M17] | Microsoft Support, KB4073119, mitigações de execução especulativa (acesso em 12/12/2026) | https://support.microsoft.com/help/4073119 |
 | [M18] | Riot Games, requisitos de segurança do Vanguard (acesso em 12/12/2026) | https://support.riotgames.com/en-us/riot/performance/vanguard-security-requirements |
+| [M19] | Microsoft Support, Options to optimize gaming performance in Windows 11 (06/10/2022 segundo [C3]). **Retirado:** em 15/12/2026 a URL responde 301 para a página inicial do suporte; frases só pela imprensa ([C3]–[C5]). Não conta como fonte oficial a favor ([retriagem](#a-fonte-da-microsoft-sobre-integridade-de-memória-e-vmp)) | https://support.microsoft.com/en-us/windows/options-to-optimize-gaming-performance-in-windows-11-a255f612-2949-4373-a566-ff6f3f474613 |
+| [M20] | Microsoft Learn, `SetPriorityClass` (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setpriorityclass |
+| [M21] | Microsoft Learn, Scheduling Priorities (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/procthread/scheduling-priorities |
+| [M22] | Windows IT Pro Blog (Microsoft), Expanding memory integrity protection across Windows devices (01/09/2026; acesso em 15/12/2026) | https://techcommunity.microsoft.com/blog/windows-itpro-blog/expanding-memory-integrity-protection-across-windows-devices/4551984 |
 | [N1] | NVIDIA KB 5157 (MPO, `OverlayTestMode = 5`, reiniciar) | https://nvidia.custhelp.com/app/answers/detail/a_id/5157/ |
+| [N2] | NVIDIA GeForce News, DirectX 12 Ultimate Game Ready Driver Released (24/06/2020; acesso em 15/12/2026) | https://www.nvidia.com/en-us/geforce/news/directx-12-ultimate-game-ready-driver/ |
 | [C1] | Gist (comunidade) sobre `PerfOptions`: `IoPriority` 0–2, `PagePriority` 1–5, `CpuPriorityClass = 4` não honrado | https://gist.github.com/HelderMagalhaes/899766e74da8cd3923fd47c41c07b320 |
 | [C2] | Dump Analysis (2008), `IoPriority`/`PagePriority` em dumps | https://www.dumpanalysis.org/blog/index.php/2008/01/27/io-and-memory-priority-in-vista/ |
+| [C3] | The Verge (imprensa), Disabling these Windows 11 security features could improve gaming performance (06/10/2022; acesso em 15/12/2026): cita o artigo [M19] | https://www.theverge.com/2022/10/6/23390623/microsoft-windows-11-disable-security-features-improve-gaming-performance |
+| [C4] | TechRadar (imprensa), Are you a gamer running Windows 11? Here's Microsoft's advice to speed up games (acesso em 15/12/2026): cita o artigo [M19] | https://www.techradar.com/news/are-you-a-gamer-running-windows-11-heres-microsofts-advice-to-speed-up-games |
+| [C5] | gHacks (imprensa), Microsoft: Turn off security features to improve Windows 11 gaming performance (07/10/2022; acesso em 15/12/2026): cita o artigo [M19] | https://www.ghacks.net/2022/10/07/microsoft-turn-off-security-features-to-improve-windows-11-gaming-performance/ |
 | [P1] | Microsoft, blog Windows Embedded, "Master Your Quantum" (2006): tabela dos valores e "does not require a restart" | https://learn.microsoft.com/en-us/archive/blogs/embedded/master-your-quantum |
 | [P2] | Microsoft TechNet, Windows 2000 Registry Reference, `Win32PrioritySeparation` | https://learn.microsoft.com/en-us/previous-versions//cc976120(v=technet.10) |
 | [P3] | GamingPCSetup (comunidade), Windows Kernel: vale na hora, conferido por depuração de kernel | https://djdallmann.github.io/GamingPCSetup/CONTENT/RESEARCH/WINKERNEL |
@@ -87,6 +95,7 @@ Todas acessadas em 04/12/2026, fora as com data própria. Nenhum valor do regist
 | [A14] | AtlasOS, iluminação dinâmica desligada | https://github.com/Atlas-OS/Atlas/blob/b0b090c5ebb2b8c123bada1ebabd5adc829b03d1/package/Executables/AtlasModules/Scripts/Tweaks/qol/disable-dynamic-lighting.psd1 |
 | [R1] | Repositório: `crates/nvt-medir/src/candidatos.rs` (`game-mode-off`, `owg-on`, `prioridade-alta-jogo`, `prioridade-acima-normal-jogo`) e [`candidatos-sistema.md`](candidatos-sistema.md) | — |
 | [R2] | Repositório: `crates/nvt-sim/src/janela.rs` (raw input com `RIDEV_INPUTSINK`; `SendInput` só de teclado) e busca em `crates/` sem `timeBeginPeriod`, `AvSetMmThreadCharacteristics`, `SetFullscreenState` nem `SetProcessInformation` | — |
+| [R3] | Repositório: `crates/nvt-medir/src/promocao.rs` (`validar_declaradas`, `decidir`) e `crates/nvt-ambiente/src/regras.rs` (`sha_settings`, `sha_base`) | — |
 
 ## Filtros
 
@@ -118,13 +127,15 @@ também eliminam o ajuste aparecem entre parênteses.
 | reaberto (W1): a medir com reinício | 3 |
 | descartado: W1 | 8 |
 | descartado: W2 | 8 |
-| descartado: W4 | 24 |
+| descartado: W4 | 25 |
 | descartado: W6 | 1 |
 | descartado: W7 | 2 |
-| **Total** | **88** |
+| **Total** | **89** |
 
 Nenhuma linha tem W5 como filtro decisivo; ele aparece como filtro adicional
-nas linhas 19, 20, 30, 44, 45, 64, 73, 85 e 86.
+nas linhas 19, 20, 30, 44, 45, 64, 73, 85 e 86. A linha 89 (VMP) entrou em
+15/12/2026, na [retriagem](#retriagem-pela-régua-de-15122026): as 88
+primeiras são as do ciclo de 04/12/2026.
 
 ## Passadas
 
@@ -205,6 +216,181 @@ reg query HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl /v Win32Priority
 O valor lido no fim tem de ser igual ao do começo (0x26). Uma promoção sai do
 `decidir` como `PROMOVER-WINDOWS` e entra à mão (E5: chave nova em
 `CHAVES_PERMITIDAS`, `[[sistema]]` e regra).
+
+## Retriagem pela régua de 15/12/2026
+
+Em 15/12/2026 o dono do projeto trocou a régua de entrada no app: a regra entra
+por **(i)** fonte oficial (Microsoft, NVIDIA ou o fabricante do hardware)
+dizendo que o ajuste ajuda em jogo, em desempenho, frametime ou latência, mais
+medição no simulador sem piora pela regra de piora do projeto
+([`candidatos-drs.md`](candidatos-drs.md#critério)), ou por **(ii)** ganho
+medido e confirmado, o caminho de sempre. Documentação que só descreve o que o
+ajuste faz não é fonte a favor, comunidade (fóruns, Blur Busters, AtlasOS,
+gists, Microsoft Q&A de comunidade, imprensa) não é fonte oficial, e "não
+alcançado" não conta como "sem piora". Só o critério de evidência muda, e vale
+para trás: os outros princípios de [`README.md`](README.md#princípios) seguem
+(energia ou clock fora do jogo vai para decisão humana, nada que o AtlasOS já
+aplique, anticheat, V-Sync e limitadores), e todas as linhas do Registro foram
+retriadas abaixo.
+
+### A fonte da Microsoft sobre integridade de memória e VMP
+
+**O artigo [M19] não pôde ser aberto.** Em 15/12/2026 a URL dele, as variantes
+`support.microsoft.com/en-us/topic/a255f612-2949-4373-a566-ff6f3f474613` e
+`support.microsoft.com/article/a255f612-2949-4373-a566-ff6f3f474613` e o
+endereço `prod.support.services.microsoft.com/…` que o [C5] linka respondem
+HTTP 301 para a página inicial do suporte (`/en-us`). Um GUID inexistente
+responde 404 e outro artigo do mesmo suporte ([M6]) abre, então o servidor
+conhece o artigo e não o entrega: só por isso não dá para saber se foi
+retirado ou movido, e o dono o trata como retirado (decisão abaixo). Uma
+leitura por agente de páginas só trouxe o menu do site. A API do Wayback
+Machine informa uma cópia de 17/10/2025, mas a rede deste ambiente bloqueou o
+acesso e o bloqueio não foi contornado. Sem a página, não há data do artigo (o
+[C3], de 06/10/2022, diz que o documento saiu naquele dia) e nada abaixo está
+conferido nela. O que segue é o que as três matérias reproduzem:
+
+| Item | O que as matérias reproduzem (não conferido em [M19]) |
+|---|---|
+| Título | "Options to Optimize Gaming Performance in Windows 11" ([C5]) |
+| (a) Integridade de memória (HVCI) | "As part of continued testing and feedback from users, Microsoft has seen that in some scenarios and some configurations of gaming devices there may be a performance impact with Memory Integrity and VMP on." ([C4]; trechos iguais em [C3] e [C5]). Em português: em testes e retornos contínuos de usuários, a Microsoft viu que, em alguns cenários e algumas configurações de dispositivos de jogo, pode haver impacto de desempenho com a integridade de memória e a VMP ligadas. Caminho: Windows Security, Core Isolation, Memory Integrity ([C3], [C5]). |
+| (b) VMP | A mesma frase, que trata as duas juntas, sem separar o efeito de cada uma. Caminho: "Turn Windows features on or off", desmarcar "Virtual Machine Platform"; pode pedir reinício ([C3], [C5]). |
+| (c) VBS inteira ou só a integridade de memória | Nas três matérias o artigo cita só a integridade de memória e a VMP. Nenhuma menciona a VBS inteira. |
+| (d) Mitigações de CPU | Nenhuma das três matérias menciona mitigações de CPU, Spectre ou Meltdown. |
+| (e) Ressalva de segurança | "Gamers who want to prioritize performance have the option to turn off these features while gaming and turn them back on when finished playing. However, if turned off, the device may be vulnerable to threats." ([C4], [C3]). Em português: quem quer priorizar o desempenho pode desligar esses recursos enquanto joga e religá-los ao terminar, mas, desligados, o dispositivo pode ficar vulnerável a ameaças. O [C3] traz ainda "Our recommendation remains that for the best protection people keep features on" ("a recomendação segue sendo manter os recursos ligados para a melhor proteção"), sem separar se é do artigo ou de uma declaração de Pavan Davuluri, da Microsoft. |
+
+**O que isso vale pela régua: nada a favor.** Decisão do dono (15/12/2026):
+[M19] não conta como fonte oficial a favor, porque foi retirado pelo autor, é
+contrariado por [M22] (em 01/09/2026 a Microsoft anunciou que vai ligar a
+integridade de memória e a VBS por atualização, respeitando quem já desligou)
+e recomendava desligar só durante o jogo, junto com a VMP, e religar ao
+terminar, enquanto o `hvci-0` desliga só a HVCI e de forma permanente. Por
+isso o `hvci-0`, como o `vbs-0` e o `mitigacoes-cpu-0`, só entra pelo caminho
+(ii), ganho medido e confirmado. A tabela acima fica como registro do que a
+imprensa reproduz; não é preciso conferir as frases em [M19].
+
+Fontes oficiais lidas em 15/12/2026 que tocam no assunto, e por que não
+bastam:
+
+| Fonte | Frase | Por que não é fonte a favor |
+|---|---|---|
+| [M11] (na leitura, "Last updated on 2026-11-17") | "Older processors rely on an emulation of these features, called Restricted User Mode, and will have a bigger impact on performance." (processadores mais antigos usam uma emulação e têm impacto maior no desempenho) | Descreve o custo da integridade de memória em CPU antiga, em geral, sem falar de jogo nem de desligar. |
+| [M22] | "Readiness signals include hardware capabilities, compatibility, and performance considerations." e "devices where memory integrity has already been disabled won't be automatically changed by this rollout." | Trata de ligar a integridade de memória (e a VBS, se desligada) por atualização de qualidade a partir de outubro de 2026, e respeita quem já desligou. Nada sobre jogo. Vale conferir o estado do PC antes de medir (`reinicio plano`). |
+| [M17] | "In some cases, installing these updates will have a performance impact." e "By default, enabling mitigations that are off may affect device performance." | Fala de desempenho em geral ao ligar mitigações; não é de jogo nem diz que desligar ajuda. |
+
+### Linhas já medidas sem piora (21 e 22) e a 16
+
+| # | Ajuste | Medição | Fonte oficial a favor | Resultado |
+|---|---|---|---|---|
+| 21 | prioridade de CPU alta (IFEO `PerfOptions`) | `prioridade-alta-jogo`: sem efeito em DX11, DX12 e Vulkan (execuções `20261204-141558` e `20261204-143312`) | **Sem fonte oficial a favor.** [M20] descreve a classe ("Process that performs time-critical tasks that must be executed immediately") e avisa: "Use extreme care when using the high-priority class, because a high-priority class application can use nearly all available CPU time." [M21]: "Use HIGH_PRIORITY_CLASS with care." Nenhum texto oficial lido diz que subir a prioridade do jogo ajuda em desempenho, frametime ou latência; [M14] é Q&A de comunidade. | Continua fora: sem fonte (caminho i) e sem ganho medido (caminho ii). |
+| 22 | prioridade de CPU acima do normal | `prioridade-acima-normal-jogo`: sem efeito; mesmas execuções | **Sem fonte oficial a favor.** [M20] só descreve `ABOVE_NORMAL_PRIORITY_CLASS` ("Process that has priority above NORMAL_PRIORITY_CLASS but below HIGH_PRIORITY_CLASS") e [M21] só avisa sobre a classe alta. | Continua fora, pelo mesmo motivo. |
+| 16 | HAGS | `hags-1`: não é "sem piora" (o DX11 piora ao desligar, e a leitura ao contrário tem piora de estabilidade no DX12 e no Vulkan; [`candidatos-sistema.md`](candidatos-sistema.md#resultado-do-hags-1-12122026)) | A NVIDIA diz ([N2]): "This new feature can potentially improve performance and reduce latency by allowing the video card to directly manage its own memory." (pode melhorar o desempenho e reduzir a latência). A Microsoft diz ([M9]): "The transition should be transparent, and users should not notice any significant changes." | Fora do caso "sem piora": com piora medida o caminho (i) não se abre. `hags-ligado` segue como exceção por decisão do dono (12/12/2026); a régua nova nem a legitima nem a tira. |
+
+A busca por fonte oficial a favor da prioridade de CPU foi só nas páginas da
+Microsoft sobre classes de prioridade ([M20], [M21]) e numa busca no
+`learn.microsoft.com` e no `support.microsoft.com`; não apareceu texto que
+recomende prioridade alta ou acima do normal para jogos.
+
+### As outras linhas, por grupo
+
+Nenhuma delas muda de desfecho. A busca de fonte não foi refeita para cada
+uma; onde a régua poderia mudar algo, está dito.
+
+| Grupo | Linhas | O que a régua nova faz |
+|---|---|---|
+| não alcançado (W3, 16) | 1, 2, 3, 5, 6, 7, 8, 11, 14, 19, 27, 36, 38, 57, 78, 83 | Nada: "não alcançado" não é "sem piora", então nenhuma vira candidata, mesmo com fonte oficial a favor. A linha 11 (`owg-on`) tem uma: [M6] diz "Optimizations for windowed games improves gaming performance for DirectX 10 and DirectX 11 games running in windowed and borderless windowed modes. It transitions compatible games from the legacy blt-model presentation to the newer flip-model, reducing frame latency" (melhora o desempenho em jogos DX10 e DX11 em janela ou sem borda e reduz a latência de quadro). Mesmo assim fica "não alcançado": o simulador não promove a swap chain, e as otimizações já vêm ligadas neste Windows. Só passaria a candidata se um simulador a alcançasse. O texto do [M15] não pôde ser lido (a página só entregou o cabeçalho), e a linha 1 é não alcançada de qualquer modo. |
+| descartado: W0 (21) | 4, 18, 23, 24, 25, 34, 58, 60, 61, 66, 71, 72, 73, 74, 75, 76, 77, 80, 81, 82, 84 | Nada: a trava continua (sem fonte do valor não se grava valor). A varredura de 04/12 já procurou fonte e não achou; a busca não foi refeita. |
+| descartado: W1 (8) | 17, 28, 30, 47, 51, 53, 67, 70 | Nada: a régua não reabre W1; só os 4 candidatos com reinício desta rodada são medidos (decisão do dono). Nenhuma das 8 está registrada com fonte oficial dizendo que ajuda em jogo; as fontes delas ([N1], [P8], [P10], [P11], [M10], [M2]) não foram relidas hoje. |
+| descartado: W2 (8) | 26, 29, 31, 39, 40, 41, 54, 68 | Nada: "nada que o AtlasOS já aplique" continua valendo. |
+| descartado: W4 (24, mais a 89) | 9, 10, 12, 20, 37, 42, 43, 44, 45, 46, 48, 49, 50, 52, 59, 62, 63, 64, 65, 69, 79, 85, 86, 88 | Nada: o app não grava esses alvos (API, serviço, BCD, nome de valor = caminho). |
+| descartado: W6 (1) e W7 (2) | 13; 15, 87 | Nada: V-Sync, limitadores e decisão por hardware são princípios, não critério de evidência. |
+| pendente (lote W1, 2) | 55, 56 | Continuam pendentes. As fontes oficiais registradas ([P1], [P2], [M2]) só descrevem o parâmetro e [P3] e [P13] são comunidade; sem fonte oficial a favor, medidas sem piora elas só entrariam com ganho medido e confirmado (caminho ii). |
+| reaberto (W1, 3) | 32, 33, 35 | Seguem a medir com reinício; o caminho de cada uma está na próxima tabela. |
+
+### Linhas 32, 33 e 35: caminho de entrada
+
+Ordem de medição desta rodada: `hvci-0`, `vbs-0`, `mitigacoes-cpu-0`. Proteções
+do Windows (VBS, HVCI, mitigações de CPU) só entrarão no app como opção
+desligada por padrão; isso é trabalho de outra fase. Os desfechos das três
+linhas não mudam: seguem a medir com reinício. As três entram só pelo caminho
+(ii), ganho medido e confirmado, cada uma com descoberta e confirmação em boots
+novos (comandos em "Validade das medições antigas").
+
+| # | Candidato | Caminho de entrada pela régua nova | Fonte |
+|---|---|---|---|
+| 33 | `hvci-0` | **Ganho medido e confirmado** (ii). Sem fonte oficial a favor: o dono decidiu em 15/12/2026 que [M19] não conta (retirado pelo autor, contrariado por [M22], e recomendava desligar só durante o jogo, junto com a VMP, enquanto o `hvci-0` desliga só a HVCI e de forma permanente), e [M11] e [M22] não bastam. A VMP é a linha 89 (W4). | [M19] (via [C3], [C4], [C5]; não conta); [M11]; [M22] |
+| 32 | `vbs-0` | **Ganho medido e confirmado** (ii). Sem fonte oficial a favor: [M19], pelas matérias, não cita a VBS inteira. A integridade de memória roda sobre a VBS ([M11]: "running kernel mode code integrity within the isolated virtual environment of VBS"), então o `vbs-0` desliga a HVCI junto; por isso o `hvci-0` vem antes, e um ganho do `vbs-0` só vale como da VBS se passar do que o `hvci-0` mostrar. | [M11], [M19], [M22] |
+| 35 | `mitigacoes-cpu-0` | **Ganho medido e confirmado** (ii). Sem fonte oficial a favor: [M17] só fala de impacto de desempenho em geral ao ligar mitigações, e [M19], pelas matérias, não cita mitigações. | [M17], [M19] |
+
+### Validade das medições antigas
+
+O `decidir` (`crates/nvt-medir/src/promocao.rs`, [R3]) compara a identidade
+das regras de cada execução, o `sha_settings` e o `sha_base` do `meta.json`:
+são o SHA-256 do texto inteiro de `regras/settings.toml` e `regras/base.toml`
+na hora da medição, então qualquer mudança no texto, até numa `evidencia`,
+muda o sha. Há duas travas:
+
+- `validar_declaradas` recusa juntar execuções de sha diferente ("regras
+  diferentes (sha)") e execução sem sha;
+- com `--aplicar`, o `decidir` compara o sha de cada execução com o das regras
+  da árvore e recusa se mudou ("as regras da árvore mudaram depois destas
+  execuções: meça de novo; nada aplicado").
+
+As execuções de 04/12/2026 (`20261204-141558` e `20261204-143312`, commit
+`8911473`) têm `sha_base` `81559a4dd95c…` e `sha_settings` `90cb7a6e6b48…`.
+Desde então `regras/base.toml` mudou em 12/12/2026, com a regra `hags-ligado`
+(`d33dbe0`, que também mexeu em `settings.toml`) e o texto da evidência
+(`5feef6b`), então os sha atuais são outros. A `hags-ligado` não entra na base
+do `auto` ([`README.md`](README.md#medição)), então o estado aplicado na
+medição é o mesmo, mas o `decidir` só compara o sha, não o efeito.
+
+- **Linhas 21 e 22** (as únicas com medição antiga). O "sem efeito" de
+  04/12/2026 segue como registro histórico, sob as regras daquela data, e as
+  duas execuções ainda podem ser decididas juntas entre si (têm o mesmo sha).
+  Mas **não servem** como "sem piora" para uma promoção: o `decidir --aplicar`
+  as recusa, e elas não se juntam a execução nova. Como as linhas não viraram
+  candidatas, não é preciso medir de novo. Se uma fonte oficial a favor
+  aparecer, é preciso medir de novo com as regras atuais (não rodado), e,
+  enquanto `regras/jogos.toml` tiver `cod.exe` e `Discovery.exe`, a promoção
+  sairia como CONSULTAR (gatilho do IFEO). Na raiz, num terminal de
+  administrador, com o PC sem uso e o FrameTune instalado desligado e fechado:
+
+  ```powershell
+  cargo run --release -p nvt-medir -- estado
+  cargo run --release -p nvt-medir -- auto prioridade-alta-jogo --sim bevy
+  cargo run --release -p nvt-medir -- auto prioridade-alta-jogo --apis dx11
+  cargo run --release -p nvt-medir -- decidir <execução bevy>:dx12,vulkan <execução nvt-sim>:dx11
+  ```
+
+  e o mesmo para `prioridade-acima-normal-jogo`.
+- **Linhas 32, 33 e 35.** Não têm medição antiga, e a campanha delas começa já
+  com as regras atuais. A única campanha com reinício, `20261212-151048`
+  (`hags-1`), é do HAGS, e o `reinicio confirmar` dela já recusa porque as
+  regras mudaram ([`candidatos-sistema.md`](candidatos-sistema.md#resultado-do-hags-1-12122026)).
+  Comandos (não rodados), do [`CONTRIBUTING.md`](../CONTRIBUTING.md#medir):
+
+  ```powershell
+  cargo run --release -p nvt-medir -- reinicio plano
+  cargo run --release -p nvt-medir -- reinicio iniciar hvci-0 --sozinho
+  cargo run --release -p nvt-medir -- reinicio iniciar vbs-0 --sozinho
+  cargo run --release -p nvt-medir -- reinicio iniciar mitigacoes-cpu-0 --sozinho
+  ```
+
+  A confirmação em boots novos depende do que a descoberta mostrar. Se o
+  candidato melhorar sem piora, o próprio `iniciar` marca mais 4 boots de cada
+  lado na mesma campanha. Se o original for o melhor, a confirmação é
+  `reinicio confirmar <campanha> --sozinho`, com o nome da pasta da campanha em
+  `local\medicao\reinicio\` (como no `hags-1`; o critério está em
+  [`candidatos-drs.md`](candidatos-drs.md#com-reinício)).
+
+### Resultado
+
+**Linhas que viram candidatas pela régua nova: nenhuma.** As linhas 21 e 22
+seguem fora (sem fonte oficial a favor e sem ganho medido), e as não
+alcançadas seguem não alcançadas. Seguem a medir com reinício, já candidatas
+desde 12/12/2026, as linhas 33 (`hvci-0`), 32 (`vbs-0`) e 35
+(`mitigacoes-cpu-0`), nessa ordem, as três pelo caminho (ii), ganho medido e
+confirmado. Nada em aberto sobre [M19]: o dono decidiu que ele não conta como
+fonte oficial a favor, então a 33 não depende de conferir o texto dele.
 
 ## Registro
 
@@ -298,3 +484,4 @@ O valor lido no fim tem de ser igual ao do começo (0x26). Uma promoção sai do
 | 86 | Economia de energia (24H2) | Configurações > Energia | outro | global | desligada na tomada | descartado: W4 (também W5) | — |
 | 87 | Taxa de atualização dinâmica (DRR) | configuração de tela | outro | global | só telas com DRR (notebook) | descartado: W7 | — |
 | 88 | Exclusões do Defender por política | HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions\Paths → `<caminho>` | DWORD, nome = caminho | por pasta | — | descartado: W4 (reduz segurança) | — |
+| 89 | Plataforma de Máquina Virtual (Virtual Machine Platform, VMP) | recurso opcional do Windows, em "Turn Windows features on or off" ([C3]) | recurso opcional | global | desligar o recurso, junto com a integridade de memória ([M19], via [C3] e [C5]); religar ao terminar de jogar | descartado: W4 (o recurso não é valor do registro nem item de REG_SZ; também W1: pode pedir reinício, [C3]). Entrou na retriagem de 15/12/2026; a fonte [M19] está retirada (frases só pela imprensa) e não conta como fonte oficial a favor | [M19], [C3], [C5] |

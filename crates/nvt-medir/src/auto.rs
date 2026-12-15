@@ -80,7 +80,7 @@ use crate::estatistica::{ALFA_CONFIRMA, ALFA_DANO, ALFA_DESCOBERTA, ainda_pode};
 use crate::quadros::{self, Trava};
 use crate::relatorio::{
     self, CONFIRMACAO, CORTADOS, Decisao, Efeito, GANHO_MINIMO_LIMITROFE_PCT, Grupo, LIMITROFE,
-    LIMITROFE_CONFIRMACAO, METRICAS, SESSOES_LIMITROFE, Sessao,
+    LIMITROFE_CONFIRMACAO, METRICAS, SESSOES_LIMITROFE, SemPiora, Sessao,
 };
 use crate::sim::Simulador;
 use crate::{PASTA, opcao, presentmon, varredura};
@@ -1126,6 +1126,10 @@ pub struct Decidido {
     /// `"limitrofe"` quando o Promover saiu pela rodada limítrofe (PRD §6.6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rodada: Option<String>,
+    /// Veredito de “sem piora” do `decidir`; ausente nas decisões antigas e
+    /// nas do `auto`. Não entra na decisão.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sem_piora: Option<SemPiora>,
 }
 
 impl Decidido {
@@ -1144,6 +1148,15 @@ impl Decidido {
             cena,
             cenas,
             rodada: relatorio::rodada(decisao, efeitos).map(str::to_owned),
+            sem_piora: None,
+        }
+    }
+
+    /// A mesma decisão, com o veredito de “sem piora”.
+    pub fn com_sem_piora(self, sem_piora: SemPiora) -> Self {
+        Self {
+            sem_piora: Some(sem_piora),
+            ..self
         }
     }
 
@@ -2160,6 +2173,7 @@ mod testes {
                     cena: CENA.into(),
                     cenas: Vec::new(),
                     rodada: None,
+                    sem_piora: None,
                 },
             );
         }
@@ -2179,6 +2193,7 @@ mod testes {
             cena: cena.into(),
             cenas,
             rodada: None,
+            sem_piora: None,
         };
         let c = "platform-boost-jogo";
         let mut bevy = vazio();

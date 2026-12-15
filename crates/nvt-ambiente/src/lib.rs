@@ -14,7 +14,9 @@
 //!   durante as sessões.
 //! - [`Efetivo`]: VBS, HVCI, mitigações de CPU e HAGS de fato ligados neste
 //!   boot ([`IdBoot`]), só leitura. [`levantar`]: jogos e anticheats
-//!   instalados, para a trava de [`Levantamento::impedimentos`].
+//!   instalados, para a trava de [`Levantamento::impedimentos`] (o que
+//!   bloqueia: anticheat que exige a proteção, segundo a fonte oficial, ou
+//!   leitura que falhou) e os [`Levantamento::avisos`] (o que só se avisa).
 //!
 //! Só desenvolvimento: não entra no MSI. Nada aqui chama `motor::tela`.
 

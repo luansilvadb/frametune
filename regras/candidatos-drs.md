@@ -2,9 +2,11 @@
 
 Settings globais do perfil do driver NVIDIA fora do guia do AtlasOS, à espera
 de medição, e o rejulgamento das regras atuais pelo critério de estabilidade.
-Como em [`candidatos-atlas.md`](candidatos-atlas.md), um candidato só vira
-regra `estavel` em `base.toml` com ganho medido; estar numa lista de "dicas"
-não conta como evidência.
+Um candidato só vira regra `estavel` em `base.toml` por ganho medido e
+confirmado ou por fonte oficial mais medição sem piora ([Fonte oficial e sem
+piora](#fonte-oficial-e-sem-piora)); estar numa lista de "dicas" não conta
+como evidência. O `decidir --aplicar` só grava o ganho medido; a regra por
+fonte oficial é escrita à mão.
 
 ## Critério
 
@@ -42,6 +44,44 @@ mais estável.
   Ganho aqui quer dizer que a regra atrapalha, e a remoção vai para decisão
   humana; piora confirma a regra.
 
+### Fonte oficial e sem piora
+
+Desde 15/12/2026 uma regra entra por um de dois caminhos. O de sempre é o
+ganho medido e confirmado, descrito acima. O outro dispensa a confirmação e
+pede as duas coisas juntas:
+
+- **Fonte oficial a favor.** Microsoft, NVIDIA ou o fabricante do hardware
+  diz que o ajuste ajuda em jogo (desempenho, frametime ou latência).
+  Documentação que só descreve o ajuste não conta. Comunidade (fóruns, Blur
+  Busters, AtlasOS, NVIDIA Profile Inspector, imprensa) não é fonte oficial.
+  Fonte retirada pelo próprio autor não vale.
+- **Medição sem piora.** O `decidir` imprime, abaixo da decisão de cada
+  candidato, uma linha `sem piora: sim`, `sem piora: não (…)` ou
+  `sem piora: indeterminado (…)`, e guarda o veredito no campo `sem_piora`
+  do `decisoes-conjuntas.json`. A conta é a mesma regra de piora do critério,
+  API por API, sem limiar novo e sem rodada de confirmação: vale o que a
+  descoberta mediu (e a confirmação, se houve).
+  - **não:** piora ou misto em alguma API (a perda de FPS junto de uma
+    melhora continua aceita), ou o simulador caiu ou travou. O texto diz a
+    métrica e a API que pioraram.
+  - **indeterminado:** nenhuma piora vista, mas faltou medir: sessões (boots,
+    na campanha com reinício) a menos que o mínimo, 4 de cada lado, em
+    alguma API; estrato cortado em 2 contra 2 ou rodada limítrofe não
+    concluída; API em que o candidato vale e que ninguém mediu; ou nenhuma
+    API medida. O texto diz o que faltou. Piora vista vale mais que o que
+    falta: dá "não".
+  - **sim:** nenhuma API piorou e todas foram medidas. Uma melhora ainda sem
+    confirmação não atrapalha.
+
+O veredito não muda a decisão nem o que o `decidir --aplicar` grava, que é só
+o caminho de sempre. A regra que entra pelo caminho da fonte oficial é
+escrita à mão em `regras/`, com a fonte e a medição na `evidencia`. "Não
+alcançado" pelo simulador não conta como "sem piora": API que ninguém mediu
+deixa o veredito `indeterminado`. A régua vale também para trás
+([retriagem de 15/12/2026](#retriagem-pela-régua-de-15122026)), e os demais
+princípios do [`README.md`](README.md#princípios) continuam (energia fora do
+jogo vai para decisão humana, nada que o AtlasOS já aplique).
+
 ### Com reinício
 
 Ajuste que só vale depois de reiniciar (VBS, HVCI, mitigações de CPU, HAGS)
@@ -67,9 +107,31 @@ passa pelo mesmo critério, medido pelo `nvt-medir reinicio`:
   Windows, a tela, o estado do PC, a cena ou as regras mudaram. A melhora tem
   de repetir no mesmo grupo de métricas, e piora é a que os boots novos
   mostram, mesmo que a descoberta não a tenha visto.
-- **Anticheat.** Proteção exigida por um jogo instalado, ou sem fonte oficial
-  que confirme que ele não a exige, não é desligada nem para medir. As fontes
-  estão em `crates/nvt-ambiente/src/trava.rs`.
+- **Sem piora.** O relatório da campanha traz a linha `sem piora: …` de cada
+  candidato, pela regra de piora acima, sobre os boots da descoberta e, se
+  houve, os da confirmação: a piora vista em qualquer das duas conta. Menos
+  de 4 boots de cada lado numa API dá `indeterminado`. Na confirmação, a
+  linha é do candidato contra o original (as comparações do bloco leem o
+  original contra o candidato). O veredito também vai para o `sem_piora` do
+  `campanha.json`, e a decisão não muda.
+- **Anticheat.** A trava só bloqueia a proteção que uma fonte oficial diz ser
+  exigida por um anticheat instalado. Hoje: o Riot Vanguard exige VBS e
+  HVCI, e o FACEIT exige VBS. Desligar a VBS leva a HVCI junto, então o
+  `vbs-0` é bloqueado por quem exige VBS ou HVCI, e o `hvci-0`, que mantém a
+  VBS, só por quem exige HVCI. Com o FACEIT instalado, o `hvci-0` passa (com
+  aviso) e o `vbs-0` não. Nenhuma fonte diz que um anticheat exija as
+  mitigações de CPU: o `mitigacoes-cpu-0` só recebe aviso.
+  - **Aviso.** Anticheat instalado sem a exigência na tabela (a fonte não
+    diz, a entrada não tem fonte ou ele está fora da tabela) não bloqueia.
+    O `reinicio plano` mostra o `AVISO` de cada candidato, e o `iniciar` e o
+    `confirmar` o repetem antes de qualquer gravação (com `--sozinho`, antes
+    da contagem de 30 s do primeiro reinício).
+  - **Falha da varredura** (launcher ilegível, pasta grande demais, jogo
+    aberto, lista de serviços ilegível) bloqueia todo candidato que desliga
+    proteção: o que não foi lido pode ser justamente o jogo que exige.
+  - Para uma proteção passar a ser bloqueada por um anticheat, a tabela
+    precisa antes da frase da fonte oficial. As fontes estão em
+    `crates/nvt-ambiente/src/trava.rs`.
 - **Volta.** O original é guardado antes de cada gravação, e o
   `nvt-medir voltar` desfaz em qualquer ponto (o estado volta a valer no
   reinício seguinte).
@@ -483,3 +545,37 @@ tratadas como as documentadas.
 - **Pendente:** o lote r2 (valores da retriagem do `Reference.xml`) e o DX11
   do lote 6 (sessões insuficientes) não foram medidos neste ciclo; veja
   [Estado da convergência](varredura-inspector.md#estado-da-convergência).
+
+## Retriagem pela régua de 15/12/2026
+
+Decisão do dono (15/12/2026): uma regra também entra com fonte oficial
+(NVIDIA, Microsoft ou fabricante do hardware) que diga que o ajuste ajuda em
+jogo, mais medição no simulador sem piora; documentação que só descreve a
+setting e fonte de comunidade não contam, e "não alcançado" não é "sem piora".
+Os candidatos desta página e os dos lotes da varredura foram retriados: 66
+candidatos de driver, dos quais 24 com SemEfeito e medida suficiente. **Nenhum
+vira candidato**: 22 não têm fonte oficial a favor, e os 2 que têm texto
+oficial (Threaded optimization e Negative LOD bias) só têm descrição, ou fonte
+do OpenGL no Linux. O detalhe, as fontes e as contagens estão em
+[Retriagem pela régua de
+15/12/2026](varredura-inspector.md#retriagem-pela-régua-de-15122026).
+
+- **`threaded-optimization-on`, `threaded-optimization-off`, `lod-bias-clamp`
+  e `ansel-off`:** sem efeito, sem fonte oficial a favor. Os três primeiros
+  foram remedidos em 04/12 (lotes 1 e 5) e valem esses resultados; a medição
+  do `ansel-off` é de 02/12 e o `decidir` a recusa (sem as regras no
+  `meta.json`).
+- **`vulkan-present-dxgi`, `af-otimizacoes-on`, `low-latency-on`,
+  `platform-boost-jogo`:** com piora, fora. O `af-otimizacoes-on` tem texto
+  oficial de ganho, mas a piora (medida em 02/12) e a regra
+  `baseline-filtragem-pela-aplicacao` o mantêm fora.
+- **`shader-cache-ilimitado`:** o simulador não alcança o mecanismo, e o texto
+  oficial não diz que Ilimitado ajuda.
+- **`energia-global`:** barrado pelo princípio de energia fora do jogo.
+- **`vsync_tear_control`, `gsync_app_mode` e Resizable BAR:** seguem
+  inalcançáveis.
+- **Rejulgamentos:** não mudam; a régua é de entrada, e a regra só sai com
+  piora medida.
+- **Medição antiga:** as execuções de 04/12 não se juntam com medição de hoje,
+  porque o sha de `base.toml` e `settings.toml` mudou em 12/12 (regra
+  `hags-ligado`); qualquer candidato que entrar precisa ser medido de novo.

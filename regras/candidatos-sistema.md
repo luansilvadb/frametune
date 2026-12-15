@@ -36,6 +36,20 @@ medição, lida ao contrário, saiu a regra `hags-ligado`, por decisão do dono.
 | `mitigacoes-cpu-0` | mitigações de Spectre v2 e Meltdown desligadas (`FeatureSettingsOverride` e `FeatureSettingsOverrideMask` = 3) |
 | `hags-1`, `hags-2` | HAGS desligado ou ligado (`HwSchMode` = 1 ou 2); mede-se o contrário do estado do PC |
 
+**Caminho para entrar (régua de 15/12/2026).** Ordem de medição desta
+rodada. Proteções do Windows só entram no app como opção desligada por padrão.
+Os três entram só por ganho medido e confirmado: cada candidato tem a
+descoberta (`reinicio iniciar <candidato> --sozinho`) e a confirmação em boots
+novos, que o kit marca sozinho quando o candidato melhora sem piora (o
+`reinicio confirmar <campanha> --sozinho` cobre a descoberta em que o original
+foi melhor).
+
+| Ordem | Candidato | Caminho | Fonte |
+|---|---|---|---|
+| 1 | `hvci-0` | ganho medido e confirmado (sem fonte oficial a favor: o artigo [M19] da Microsoft, que não abre mais, não conta, por decisão do dono) | [retriagem](varredura-windows.md#a-fonte-da-microsoft-sobre-integridade-de-memória-e-vmp), linha 33 |
+| 2 | `vbs-0` | ganho medido e confirmado (sem fonte oficial a favor) | [retriagem](varredura-windows.md#retriagem-pela-régua-de-15122026), linha 32 |
+| 3 | `mitigacoes-cpu-0` | ganho medido e confirmado (sem fonte oficial a favor) | [retriagem](varredura-windows.md#retriagem-pela-régua-de-15122026), linha 35 |
+
 Desligar proteção depende da trava de anticheat, e trava de UEFI impede a
 troca. Com a VBS desligada, o que usa o hipervisor (Hyper-V, WSL, Sandbox)
 precisa ser conferido: o `reinicio plano` lista o que está ligado no PC.
@@ -192,17 +206,19 @@ sem regra que o use.
 
 ## Busca aberta do Windows (ciclo de 04/12)
 
-Duas passadas pelas fontes da Microsoft, da NVIDIA, do AtlasOS e da
-comunidade consideraram 88 ajustes do Windows. O registro completo, com as
-fontes, os filtros W0–W8 e uma linha por ajuste, está em
-[`varredura-windows.md`](varredura-windows.md).
+O registro tem 89 ajustes do Windows: 88 vieram de duas passadas pelas fontes
+da Microsoft, da NVIDIA, do AtlasOS e da comunidade no ciclo de 04/12, e a
+linha 89 (Plataforma de Máquina Virtual) entrou em 15/12/2026, na retriagem. O
+registro completo, com as fontes, os filtros W0–W8 e uma linha por ajuste, está
+em [`varredura-windows.md`](varredura-windows.md).
 
 | Desfecho | Ajustes |
 |---|---|
 | já medido (fase D: `prioridade-alta-jogo`, `prioridade-acima-normal-jogo`) | 2 |
 | pendente (lote W1: `win32ps-16`, `win32ps-28`) | 2 |
+| reaberto (W1) para o `nvt-medir reinicio`: 3 a medir, 1 já medido (`hags-1`) | 4 |
 | não alcançado (W3) | 16 |
-| descartado (W0 21, W1 12, W2 8, W4 24, W6 1, W7 2) | 68 |
+| descartado (W0 21, W1 8, W2 8, W4 25, W6 1, W7 2) | 65 |
 | consultar | 0 |
 
 A segunda passada achou o único ajuste novo alcançável:

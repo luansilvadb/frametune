@@ -51,6 +51,12 @@
 //! ≥ [`GANHO_MINIMO_LIMITROFE`] com p ≤ 1/70, uma confirmação do mesmo tamanho
 //! (`limitrofe-confirmacao/`, p ≤ 1/20, mesmo grupo). Ganho < 1 % ou que não
 //! confirma fica em "Tendências", sem regra.
+//!
+//! **Sem piora.** A régua do projeto tem um segundo caminho de entrada: fonte
+//! oficial a favor **mais** medição sem piora. [`SemPiora`] diz, por
+//! candidato, se houve piora (`sim`, `não` com a métrica e a API, ou
+//! `indeterminado` com o motivo), pela regra de piora acima, sem limiar novo e
+//! sem rodada de confirmação. Não muda nenhuma [`Decisao`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -1440,6 +1446,203 @@ pub fn decisoes_de(efeitos: &BTreeMap<String, Vec<(String, Efeito)>>) -> BTreeMa
         .collect()
 }
 
+// ── Veredito de “sem piora” ─────────────────────────────────────────────────
+
+/// Veredito de “sem piora” de um candidato: o segundo caminho de entrada da
+/// régua do projeto (fonte oficial a favor **mais** medição sem piora).
+///
+/// A piora é a de sempre, a de [`efeito_com`] ([`DANO_MINIMO`] %, p ≤ 1/20, e
+/// uma melhora que vem junto de piora de estabilidade ou de latência): `Piora`
+/// e `Misto` em qualquer API, o mesmo que a validação cumulativa recusa
+/// ([`validacao_estrato`]) e a decisão trata como “piora”. Nenhum limiar novo,
+/// e nenhuma rodada de confirmação: vale o que as medições da descoberta (e
+/// da confirmação, se houve) mostraram. Não muda a [`Decisao`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SemPiora {
+    /// Nenhuma API piorou, e todas foram medidas.
+    Sim,
+    /// Métrica e API que pioraram (uma entrada por API).
+    Nao(Vec<String>),
+    /// Sem piora vista, mas faltou medir: o motivo de cada lacuna.
+    Indeterminado(Vec<String>),
+}
+
+impl std::fmt::Display for SemPiora {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SemPiora::Sim => f.write_str("sim"),
+            SemPiora::Nao(v) => write!(f, "não ({})", v.join("; ")),
+            SemPiora::Indeterminado(v) => write!(f, "indeterminado ({})", v.join("; ")),
+        }
+    }
+}
+
+impl SemPiora {
+    /// A linha do relatório.
+    pub fn linha(&self) -> String {
+        format!("sem piora: {self}")
+    }
+}
+
+/// O efeito de um candidato num estrato (API) e, se piorou, o que piorou
+/// ([`pioras`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EfeitoDeEstrato {
+    /// Como o relatório chama o estrato (`dx11`, `<execução>/livre/dx12`).
+    pub estrato: String,
+    pub efeito: Efeito,
+    pub pioras: Vec<String>,
+}
+
+/// Veredito de “sem piora” a partir do efeito de cada estrato. `faltam`: APIs
+/// em que o candidato vale e que ninguém mediu; `unidade`: `sessões` ou
+/// `boots`, para o texto de “insuficientes”.
+///
+/// - **não**: algum estrato com `Piora` ou `Misto` (a regra de sempre), ou
+///   instável (derrubou ou travou o simulador: a decisão o descarta);
+/// - **indeterminado**: sem piora, mas com estrato insuficiente, cortado (a
+///   piora ali não foi descartada), com a rodada limítrofe não concluída
+///   (a descoberta pode ter escondido a perda de FPS) ou API que falta;
+/// - **sim**: o resto, com ao menos um estrato medido.
+pub fn sem_piora(estratos: &[EfeitoDeEstrato], faltam: &[String], unidade: &str) -> SemPiora {
+    let (mut nao, mut lacunas) = (Vec::new(), Vec::new());
+    for e in estratos {
+        let nome = &e.estrato;
+        match e.efeito {
+            Efeito::Piora(_) | Efeito::Misto(_) if e.pioras.is_empty() => {
+                nao.push(format!("{nome}: {}", e.efeito));
+            }
+            Efeito::Piora(_) | Efeito::Misto(_) => {
+                nao.push(format!("{nome}: {}", e.pioras.join("; ")));
+            }
+            Efeito::Instavel => {
+                nao.push(format!("{nome}: instável (derrubou ou travou o simulador)"));
+            }
+            Efeito::Insuficiente => lacunas.push(format!(
+                "{nome}: {unidade} insuficientes ({MIN_SESSOES} de cada lado, no mínimo)"
+            )),
+            Efeito::Cortado => lacunas.push(format!(
+                "{nome}: cortado em 2 contra 2, a piora não foi descartada"
+            )),
+            Efeito::Limitrofe(_) => {
+                lacunas.push(format!("{nome}: rodada limítrofe não concluída"));
+            }
+            Efeito::Melhora(_)
+            | Efeito::Pendente(_)
+            | Efeito::Neutro
+            | Efeito::MelhoraLimitrofe(_)
+            | Efeito::Tendencia(_) => {}
+        }
+    }
+    if !nao.is_empty() {
+        return SemPiora::Nao(nao);
+    }
+    lacunas.extend(faltam.iter().map(|api| format!("falta medir {api}")));
+    if estratos.is_empty() && faltam.is_empty() {
+        lacunas.push("nenhuma API medida".into());
+    }
+    if lacunas.is_empty() {
+        SemPiora::Sim
+    } else {
+        SemPiora::Indeterminado(lacunas)
+    }
+}
+
+/// Métricas dos `grupos` (fora da máscara) em que `cand` ficou pior que
+/// `base` pela piora de sempre ([`comparar`]): nome e Δ da mediana, em %.
+fn metricas_piores(
+    (base, cand): Par<'_>,
+    grupos: &[Grupo],
+    fora: &[Grupo],
+) -> Vec<(&'static str, f64)> {
+    METRICAS
+        .iter()
+        .filter(|(_, _, _, g)| grupos.contains(g) && no_veredito(*g, fora))
+        .filter_map(|(nome, f, maior_melhor, _)| {
+            let (b, c) = (valores(base, *f), valores(cand, *f));
+            if b.is_empty() || c.is_empty() {
+                return None;
+            }
+            match comparar(&b, &c, *maior_melhor) {
+                (d, Veredito::Pior) => Some((*nome, d)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// O que piorou num estrato, uma entrada por fase medida em que o efeito dela
+/// ([`efeito_com`], com os limiares da fase) é `Piora` ou `Misto`: as métricas
+/// e o Δ da mediana, em %. A piora de um `Piora(g)` é a do grupo `g`; a de um
+/// `Misto(g)`, a do grupo `g` e a de estabilidade e latência (a perda de FPS
+/// junto de uma melhora é aceita). Fora da descoberta, a entrada diz a fase.
+pub fn pioras(f: &Fases<'_>, fora: &[Grupo]) -> Vec<String> {
+    let fases = [
+        ("", Some(f.descoberta), ALFA_DESCOBERTA, GANHO_MINIMO),
+        (
+            " na confirmação",
+            f.confirmacao,
+            ALFA_CONFIRMA,
+            GANHO_MINIMO,
+        ),
+        (
+            " na rodada limítrofe",
+            f.rodada,
+            ALFA_DESCOBERTA,
+            GANHO_MINIMO_LIMITROFE_PCT,
+        ),
+        (
+            " na confirmação da rodada limítrofe",
+            f.rodada_confirmacao,
+            ALFA_CONFIRMA,
+            GANHO_MINIMO_LIMITROFE_PCT,
+        ),
+    ];
+    let mut v = Vec::new();
+    for (fase, par, alfa, ganho) in fases {
+        let Some((base, cand)) = par else {
+            continue;
+        };
+        let grupos = match efeito_com(base, cand, alfa, ganho, fora) {
+            Efeito::Piora(g) => vec![g],
+            Efeito::Misto(g) => vec![g, Grupo::Estabilidade, Grupo::Latencia],
+            _ => continue,
+        };
+        let metricas: Vec<String> = metricas_piores((base, cand), &grupos, fora)
+            .iter()
+            .map(|(nome, d)| format!("{nome} {d:+.2}%"))
+            .collect();
+        if !metricas.is_empty() {
+            v.push(format!("{}{fase}", metricas.join(", ")));
+        }
+    }
+    v
+}
+
+/// [`pioras`] de um candidato lido da pasta de um estrato (`<cenário>/<api>`
+/// de uma execução, com as subpastas da confirmação e da rodada limítrofe).
+pub fn pioras_do_estrato(
+    pasta: &Path,
+    candidato: &str,
+    fora: &[Grupo],
+) -> Result<Vec<String>, String> {
+    let vazio = Vec::new();
+    let l = ler(pasta)?;
+    let base = l.grupos.get("base").unwrap_or(&vazio);
+    let cand = l.grupos.get(candidato).unwrap_or(&vazio);
+    let conf = sessoes(&pasta.join(CONFIRMACAO))?;
+    let rodada = sessoes(&pasta.join(LIMITROFE))?;
+    let rodada_conf = sessoes(&pasta.join(LIMITROFE_CONFIRMACAO))?;
+    let fases = Fases {
+        descoberta: (base, cand),
+        confirmacao: par(&conf, candidato),
+        rodada: par(&rodada, candidato),
+        rodada_confirmacao: par(&rodada_conf, candidato),
+    };
+    Ok(pioras(&fases, fora))
+}
+
 /// A rodada limítrofe de cada estrato é da mesma execução que a descoberta
 /// (PRD §6.4): candidato em `limitrofe/` sem sessões (válidas ou recusadas)
 /// na descoberta do estrato, ou em `limitrofe-confirmacao/` sem a rodada, é
@@ -2201,6 +2404,127 @@ mod testes {
         // Já perder FPS médio é aceito.
         let cand = quatro(|d| sessao(7.0 + d, 5.0, 150.0 + d, 8.0 + d));
         assert_eq!(efeito(&base, &cand), Efeito::Melhora(Grupo::Estabilidade));
+    }
+
+    fn ef_estrato(nome: &str, efeito: Efeito) -> EfeitoDeEstrato {
+        EfeitoDeEstrato {
+            estrato: nome.into(),
+            efeito,
+            pioras: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sem_piora_e_a_regra_de_piora_de_sempre() {
+        use Efeito::*;
+        let g = Grupo::Estabilidade;
+        let sem = |estratos: &[EfeitoDeEstrato]| sem_piora(estratos, &[], "sessões");
+        // Nenhum destes é piora, nem a melhora ainda sem confirmação.
+        for e in [
+            Neutro,
+            Melhora(g),
+            Pendente(g),
+            MelhoraLimitrofe(g),
+            Tendencia(g),
+        ] {
+            assert_eq!(sem(&[ef_estrato("dx11", e)]), SemPiora::Sim, "{e}");
+        }
+        // Piora e misto, em qualquer grupo, são os da decisão: com a melhora
+        // noutra API, continua "não".
+        for e in [Piora(g), Piora(Grupo::Fps), Misto(Grupo::Latencia)] {
+            let v = sem(&[ef_estrato("dx12", Melhora(g)), ef_estrato("dx11", e)]);
+            assert_eq!(v, SemPiora::Nao(vec![format!("dx11: {e}")]));
+        }
+        let v = sem(&[ef_estrato("dx11", Instavel)]);
+        let instavel = "dx11: instável (derrubou ou travou o simulador)";
+        assert_eq!(v, SemPiora::Nao(vec![instavel.into()]));
+        // Com a métrica e a API que pioraram.
+        let mut dx11 = ef_estrato("dx11", Piora(g));
+        dx11.pioras = vec![
+            "oscilação +1.86%".into(),
+            "1% low -1.50% na confirmação".into(),
+        ];
+        let v = sem(&[ef_estrato("dx12", Neutro), dx11]);
+        assert_eq!(
+            v.linha(),
+            "sem piora: não (dx11: oscilação +1.86%; 1% low -1.50% na confirmação)"
+        );
+    }
+
+    #[test]
+    fn sem_piora_indeterminado_diz_o_que_faltou() {
+        use Efeito::*;
+        let g = Grupo::Estabilidade;
+        let v = sem_piora(
+            &[
+                ef_estrato("dx11", Insuficiente),
+                ef_estrato("dx12", Cortado),
+                ef_estrato("vulkan", Limitrofe(g)),
+            ],
+            &["dx9".into()],
+            "boots",
+        );
+        assert_eq!(
+            v.linha(),
+            "sem piora: indeterminado (dx11: boots insuficientes (4 de cada lado, no mínimo); \
+             dx12: cortado em 2 contra 2, a piora não foi descartada; \
+             vulkan: rodada limítrofe não concluída; falta medir dx9)"
+        );
+        // Sem nenhum estrato, não há o que dizer.
+        let v = sem_piora(&[], &[], "sessões");
+        assert_eq!(v.linha(), "sem piora: indeterminado (nenhuma API medida)");
+        // Uma API que falta tira o "sim" de quem está limpo nas outras.
+        let v = sem_piora(&[ef_estrato("dx12", Neutro)], &["dx11".into()], "sessões");
+        assert_eq!(v, SemPiora::Indeterminado(vec!["falta medir dx11".into()]));
+        // Piora vista vale mais que o que falta: o "não" já se sabe.
+        let v = sem_piora(
+            &[
+                ef_estrato("dx11", Insuficiente),
+                ef_estrato("dx12", Piora(g)),
+            ],
+            &["vulkan".into()],
+            "sessões",
+        );
+        assert_eq!(v, SemPiora::Nao(vec!["dx12: piora (estabilidade)".into()]));
+    }
+
+    #[test]
+    fn pioras_dizem_a_metrica_que_a_regra_de_piora_viu() {
+        let base = quatro(|d| sessao(10.0 + d, 5.0, 200.0 + d, 8.0));
+        let fases = |cand, confirmacao| Fases {
+            descoberta: (&base, cand),
+            confirmacao,
+            rodada: None,
+            rodada_confirmacao: None,
+        };
+        // Oscilação 30 % maior, e só ela: piora de estabilidade.
+        let pior = quatro(|d| sessao(13.0 + d, 5.0, 200.0 + d, 8.0));
+        assert_eq!(efeito(&base, &pior), Efeito::Piora(Grupo::Estabilidade));
+        assert_eq!(pioras(&fases(&pior, None), &[]), ["oscilação +29.56%"]);
+        // A máscara da API tira o grupo, e com ele a piora.
+        assert!(pioras(&fases(&pior, None), &[Grupo::Estabilidade]).is_empty());
+        // Oscilação menor, mas CPU→tela 25 % maior: misto, e a piora é a da
+        // latência, não a melhora.
+        let misto = quatro(|d| sessao(7.0 + d, 5.0, 200.0 + d, 10.0));
+        assert_eq!(efeito(&base, &misto), Efeito::Misto(Grupo::Estabilidade));
+        assert_eq!(
+            pioras(&fases(&misto, None), &[]),
+            ["CPU→tela média +25.00%, CPU→tela p99 +25.00%"]
+        );
+        // Só o FPS cai, sem melhora: é piora (a decisão a descarta)...
+        let menos_fps = quatro(|d| sessao(10.0 + d, 5.0, 150.0 + d, 8.0));
+        assert_eq!(efeito(&base, &menos_fps), Efeito::Piora(Grupo::Fps));
+        assert_eq!(pioras(&fases(&menos_fps, None), &[]), ["FPS médio -24.98%"]);
+        // ... mas junto de uma melhora é aceito, e não aparece.
+        let melhor = quatro(|d| sessao(7.0 + d, 5.0, 150.0 + d, 8.0));
+        assert_eq!(efeito(&base, &melhor), Efeito::Melhora(Grupo::Estabilidade));
+        assert!(pioras(&fases(&melhor, None), &[]).is_empty());
+        // A piora que só a confirmação viu diz a fase.
+        let bom = quatro(|d| sessao(7.0 + d, 5.0, 200.0 + d, 8.0));
+        let f = fases(&bom, Some((&base, &pior)));
+        assert_eq!(pioras(&f, &[]), ["oscilação +29.56% na confirmação"]);
+        // Sem piora em fase nenhuma: nada a dizer.
+        assert!(pioras(&fases(&bom, Some((&base, &bom))), &[]).is_empty());
     }
 
     #[test]
