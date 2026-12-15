@@ -14,7 +14,8 @@ As regras ficam em [`regras/`](regras/). Leia antes o
    `NvApiDriverSettings.h` ou NVIDIA Profile Inspector).
 2. **Evidência medida.** `motivo` e `evidencia` são obrigatórios: medição
    (PresentMon ou os simuladores, veja [Medir](#medir)) com GPU, driver e jogo
-   ou cena, ou fonte oficial. O critério está em
+   ou cena. Fonte oficial entra na `evidencia` só junto com a medição, nunca
+   no lugar dela. O critério está em
    [`regras/candidatos-drs.md`](regras/candidatos-drs.md#critério). Opinião ou
    “dica de fórum” não basta.
 3. **Só regra que passa na régua entra.** O app aplica só regras `estavel`,

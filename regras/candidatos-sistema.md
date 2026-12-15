@@ -216,8 +216,9 @@ em [`varredura-windows.md`](varredura-windows.md).
 |---|---|
 | já medido (fase D: `prioridade-alta-jogo`, `prioridade-acima-normal-jogo`) | 2 |
 | pendente (lote W1: `win32ps-16`, `win32ps-28`) | 2 |
+| reaberto (W1) para o `nvt-medir reinicio`: 3 a medir, 1 já medido (`hags-1`) | 4 |
 | não alcançado (W3) | 16 |
-| descartado (W0 21, W1 12, W2 8, W4 25, W6 1, W7 2) | 69 |
+| descartado (W0 21, W1 8, W2 8, W4 25, W6 1, W7 2) | 65 |
 | consultar | 0 |
 
 A segunda passada achou o único ajuste novo alcançável:

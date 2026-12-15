@@ -2,9 +2,11 @@
 
 Settings globais do perfil do driver NVIDIA fora do guia do AtlasOS, à espera
 de medição, e o rejulgamento das regras atuais pelo critério de estabilidade.
-Como em [`candidatos-atlas.md`](candidatos-atlas.md), um candidato só vira
-regra `estavel` em `base.toml` com ganho medido; estar numa lista de "dicas"
-não conta como evidência.
+Um candidato só vira regra `estavel` em `base.toml` por ganho medido e
+confirmado ou por fonte oficial mais medição sem piora ([Fonte oficial e sem
+piora](#fonte-oficial-e-sem-piora)); estar numa lista de "dicas" não conta
+como evidência. O `decidir --aplicar` só grava o ganho medido; a regra por
+fonte oficial é escrita à mão.
 
 ## Critério
 
