@@ -334,6 +334,9 @@ pub fn orientacao(o: Orientacao) -> &'static str {
 
 #[cfg(test)]
 mod testes {
+    use nv_tuner::deteccao::part_number::Ddr;
+    use nv_tuner::deteccao::xmp::XmpDesligado;
+
     use super::*;
 
     #[test]
@@ -359,6 +362,20 @@ mod testes {
             resultado(&feito, true).texto,
             "1 ajuste aplicado no Windows."
         );
+    }
+
+    #[test]
+    fn a_guia_da_bios_nao_muda_o_veredito() {
+        let p = Painel {
+            ligado: true,
+            xmp: Some(XmpDesligado {
+                ddr: Ddr::Ddr4,
+                atual: 2133,
+                vendida: 3200,
+            }),
+            ..Painel::default()
+        };
+        assert_eq!(veredito(Some(&p)), Veredito::Otimizado);
     }
 
     #[test]

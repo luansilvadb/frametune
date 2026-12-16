@@ -8,6 +8,7 @@ use nvt_drs::{FaixaDinamica, ProfileRef};
 
 use super::{App, Recusa};
 use crate::deteccao::processador::Processador;
+use crate::deteccao::smbios::{self, Smbios, exemplos};
 use crate::motor::ambiente::testes::{BootFalso, EnergiaFalsa};
 use crate::motor::energia::{ALTO_DESEMPENHO, EQUILIBRADO, Fonte, Indice};
 use crate::motor::falso::DriverFalso;
@@ -52,6 +53,7 @@ struct MaquinaFalsa {
     /// Taxa da tela agora, em Hz.
     hz: Rc<Cell<u32>>,
     processador: Option<Processador>,
+    smbios: Option<Smbios>,
     energia: Rc<RefCell<EnergiaFalsa>>,
     boot: Rc<RefCell<BootFalso>>,
 }
@@ -64,6 +66,7 @@ impl MaquinaFalsa {
             hags_sem_nvidia: EstadoHags::Desligado,
             hz: Rc::new(Cell::new(60)),
             processador: None,
+            smbios: None,
             energia: Rc::default(),
             boot: Rc::default(),
         }
@@ -119,6 +122,10 @@ impl Maquina for MaquinaFalsa {
 
     fn processador(&self) -> Option<Processador> {
         self.processador.clone()
+    }
+
+    fn smbios(&self) -> Option<Smbios> {
+        self.smbios.clone()
     }
 
     fn energia(&self) -> Self::Energia {
@@ -388,5 +395,45 @@ fn hags_sem_nvidia_vem_da_leitura_que_nao_passa_pelo_driver() {
         // Só as otimizações em janela; o HAGS fica sem o valor.
         assert_eq!(app.aplicar_em(&m, &mut s), gravados(1));
         assert_eq!(hags(&s), None, "{lido:?}");
+    }
+}
+
+/// Desktop com dois módulos DDR4-3200 rodando em 2133 (XMP desligado).
+fn sem_xmp() -> Option<Smbios> {
+    let modulo = exemplos::modulo(0x54, 0x1A, 0x09, 2133, 2133, "CMK16GX4M2B3200C16");
+    smbios::interpretar(&exemplos::tabela(&[
+        exemplos::chassi(0x03),
+        modulo.clone(),
+        modulo,
+    ]))
+}
+
+/// A linha da BIOS aparece com e sem NVIDIA, ligado ou não e até com o driver
+/// falhando, e não é ajuste pendente.
+#[test]
+fn xmp_desligado_e_so_informado() {
+    for (nome, mut m) in [
+        ("xmp-com", MaquinaFalsa::com_nvidia()),
+        ("xmp-sem", MaquinaFalsa::sem_nvidia()),
+        ("xmp-driver", MaquinaFalsa::maquina(Ok(true), None)),
+    ] {
+        let mut app = app(nome);
+        let mut s = SistemaFalso::default();
+        let antes = app.painel_em(&m, &s);
+        assert_eq!(antes.xmp, None);
+        m.smbios = sem_xmp();
+        let p = app.painel_em(&m, &s);
+        let x = p.xmp.expect("XMP desligado");
+        assert_eq!((x.atual, x.vendida), (2133, 3200), "{nome}");
+        assert_eq!(
+            (p.pendentes, p.sistema.len()),
+            (antes.pendentes, antes.sistema.len()),
+            "{nome}"
+        );
+        if app.aplicar_em(&m, &mut s).is_ok() {
+            app.desfazer_em(&m, &mut s).unwrap();
+            let p = app.painel_em(&m, &s);
+            assert!(!p.ligado && p.xmp.is_some(), "{nome}");
+        }
     }
 }

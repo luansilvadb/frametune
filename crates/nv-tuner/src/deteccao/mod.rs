@@ -11,6 +11,9 @@
 //! - HAGS: [`hags::ler`] diz se a placa suporta e se está ligado neste boot.
 //! - Placa NVIDIA: [`placas::nvidia_presente`], com ou sem driver instalado.
 //! - Processador: [`processador::ler`], nome e núcleos físicos.
+//! - BIOS: [`smbios::ler`] lê chassi, placa-mãe e memória; [`xmp::verificar`]
+//!   diz se o XMP/EXPO está desligado, pela velocidade vendida que
+//!   [`part_number::decodificar`] tira do código da peça.
 //!
 //! Os tipos aqui são independentes de [`crate::nucleo`] e do `nvt-drs`; a
 //! conversão fica em [`crate::motor::varredura`].
@@ -21,11 +24,14 @@ pub mod hags;
 pub mod lacunas;
 pub mod launchers;
 pub mod model;
+pub mod part_number;
 pub mod placas;
 pub mod processador;
 pub mod processos;
 pub mod registro;
+pub mod smbios;
 pub mod vdf;
+pub mod xmp;
 
 pub use arch::{CustoTransformer, FamiliaGpu, GpuArchFacts, arch_facts};
 pub use facts::{

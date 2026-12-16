@@ -16,8 +16,8 @@ Windows.
   e sem ressalva.
 - **Dois padrões a devolver:** arquivo de paginação e TRIM. IPv6 e autotuning de
   TCP são neutros: o app não mexe.
-- **Checagem de pré-voo da BIOS** (0.16.0): XMP/EXPO é o principal
-  [candidato](#bios-checagem-de-pré-voo).
+- **Checagem de pré-voo da BIOS** (0.16.0): entrou só o XMP/EXPO
+  ([detalhe](#bios-checagem-de-pré-voo)).
 - **L2/L3 por registro é [mito](#l2-e-l3-pelo-registro-mito).**
 
 ## Candidatos
@@ -33,9 +33,9 @@ MEXE** (neutro), **BIOS** (o app não grava; no máximo avisa), **NÃO ENTRA** e
 | 3 | IPv6 (`DisabledComponents`) | NÃO MEXE | Neutro por decisão do dono; a Microsoft não recomenda desligar | [Microsoft](https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/configure-ipv6-in-windows) |
 | 4 | TCP: autotuning e `CUBIC` | NÃO MEXE | Neutro por decisão do dono; é vazão de download, não latência em jogo | [Microsoft](https://learn.microsoft.com/en-us/windows-server/networking/technologies/network-subsystem/net-sub-performance-tuning-nics), [Microsoft](https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/receive-window-auto-tuning-for-http) |
 | 5 | Plano de energia Equilibrado | ver a linha 44 | Repete a [linha 44](varredura-windows.md#retriagem-pela-régua-nova-16122026): devolve só em X3D de dois CCDs | [Notebookcheck](https://www.notebookcheck.net/AMD-Ryzen-9-9950X3D-Review-Ryzen-7-9800X3D-levels-of-gaming-performance-and-power-efficiency-for-50-markup-over-the-Ryzen-9-9950X.976049.0.html), [ComputerBase](https://www.computerbase.de/artikel/prozessoren/amd-ryzen-9-7950x3d-test.83096/seite-2) |
-| 6 | XMP/EXPO | **BIOS** (0.16.0) | Ganho real e modesto | [abaixo](#xmpexpo) |
+| 6 | XMP/EXPO | **BIOS** (0.16.0) | Ganho real e modesto; entrou | [abaixo](#xmpexpo) |
 | 7 | Um pente de memória só | **BIOS** (candidato) | Perda medida; com a mesma capacidade, uma fonte só | [abaixo](#candidatos-sem-as-2-fontes) |
-| 8 | Resizable BAR | **BIOS** (só Intel Arc) | A Intel recomenda; em outras placas o resultado é misto | [abaixo](#resizable-bar) |
+| 8 | Resizable BAR | **BIOS** (candidato, só Intel Arc) | Só a Intel recomenda e falta detecção; em outras placas o resultado é misto | [abaixo](#resizable-bar) |
 | 9 | CPPC e driver de chipset em X3D de dois CCDs | **BIOS** (candidato) | Dá para detectar; falta medição isolada | [abaixo](#candidatos-sem-as-2-fontes) |
 | 10 | SMT / Hyper-Threading | sem linha de guia | Resultado misto; manter o padrão | [abaixo](#smt--hyper-threading) |
 | 11 | `SecondLevelDataCache` / `ThirdLevelDataCache` | NÃO ENTRA (mito) | O Windows atual não lê | [abaixo](#l2-e-l3-pelo-registro-mito) |
@@ -95,6 +95,14 @@ em `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management`).
 O app não grava nada: detecta e mostra uma linha de guia só quando acha o
 problema ([decisão 10](direcao.md#como-o-app-trabalha)). Não há Desfazer.
 
+Na 0.16.0 entrou só o [XMP/EXPO](#xmpexpo). O resto ficou fora pela régua:
+
+- [Resizable BAR](#resizable-bar) nas Intel Arc: só a própria Intel recomenda, e
+  não há método de detecção validado.
+- [Um pente só e CPPC](#candidatos-sem-as-2-fontes) em X3D de dois CCDs: sem as
+  2 fontes.
+- [SMT](#smt--hyper-threading): resultado misto, sem linha de guia.
+
 ### XMP/EXPO
 
 **Ganho de cerca de 4–5% sem X3D e de 1–2% com X3D.** A linha de guia não deve
@@ -110,22 +118,64 @@ prometer número grande.
 Não há, entre as páginas abertas, medição atual de DDR4 sem XMP no AM4. O perfil
 é overclock de memória e pode não estabilizar em alguns PCs.
 
-**Como detectar pelo Windows** (`Win32_PhysicalMemory`,
-[Microsoft](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-physicalmemory)):
+**Entrou na 0.16.0.** O app lê o
+[SMBIOS](https://www.dmtf.org/sites/default/files/standards/documents/DSP0134_3.8.0.pdf)
+pelo Windows (`GetSystemFirmwareTable`), sem WMI. É só leitura.
 
-- `ConfiguredClockSpeed` é a velocidade em que a memória está rodando.
-- **Não basta comparar com `Speed`.** No
-  [SMBIOS](https://www.dmtf.org/sites/default/files/standards/documents/DSP0134_3.8.0.pdf)
-  é a velocidade máxima que a BIOS informa; se ela puser o valor JEDEC, os dois
-  ficam iguais com o XMP desligado.
-- A proposta é decodificar a velocidade vendida pelo `PartNumber` (tabela por
-  fabricante, a construir) e avisar só quando o código for reconhecido e
-  `ConfiguredClockSpeed` estiver abaixo dele. Código desconhecido: silêncio.
-  Notebook: fora.
+- **Tipo 3** (chassi): diz se o PC é um notebook.
+- **Tipo 2** (placa-mãe): o modelo cita o chipset.
+- **Tipo 17** (memória): geração, formato, velocidade em uso (`Configured Memory
+  Speed`) e part number de cada módulo.
+- **Velocidade vendida:** sai do part number
+  ([`part_number.rs`](../crates/nv-tuner/src/deteccao/part_number.rs)), só em
+  formatos confirmados em fonte oficial do fabricante.
+- **Aviso:** só com a velocidade em uso abaixo de 95% da vendida
+  ([`xmp.rs`](../crates/nv-tuner/src/deteccao/xmp.rs)).
+- **Não basta comparar com `Speed`.** Esse campo é a velocidade máxima que a BIOS
+  informa. Se ela puser o valor JEDEC, os dois ficam iguais com o XMP desligado.
+
+O app fica calado:
+
+- em notebook, com SODIMM ou memória soldada, ou sem o tipo do chassi;
+- em placa Intel cujo chipset trava a memória (alguns entram na lista por
+  precaução, sem fonte oficial);
+- com kit misto: marca, velocidade vendida ou velocidade em uso diferentes;
+- com três ou quatro módulos DDR5;
+- com código desconhecido;
+- com velocidade em uso fora da faixa esperada: 2100 a 3200 no DDR4 e 3600 a
+  5600 no DDR5.
+
+**Marcas reconhecidas**, só em módulo de desktop:
+
+- Corsair;
+- Kingston FURY e HyperX;
+- TeamGroup T-Force;
+- Patriot Viper;
+- G.Skill, pelo código do kit ou pelo de um pente;
+- Crucial Pro, só DDR5;
+- ADATA XPG.
+
+**Ficaram de fora:**
+
+- **Crucial Ballistix (DDR4):** saiu de catálogo e, na conferência de 16/12,
+  nenhuma página oficial dela pôde ser lida.
+- SODIMM, memória de servidor e módulo sem XMP/EXPO, como os de Samsung, SK hynix
+  e Micron, a Crucial básica e a linha Value da G.Skill.
+
+**Ressalva.** O SMBIOS traz o código gravado no módulo, que pode ser diferente do
+código de venda. Há indícios de códigos curtos em módulos Kingston (ex.:
+`KF3200C16D4/8GX`). Nesses casos o app fica calado. Que o módulo grava o código
+de venda está visto em três casos:
+
+- no Corsair DDR5 e na G.Skill (esta por pente), em capturas oficiais;
+- num Crucial Ballistix lido num PC real, que acrescenta a revisão
+  (`BLS4G4D240FSB.8FBD2`).
+
+Nas outras marcas, não está visto.
 
 ### Resizable BAR
 
-**Só Intel Arc.** A [Intel](https://www.intel.com/content/www/us/en/support/articles/000090831/graphics.html)
+**Só Intel Arc, e ficou fora da 0.16.0.** A [Intel](https://www.intel.com/content/www/us/en/support/articles/000090831/graphics.html)
 diz que ligar pode melhorar o desempenho das Arc; pede CSM desligado e "Above 4G
 Decoding". Fora da Arc o resultado é misto: numa RX 7900 XT em Windows 10
 ([Club386](https://www.club386.com/resizable-bar-on-or-off/)), de −4,1% a +17,5%
