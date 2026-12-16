@@ -1,12 +1,16 @@
 # Candidatos DRS e rejulgamento das regras
 
+> **Registro histórico.** O laboratório que gerava este documento foi removido
+> em 16/12/2026. A régua vigente está em [`README.md`](README.md#princípios) e
+> em [`direcao.md`](direcao.md).
+
 Settings globais do perfil do driver NVIDIA fora do guia do AtlasOS, à espera
 de medição, e o rejulgamento das regras atuais pelo critério de estabilidade.
-Um candidato só vira regra `estavel` em `base.toml` por ganho medido e
-confirmado ou por fonte oficial mais medição sem piora ([Fonte oficial e sem
-piora](#fonte-oficial-e-sem-piora)); estar numa lista de "dicas" não conta
-como evidência. O `decidir --aplicar` só grava o ganho medido; a regra por
-fonte oficial é escrita à mão.
+Um candidato só vira regra `estavel` em `base.toml` pela régua de pesquisa ou
+por ganho medido e confirmado no laboratório
+([princípios](README.md#princípios)); estar numa lista de "dicas" não conta
+como evidência. O `decidir --aplicar` só grava o ganho medido; a regra pela
+pesquisa é escrita à mão.
 
 ## Critério
 
@@ -39,22 +43,28 @@ mais estável.
   base e de candidato, no mesmo grupo, com p ≤ 1/20.
 - **Juntando as APIs:** melhora em pelo menos uma e nenhuma piora: **promover**.
   Melhora numa e piora (ou misto) noutra: **consultar** (decisão humana).
-  Só piora: fora. Nada fora do ruído: fora, sem ganho medido.
+  Só piora: fora. Nada fora do ruído: sem ganho medido, não entra pelo
+  laboratório (e isso não barra a régua de pesquisa).
 - **Rejulgamento:** o candidato `sem-<regra>` mede o nv-tuner sem a regra.
   Ganho aqui quer dizer que a regra atrapalha, e a remoção vai para decisão
   humana; piora confirma a regra.
 
 ### Fonte oficial e sem piora
 
-Desde 15/12/2026 uma regra entra por um de dois caminhos. O de sempre é o
-ganho medido e confirmado, descrito acima. O outro dispensa a confirmação e
-pede as duas coisas juntas:
+**Substituída em 15/12/2026** pela
+[régua de pesquisa](README.md#princípios). O caminho da fonte oficial não vale
+mais e fica aqui como histórico. O veredito `sem piora`, descrito abaixo,
+continua saindo do laboratório.
 
-- **Fonte oficial a favor.** Microsoft, NVIDIA ou o fabricante do hardware
-  diz que o ajuste ajuda em jogo (desempenho, frametime ou latência).
-  Documentação que só descreve o ajuste não conta. Comunidade (fóruns, Blur
-  Busters, AtlasOS, NVIDIA Profile Inspector, imprensa) não é fonte oficial.
-  Fonte retirada pelo próprio autor não vale.
+A régua substituída, também de 15/12/2026, dava dois caminhos. O de sempre era
+o ganho medido e confirmado, descrito acima. O outro dispensava a confirmação
+e pedia as duas coisas juntas:
+
+- **Fonte oficial a favor** (substituído). Microsoft, NVIDIA ou o fabricante
+  do hardware dizendo que o ajuste ajudava em jogo (desempenho, frametime ou
+  latência). Documentação que só descrevia o ajuste não contava. Comunidade
+  (fóruns, Blur Busters, AtlasOS, NVIDIA Profile Inspector, imprensa) não era
+  fonte oficial. Fonte retirada pelo próprio autor não valia.
 - **Medição sem piora.** O `decidir` imprime, abaixo da decisão de cada
   candidato, uma linha `sem piora: sim`, `sem piora: não (…)` ou
   `sem piora: indeterminado (…)`, e guarda o veredito no campo `sem_piora`
@@ -74,18 +84,20 @@ pede as duas coisas juntas:
     confirmação não atrapalha.
 
 O veredito não muda a decisão nem o que o `decidir --aplicar` grava, que é só
-o caminho de sempre. A regra que entra pelo caminho da fonte oficial é
-escrita à mão em `regras/`, com a fonte e a medição na `evidencia`. "Não
-alcançado" pelo simulador não conta como "sem piora": API que ninguém mediu
-deixa o veredito `indeterminado`. A régua vale também para trás
-([retriagem de 15/12/2026](#retriagem-pela-régua-de-15122026)), e os demais
+o caminho de sempre. "Não alcançado" pelo simulador não conta como "sem
+piora": API que ninguém mediu deixa o veredito `indeterminado`. Na régua
+substituída, a regra pela fonte oficial era escrita à mão em `regras/`, com a
+fonte e a medição na `evidencia`, e a régua valia também para trás
+([retriagem de 15/12/2026](#retriagem-pela-régua-de-15122026)). Os demais
 princípios do [`README.md`](README.md#princípios) continuam (energia fora do
 jogo vai para decisão humana, nada que o AtlasOS já aplique).
 
 ### Com reinício
 
-Ajuste que só vale depois de reiniciar (VBS, HVCI, mitigações de CPU, HAGS)
-passa pelo mesmo critério, medido pelo `nvt-medir reinicio`:
+No laboratório, o ajuste que só vale depois de reiniciar (VBS, HVCI,
+mitigações de CPU, HAGS) é medido pelo `nvt-medir reinicio`, com o mesmo
+critério. A campanha de `hvci-0`, `vbs-0` e `mitigacoes-cpu-0` foi cancelada
+em 15/12/2026; o laboratório de reinício segue disponível.
 
 - **A unidade é o boot.** Cada boot mede um lado só, com 3 sessões por API
   resumidas pela mediana; o "4 de cada lado" do critério são 4 boots, e a
@@ -114,9 +126,14 @@ passa pelo mesmo critério, medido pelo `nvt-medir reinicio`:
   linha é do candidato contra o original (as comparações do bloco leem o
   original contra o candidato). O veredito também vai para o `sem_piora` do
   `campanha.json`, e a decisão não muda.
-- **Anticheat.** A trava só bloqueia a proteção que uma fonte oficial diz ser
-  exigida por um anticheat instalado. Hoje: o Riot Vanguard exige VBS e
-  HVCI, e o FACEIT exige VBS. Desligar a VBS leva a HVCI junto, então o
+- **Anticheat.** Para entrar no app, olhar só o anticheat instalado foi
+  **substituído em 15/12/2026** pela
+  [régua de pesquisa](README.md#princípios) e pela regra de anticheat que veio
+  com ela: o app segue todos os anticheats conhecidos, instalados ou não, e
+  nunca desliga a VBS nem a HVCI. O que segue é a trava do laboratório, que
+  continua assim no código. Ela só bloqueia a proteção que uma fonte oficial
+  diz ser exigida por um anticheat instalado. Hoje: o Riot Vanguard exige VBS
+  e HVCI, e o FACEIT exige VBS. Desligar a VBS leva a HVCI junto, então o
   `vbs-0` é bloqueado por quem exige VBS ou HVCI, e o `hvci-0`, que mantém a
   VBS, só por quem exige HVCI. Com o FACEIT instalado, o `hvci-0` passa (com
   aviso) e o `vbs-0` não. Nenhuma fonte diz que um anticheat exija as
@@ -174,18 +191,21 @@ DX11, o método de apresentação só em Vulkan).
 IDs e valores do `NvApiDriverSettings.h` do SDK da NVAPI; o kit confere o
 nome de cada setting no driver antes de gravar.
 
-| Candidato | Setting | Valor | Hipótese |
-|---|---|---|---|
-| `threaded-optimization-on` | Threaded optimization (0x20C1221E) | On (padrão Auto) | Menos custo de driver na thread do jogo em cenas presas na CPU |
-| `threaded-optimization-off` | Threaded optimization (0x20C1221E) | Off | O contrário: menos troca de contexto e frametime mais regular |
-| `vulkan-present-dxgi` | Vulkan/OpenGL present method (0x20D690F8) | Prefer layered on DXGI Swapchain (padrão Auto) | Vulkan pelo caminho de apresentação do DXGI (flip independente) com ritmo mais regular |
-| `lod-bias-clamp` | Texture filtering - Negative LOD bias (0x0019BB68) | Clamp (padrão Allow) | Mips menos detalhados quando o jogo pede LOD negativo: menos custo de amostragem |
-| `af-otimizacoes-on` | Anisotropic filter e sample optimization (0x0084CD70, 0x00E73211) | On (hoje Off pela `baseline-filtragem-pela-aplicacao`) | Menos amostras anisotrópicas; com a filtragem em alto desempenho, pode não mudar nada |
-| `ansel-off` | NVIDIA Predefined Ansel Usage (0x1035DB89) | Desligado | Sem o hook do Ansel no jogo |
+| Candidato | Setting | Valor | Hipótese | [Pesquisa de 15/12](varredura-inspector.md#retriagem-pela-régua-de-pesquisa-15122026) |
+|---|---|---|---|---|
+| `threaded-optimization-on` | Threaded optimization (0x20C1221E) | On (padrão Auto) | Menos custo de driver na thread do jogo em cenas presas na CPU | não passa: nenhuma medição achada |
+| `threaded-optimization-off` | Threaded optimization (0x20C1221E) | Off | O contrário: menos troca de contexto e frametime mais regular | não passa: nenhuma medição achada |
+| `vulkan-present-dxgi` | Vulkan/OpenGL present method (0x20D690F8) | Prefer layered on DXGI Swapchain (padrão Auto) | Vulkan pelo caminho de apresentação do DXGI (flip independente) com ritmo mais regular | **barrada**: piora no laboratório; nada publicado |
+| `lod-bias-clamp` | Texture filtering - Negative LOD bias (0x0019BB68) | Clamp (padrão Allow) | Mips menos detalhados quando o jogo pede LOD negativo: menos custo de amostragem | não passa: nenhuma medição achada |
+| `af-otimizacoes-on` | Anisotropic filter e sample optimization (0x0084CD70, 0x00E73211) | On (hoje Off pela `baseline-filtragem-pela-aplicacao`) | Menos amostras anisotrópicas; com a filtragem em alto desempenho, pode não mudar nada | **barrada** (frágil): piora no laboratório; nada publicado |
+| `ansel-off` | NVIDIA Predefined Ansel Usage (0x1035DB89) | Desligado | Sem o hook do Ansel no jogo | não passa: nenhuma medição achada |
 
 Fora por enquanto:
 
-- **Resizable BAR por perfil:** a GPU de medição (Turing) não tem rBAR.
+- **Resizable BAR por perfil:** a GPU de medição (Turing) não tem rBAR. Pela
+  [pesquisa de 15/12/2026](varredura-inspector.md#retriagem-pela-régua-de-pesquisa-15122026),
+  forçar o rBAR fora da lista da NVIDIA está **barrado** como regra geral (piora
+  publicada em 0,1% low), e nenhum jogo passa sozinho.
 - **P-State 0:** é um ajuste de registro, fora do escopo desta rodada (só
   DRS). Continua no kit (`nvt-medir auto pstate0`), fora de `auto todos`.
 
@@ -542,16 +562,22 @@ tratadas como as documentadas.
   oscilação e latência cerca de 70 % piores no DX11). O External Quiet Mode
   (`0x10115C8D`, no perfil do jogo) prende o jogo perto de 50 FPS; o `decidir`
   deu Consultar e ele não foi promovido.
-- **Pendente:** o lote r2 (valores da retriagem do `Reference.xml`) e o DX11
-  do lote 6 (sessões insuficientes) não foram medidos neste ciclo; veja
+- **Sem medir:** o lote r2 (valores da retriagem do `Reference.xml`) e o DX11
+  do lote 6 (sessões insuficientes) não foram medidos neste ciclo. Desde
+  15/12/2026 não são mais pendência; veja
   [Estado da convergência](varredura-inspector.md#estado-da-convergência).
 
 ## Retriagem pela régua de 15/12/2026
 
-Decisão do dono (15/12/2026): uma regra também entra com fonte oficial
-(NVIDIA, Microsoft ou fabricante do hardware) que diga que o ajuste ajuda em
-jogo, mais medição no simulador sem piora; documentação que só descreve a
-setting e fonte de comunidade não contam, e "não alcançado" não é "sem piora".
+**Histórico.** A régua desta retriagem, a de dois caminhos, foi **substituída
+em 15/12/2026** pela [régua de pesquisa](README.md#princípios). Os desfechos
+abaixo são os da régua antiga. Na nova, a piora medida continua barrando, e
+"sem efeito" não barra.
+
+A decisão substituída dizia que uma regra também entrava com fonte oficial
+(NVIDIA, Microsoft ou fabricante do hardware) a favor do ajuste em jogo, mais
+medição no simulador sem piora; documentação que só descreve a setting e fonte
+de comunidade não contavam, e "não alcançado" não era "sem piora".
 Os candidatos desta página e os dos lotes da varredura foram retriados: 66
 candidatos de driver, dos quais 24 com SemEfeito e medida suficiente. **Nenhum
 vira candidato**: 22 não têm fonte oficial a favor, e os 2 que têm texto
@@ -578,4 +604,54 @@ do OpenGL no Linux. O detalhe, as fontes e as contagens estão em
   piora medida.
 - **Medição antiga:** as execuções de 04/12 não se juntam com medição de hoje,
   porque o sha de `base.toml` e `settings.toml` mudou em 12/12 (regra
-  `hags-ligado`); qualquer candidato que entrar precisa ser medido de novo.
+  `hags-ligado`); decidir qualquer um no laboratório pede medição nova.
+
+## Regras atuais: piora publicada (15/12/2026)
+
+Levantamento do que há publicado de piora em cada regra de
+[`base.toml`](base.toml). **É só levantamento: nenhuma regra mudou, e o dono
+decide.** O que o laboratório mediu está no
+[rejulgamento das regras ativas](#rejulgamento-das-regras-ativas-ciclo-de-0412-simulador-bevy-e-nvt-sim).
+O relatório completo fica em `local/pesquisa/driver-d4.md` (fora do git).
+
+- **Sim:** há medição publicada, no nível da régua, mostrando piora.
+- **Só relatos:** não há medição desse nível.
+- **Não achada:** nada nesta busca, o que não quer dizer que não exista.
+
+| Regra | Piora publicada | Resumo |
+|---|---|---|
+| `baseline-baixa-latencia-ultra` | só relatos | Há relatos de queda de uso da GPU ([Steam, Indiana Jones, 08/12/2024](https://steamcommunity.com/app/2677660/discussions/0/604141990686262037)) e de stutter, sem medição de piora; a única medição atual achada favorece o Ultra, de 18,7 para 10,8 ms ([TechonRamen, 10/12/2026](https://techonramen.com/best-nvidia-app-settings/)). |
+| `energia-desempenho-maximo-por-jogo` | não achada | A única medição atual achada não viu efeito no Cyberpunk ([TechonRamen, 10/12/2026](https://techonramen.com/best-nvidia-app-settings/)). |
+| `baseline-shader-cache` | só relatos | Um relato de 2021 de stutter com o cache ligado ([Steam, Destiny 2](https://steamcommunity.com/app/1085660/discussions/0/3079890849104692909)). |
+| `baseline-indicadores-desligados` | não achada | Não achei medição, relato nem fonte oficial (busca curta, sem link). |
+| `baseline-filtragem-pela-aplicacao` | não achada | O contrário, forçar alta qualidade com AF 16x, custou cerca de 2,5% de FPS ([TechonRamen, 10/12/2026](https://techonramen.com/best-nvidia-app-settings/), com duas mudanças juntas). |
+| `filtragem-alto-desempenho` | não achada | A única medição atual achada não viu efeito: 88,7 e 88,1 FPS contra base de 88,6 a 90,3 ([TechonRamen, 10/12/2026](https://techonramen.com/best-nvidia-app-settings/)). |
+| `sync-desligado` | não achada | Só o tearing e um argumento antigo de consistência do G-SYNC ([Blur Busters, 2017](https://blurbusters.com/gsync/gsync101-input-lag-tests-and-settings/9/)). |
+| `hags-ligado` | piora publicada fora do corte (só relatos pelo corte estrito) | 1% low muito pior em 2 jogos, como Quake 2 RTX (94,4 → 48,3 FPS), mas numa RTX 3080, de 2020, antes do corte de hardware de 2021 ([BabelTechReviews, 03/05/2022](https://babeltechreviews.com/hardware-accelerated-gpu-scheduling-performance/)). |
+| `dlss-cnn-sem-fp8` | não achada | Nada contra o preset E; em RTX 20 e 30, o CNN é mais rápido que o transformer ([PurePC, 09/02/2026](https://www.purepc.pl/test-wydajnosc-nvidia-dlss-upscaling-wszystkie-generacje-geforce-rtx)). |
+| `dlss-recomendado-com-fp8` | **sim** (FPS) | Em RTX 40 e 50, o transformer mais novo custa alguns por cento de FPS ([PurePC, 09/02/2026](https://www.purepc.pl/test-wydajnosc-nvidia-dlss-upscaling-wszystkie-generacje-geforce-rtx)). |
+
+Pontos para o dono:
+
+- **`dlss-recomendado-com-fp8` custa FPS em RTX 40 e 50, em troca de imagem
+  melhor.** No modo Quality, quando a regra troca o CNN pelo preset K, cerca
+  de −6% na RTX 4070
+  ([PurePC](https://www.purepc.pl/test-wydajnosc-nvidia-dlss-upscaling-wszystkie-generacje-geforce-rtx),
+  conta feita sobre os números da página). No modo Performance, de K para M,
+  −4% a −5% em RTX 4080 SUPER e 5070 Ti
+  ([ComputerBase, 09/01/2026](https://www.computerbase.de/artikel/grafikkarten/nvidia-dlss-4-5-super-resolution-test.95687/seite-3)).
+  Jogo que já usa o mesmo modelo não muda. A TechonRamen mediu o override
+  "Recommended" sem efeito numa RTX 4070 Laptop (88,8 e 88,2 FPS, contra base
+  de 88,6 a 90,3).
+- **`dlss-cnn-sem-fp8` usa o preset E** (`dlss_preset` = `e`, ou seja,
+  `0x10E41DF3` = 5). A NVIDIA marca o E como obsoleto e já removeu os presets
+  A a D ([guia do DLSS
+  310.6.0](https://github.com/NVIDIA/DLSS/blob/main/doc/DLSS_Programming_Guide_Release.pdf)).
+  Preset obsoleto não é piora medida, e ninguém verificou o que o driver faz se
+  o E sair.
+- **Energia por jogo pode não ser aplicada.** As notas do driver
+  [617.42](https://us.download.nvidia.com/Windows/617.42/617.42-win11-win10-release-notes.pdf)
+  listaram que "Prefer Maximum Performance" pode não ser aplicado (bug
+  6007998). O item não aparece na 621.01. As notas da 621.40 não abriram.
+- **TechonRamen (10/12/2026)** é um blog, num notebook e num jogo, e o autor
+  escreve que o interruptor global do Smooth Motion "was on for my testing".

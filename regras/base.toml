@@ -1,10 +1,18 @@
 # Regras base do nv-tuner.
 #
-# Toda regra decide por capacidade detectada (Tensor Cores, FP8, VRR, fatos
-# do jogo, preferências), nunca por arquitetura ou modelo de placa: o mesmo
-# raciocínio vale para qualquer GPU NVIDIA suportada. Evidências citam a
-# documentação da NVIDIA e medições com PresentMon (3 capturas de 60 s por
-# estado, mediana); um efeito só conta se passar da variação entre sessões.
+# Toda regra decide por capacidade detectada (suporte, VRR, preferências),
+# nunca por arquitetura ou modelo de placa: o mesmo raciocínio vale para
+# qualquer GPU NVIDIA suportada.
+#
+# Régua: efeito comprovado no Windows 11 e no driver atual; benefício em 2 ou
+# mais fontes técnicas independentes; nenhuma piora medida conhecida; volta com
+# o Desfazer. Uma troca só entra com perda de até 3% e ganho claro. Devolver o
+# padrão do fabricante não precisa provar benefício. Cada `evidencia` traz as
+# fontes, abertas em 16/12/2026; a da gamescom 2019 e a do Igor's Lab, e os
+# números dos gráficos do BabelTechReviews, foram lidos em 15/12/2026.
+#
+# Settings de regras que saíram continuam no catálogo (`settings.toml`): sem
+# elas, o app não devolve o original a quem já as tinha gravadas.
 
 versao_schema = 1
 
@@ -17,33 +25,28 @@ status = "estavel"
 escopo = "global"
 impacto_visual = "nenhum"
 prioridade = 50
-motivo = "Reduz a fila de frames da CPU quando o jogo não tem Reflex; com Reflex, o Reflex do jogo prevalece. O limite de 1 frame pré-renderizado é gravado junto: sem ele a fila continua funda."
-evidencia = "NVIDIA: Ultra Low Latency limita a fila de pré-renderização a 1 frame (just-in-time) em DX9/DX11 sem Reflex. Medição em jogo DX11 sem Reflex: entrada→fóton média caiu de 1,71 para 1,54 ms (faixas sem sobreposição). Simulador nvt-sim (DX11, 1080p, tela cheia), 3 sessões de 60 s por lado: com Maximum pre-rendered frames = 1, a latência CPU→tela média caiu 47% e a p99 49% em relação ao Ultra sem o limite; 1% low +6%, FPS médio −2,1% (latência antes de FPS)."
+motivo = "Corta a latência em jogos sem Reflex e custa cerca de 1,4% de FPS, dentro do limite de 3%; o On não mostrou ganho. Com Reflex, vale o do jogo. O limite de 1 quadro pré-renderizado vai junto. A prova atual é fraca."
+evidencia = """\
+    TechonRamen (10/12/2026; RTX 4070 Laptop, Windows 11 26H2, driver 621.40, Cyberpunk 2077 em DX12), Off, On e Ultra: \
+    18,7, 18,8 e 10,8 ms de render→present; FPS médio 90,6, 89,4 (−1,3%) e 89,3 (−1,4%); 1% low não publicado \
+    (https://techonramen.com/best-nvidia-app-settings/). \
+    Weekly ASCII (10/11/2019; GTX 1650): Ultra −11,8 ms no Apex e −9,4 ms no Rainbow Six Siege; On sem diferença significativa \
+    (https://weekly.ascii.jp/elem/000/001/973/1973183/). \
+    ComputerBase (20/10/2020; RTX 3080 e GTX 1650, Reflex Analyzer; On não testado): com Ultra, de +1% a −8,5% de latência \
+    (https://www.computerbase.de/artikel/grafikkarten/nvidia-reflex-analyzer-test.74007/seite-2). \
+    Prova fraca: a única medição atual é de um blog, num notebook e num jogo; as outras usam drivers de 2019 e 2020; \
+    o Igor's Lab (17/06/2021, Overwatch em DX11) não viu redução no limite de GPU \
+    (https://www.igorslab.de/en/nvidia-zero-and-reflex-vs-at-anti-lag-and-radeon-boost-what-is-better-latencies-in-practice/); \
+    a NVIDIA diz que em DX12 e Vulkan o jogo decide quando enfileirar \
+    (https://www.nvidia.com/en-us/geforce/news/gamescom-2019-game-ready-driver/), e a medição atual é justamente em DX12. \
+    O Reflex do jogo sobrepõe o modo (https://www.nvidia.com/en-us/geforce/guides/system-latency-optimization-guide/). \
+    O limite de 1 quadro acompanha o modo, como recomenda o NVIDIA Profile Inspector \
+    (https://github.com/Orbmu2k/nvidiaProfileInspector)."""
 
 [regra.aplicar]
 low_latency_cpl = "ultra"
 low_latency_enabled = "on"
 prerender_limite = "um"
-
-# Energia: só no perfil de jogos competitivos (spec competitivo F1-11 e §11
-# item 19). Substitui a antiga `baseline-energia-desempenho-maximo` (global); o
-# global volta ao valor de antes da gestão pelo mecanismo de settings que saíram
-# do plano. Jogo fora da base competitiva não recebe energia nem perfil por isso.
-[[regra]]
-id = "energia-desempenho-maximo-por-jogo"
-descricao = "Gerenciamento de energia em desempenho máximo no perfil do jogo competitivo"
-status = "estavel"
-escopo = "por_jogo"
-impacto_visual = "nenhum"
-prioridade = 50
-motivo = "Mantém o clock da GPU estável durante o jogo competitivo, sem quedas em cenas leves ou com carga variável (consistência de clock). Fica só no perfil de jogos competitivos: fora deles, a GPU segue o gerenciamento de energia original."
-evidencia = "competitivo-driver.md §2.6: Prefer maximum performance recomendado por perfil de jogo, pela consistência de clock (o padrão do driver é Normal/Otimizado, 0x5). Sem regressão observada nas medições; ganho não medido isoladamente. Rejulgada pelo nvt-medir (decidir 20261204-140634; execuções 20261204-133833, 20261204-135804): sem ela piora."
-
-[regra.quando]
-jogo_competitivo = true
-
-[regra.aplicar]
-energia = "desempenho_maximo"
 
 [[regra]]
 id = "baseline-shader-cache"
@@ -52,26 +55,18 @@ status = "estavel"
 escopo = "global"
 impacto_visual = "nenhum"
 prioridade = 50
-motivo = "Evita recompilar shaders a cada sessão (engasgos no início das partidas)."
-evidencia = "Padrão do driver NVIDIA (ligado no global); a regra só garante que nenhuma ferramenta anterior o deixou desligado."
+motivo = "Devolve o padrão da NVIDIA (cache ligado), que outro otimizador ou o usuário podem ter desligado; o cache evita recompilar shaders e reduz engasgos. Devolver o padrão do fabricante não precisa provar benefício."
+evidencia = """\
+    Padrão do driver: ligado, PS_SHADERDISKCACHE_DEFAULT \
+    (https://raw.githubusercontent.com/NVIDIA/nvapi/main/NvApiDriverSettings.h). \
+    A ajuda da NVIDIA aponta a compilação de shaders durante o jogo como causa comum de engasgo \
+    (https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/nv3d/Manage_3D_Settings_(reference).htm). \
+    TechonRamen (10/12/2026): na primeira rodada depois de limpar o cache, cerca de 5% menos FPS médio e 1% low cerca de 12% menor \
+    (https://techonramen.com/best-nvidia-app-settings/). \
+    A regra grava só o liga/desliga, não o tamanho do cache."""
 
 [regra.aplicar]
 shader_cache = "on"
-
-[[regra]]
-id = "baseline-indicadores-desligados"
-descricao = "Indicadores de depuração (VRR, MFAA, triple buffering) desligados"
-status = "estavel"
-escopo = "global"
-impacto_visual = "nenhum"
-prioridade = 50
-motivo = "Overlays só servem para verificação manual; o padrão do driver deixa o indicador de VRR ligado."
-evidencia = "O padrão do driver deixa o indicador de VRR ligado; indicadores de MFAA e triple buffering são só de depuração. Desligá-los não muda o desempenho."
-
-[regra.aplicar]
-indicador_vrr = "off"
-indicador_mfaa = "off"
-indicador_triple_buffering = "off"
 
 [[regra]]
 id = "baseline-filtragem-pela-aplicacao"
@@ -80,8 +75,16 @@ status = "estavel"
 escopo = "global"
 impacto_visual = "nenhum"
 prioridade = 50
-motivo = "Forçar AF/AA no driver brigaria com o pipeline do jogo (TAA/DLSS) e pode piorar a imagem ou o desempenho; o padrão da NVAPI é controle da aplicação."
-evidencia = "Padrão da NVAPI é controle da aplicação; ferramentas de otimização costumam deixar AF forçado (ex.: 'Off [Linear]' com otimizações ligadas) no perfil global."
+motivo = "Devolve o padrão da NVIDIA (AF e AA pela aplicação, otimizações de AF desligadas), que outro otimizador ou o usuário podem ter mudado. Devolver o padrão do fabricante não precisa provar benefício. AF forçado de propósito no driver também é desfeito."
+evidencia = """\
+    Padrões do driver: ANISO_MODE_SELECTOR e AA_MODE_SELECTOR pela aplicação; \
+    PS_TEXFILTER_BILINEAR_IN_ANISO e PS_TEXFILTER_ANISO_OPTS2 desligadas \
+    (https://raw.githubusercontent.com/NVIDIA/nvapi/main/NvApiDriverSettings.h). \
+    A NVIDIA chama "Application-controlled" de opção preferida para aplicações com controle próprio de AA \
+    (https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/nv3d/Manage_3D_Settings_(reference).htm). \
+    TechonRamen (10/12/2026): forçar "High quality" e AF 16x juntos deu 87,7 e 85,0 FPS contra 88,6 a 90,3 na base \
+    (https://techonramen.com/best-nvidia-app-settings/). \
+    Efeito visual conhecido: quem forçou AF 16x perde nitidez em jogo sem opção de AF."""
 
 [regra.aplicar]
 af_modo = "aplicacao"
@@ -92,28 +95,24 @@ aa_modo = "aplicacao"
 # ── Sincronismo ──────────────────────────────────────────────────────────────
 
 [[regra]]
-id = "filtragem-alto-desempenho"
-descricao = "Filtragem de textura em alto desempenho no perfil global"
-status = "estavel"
-escopo = "global"
-impacto_visual = "leve"
-prioridade = 50
-motivo = "Reduz o custo da filtragem de textura no driver: mais FPS e frametime mais estável, com pouca perda de nitidez em superfícies muito inclinadas. Recomendado no guia de pós-instalação do AtlasOS."
-evidencia = "Simulador nvt-sim (DX11, 1080p, tela cheia com flip independente), 3 sessões de 60 s por lado, alternadas: FPS médio +8,7%, frametime p99 −15,7%, latência CPU→tela média −8,2% e p99 −15,5%, faixas sem sobreposição. Valor do SDK da NVAPI (QUALITY_ENHANCEMENTS_HIGHPERFORMANCE). Rejulgada pelo nvt-medir (decidir 20261204-140634; execuções 20261204-133833, 20261204-135804): sem ela piora."
-
-[regra.aplicar]
-filtragem_qualidade = "alto_desempenho"
-
-
-[[regra]]
 id = "sync-desligado"
 descricao = "Sem sincronismo: V-Sync forçado desligado e G-SYNC desligado"
 status = "estavel"
 escopo = "global"
 impacto_visual = "nenhum"
 prioridade = 60
-motivo = "Menor latência e sem teto automático de FPS; aceita tearing. O app não oferece G-SYNC nem V-Sync. Desligar o recurso global e o estado herdado deixa o G-SYNC desligado de forma redundante. Sem evidência de ganho no simulador (execuções 20261204-133833, 20261204-135804)."
-evidencia = "Medição em jogo DX11 a 240 Hz: G-SYNC + V-Sync + limite ficou em 224,3 FPS (contra 391,5 sem sincronismo) e entrada→fóton p99 5,27 ms (contra 3,58); sem sincronismo, Present→exibição média caiu de 0,86 para 0,64 ms."
+motivo = "Decisão de ambiente: menor latência e sem teto automático de FPS; aceita tearing. O app não oferece G-SYNC nem V-Sync. Desligar o recurso global e o estado herdado deixa o G-SYNC desligado de forma redundante."
+evidencia = """\
+    9th Impact (13/08/2026, atualizado em 07/12/2026; RTX 4080 Super, 360 Hz, CS2 com Reflex, um autor): \
+    6,2 ms sem sincronismo contra 7,1 ms com G-SYNC + V-Sync + Reflex \
+    (https://9thimpact.com/variable-refresh-rate/). \
+    Wccftech (22/01/2026; RTX 4090, Windows 11 25H2, 120 Hz, Cyberpunk 2077): só V-Sync, 52,1 ms contra cerca de 20 ms \
+    com limite de FPS e sem V-Sync; na mesma tabela, Reflex + V-Sync/G-SYNC deu 17,6 ms, \
+    então a diferença grande é do V-Sync sozinho \
+    (https://wccftech.com/how-fps-limiters-impact-gameplay-a-guide/). \
+    A NVIDIA recomenda desligar o V-Sync se o tearing for aceitável \
+    (https://www.nvidia.com/en-us/geforce/guides/system-latency-optimization-guide/). \
+    O que se perde: a imagem sem tearing que G-SYNC + V-Sync dá."""
 
 [regra.aplicar]
 vsync = "force_off"
@@ -121,9 +120,8 @@ gsync_global = "off"
 gsync_app_state = "forcar_off"
 
 # ── Windows ──────────────────────────────────────────────────────────────────
-# Entrou por decisão do dono, com uma rodada só e sem a confirmação que o
-# critério pede (candidatos-sistema.md). A condição é o suporte, não o estado:
-# com o HAGS já ligado, o app não grava nada.
+# A condição é o suporte, não o estado: com o HAGS já ligado, o app não grava
+# nada.
 
 [[regra]]
 id = "hags-ligado"
@@ -132,61 +130,22 @@ status = "estavel"
 escopo = "global"
 impacto_visual = "nenhum"
 prioridade = 50
-motivo = "No DX11 medido, o HAGS ligado deu menos latência e mais FPS; no DX12 foi um pouco pior em estabilidade e nos picos de latência, e no Vulkan, em estabilidade. Entrou por decisão do dono, sem a rodada de confirmação. Vale no próximo reinício do PC; o app não reinicia."
-evidencia = "Uma rodada só, sem confirmação: nvt-medir reinicio, campanha 20261212-151048, 4 boots ligado e 4 desligado, 3 sessões de 12 s por API em cada um. Ligado contra desligado: DX11 (nvt-sim) CPU→tela média −3,75% e FPS médio +3,32%; DX12 (nvt-bevy) 1% low −1,50% e entrada→tela p99 +1,13%, piores; Vulkan (nvt-bevy) oscilação +5,01%, pior. Só uma RTX 2060 SUPER, driver 621.40, em cenas de teste; sem medição em outra GPU nem em jogo."
+motivo = "O DLSS Frame Generation exige o HAGS ligado. O teste atual não mostra perda de FPS; o custo conhecido é mais VRAM comprometida. Vale no próximo reinício do PC; o app não reinicia."
+evidencia = """\
+    NVIDIA, guia do DLSS-G: sem o HAGS ligado, o Frame Generation fica indisponível \
+    (https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS_G.md). \
+    A CD Projekt Red confirma o requisito \
+    (https://support.cdprojektred.com/en/cyberpunk/pc/saves/issue/2369/how-to-enable-dlss-frame-generation). \
+    XDA (27/04/2026; RTX 2070 Super 8 GB, Ryzen 5 1600): desligar custou 3 a 5 FPS; \
+    ligado, há cerca de 950 MB a mais de VRAM comprometidos \
+    (https://www.xda-developers.com/i-turned-off-hags-and-gained-a-gigabyte-of-vram-with-almost-no-fps-loss/). \
+    Piora antiga, fora do hardware e do driver atuais: BabelTechReviews (03/05/2022; RTX 3080, Windows 11 21H2, driver 512.15), \
+    do HAGS desligado para o ligado, 1% low de 101,6 para 78,4 no LEGO Builder's Journey e de 94,4 para 48,3 no Quake II RTX \
+    (https://babeltechreviews.com/hardware-accelerated-gpu-scheduling-performance/). \
+    Não foi achada medição atual em RTX 40 ou 50."""
 
 [regra.quando]
 hags_suportado = true
 
 [regra.aplicar]
 hags = "ligado"
-
-# ── DLSS ─────────────────────────────────────────────────────────────────────
-# Um preset por capacidade, em qualquer GPU RTX: sem FP8 nos Tensor Cores, o
-# modelo CNN (preset E); com FP8, o transformer que o driver recomenda. GPU sem
-# Tensor Cores (GTX 16) ou jogo sem DLSS: nenhuma regra. Só usa o perfil do
-# driver, sem tocar nos arquivos do jogo (seguro com anticheat de kernel).
-
-[[regra]]
-id = "dlss-cnn-sem-fp8"
-descricao = "DLSS-SR com preset E (CNN) forçado pelo driver em GPU sem FP8"
-status = "estavel"
-escopo = "por_jogo"
-impacto_visual = "leve"
-prioridade = 50
-motivo = "Sem FP8 nos Tensor Cores, o modelo transformer (presets J/K e seguintes) custa caro; o preset E (CNN) recupera FPS com perda visual pequena."
-evidencia = "NVIDIA: o modelo transformer usa FP8 nos Tensor Cores das GPUs com suporte; sem FP8 ele roda em precisão maior e custa mais. Medição em jogo UE5 com DLSS 310.6 em GPU sem FP8: preset E deu +16,8% FPS médio, +15,7% 1% low, −14,1% frametime p99 e −15,1% entrada→fóton média, de 3 a 5 vezes a variação entre sessões."
-
-[regra.quando]
-tem_tensor_cores = true
-tensor_fp8 = false
-jogo_dlss = true
-
-# Com FP8 a GPU não precisa do modelo CNN: quem cobre é dlss-recomendado-com-fp8.
-[regra.motivo_quando_nao_aplica]
-tensor_fp8 = "gpu_nao_precisa"
-
-[regra.aplicar]
-dlss_override = "on"
-dlss_perfil_preset = "personalizado"
-dlss_preset = "e"
-
-[[regra]]
-id = "dlss-recomendado-com-fp8"
-descricao = "DLSS-SR com o preset recomendado pelo driver (transformer mais novo) em GPU com FP8"
-status = "estavel"
-escopo = "por_jogo"
-impacto_visual = "nenhum"
-prioridade = 50
-motivo = "Com FP8 nos Tensor Cores, o modelo transformer custa pouco e melhora a imagem; o override usa a DLL mais nova do driver e o preset que ele recomenda, acompanhando drivers futuros sem atualizar o app."
-evidencia = "NVIDIA: override de DLSS (NVIDIA App, 'Recomendado'/'Latest') troca a DLL pela do driver e escolhe o preset transformer atual; o modelo transformer usa FP8 nos Tensor Cores das GPUs com suporte."
-
-[regra.quando]
-tem_tensor_cores = true
-tensor_fp8 = true
-jogo_dlss = true
-
-[regra.aplicar]
-dlss_override = "on"
-dlss_perfil_preset = "recomendado"
-dlss_preset = "recomendado"

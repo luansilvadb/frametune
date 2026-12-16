@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-Ajusta o driver NVIDIA, global e por jogo, para menor input lag e frametime estável.
+O FrameTune é um pré-voo para jogar. Ele ajusta o driver NVIDIA, a tela e o Windows, para menor input lag com frametime estável. A configuração dos jogos fica como você deixou. O Desfazer tudo volta ao que era antes.
 
 Se o agendamento de GPU acelerado por hardware (HAGS) do Windows estiver desligado e a placa suportar, o FrameTune também liga. Isso passa a valer quando você reiniciar o PC.
 

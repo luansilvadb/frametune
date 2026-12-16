@@ -4,12 +4,15 @@
 #   id                   kebab-case, único
 #   executaveis          nomes de exe (comparação sem diferenciar maiúsculas)
 #   steam_appid          opcional; se informado e diferente, não casa
-#   anticheat            vac | vanguard | eac | battleye | eac_battleye | ricochet
-#                        | blizzard | netease | proprio
+#   anticheat            vac | vanguard | eac | battleye | eac_battleye | eac_denuvo
+#                        | javelin | ricochet | blizzard | netease | proprio
 #   processos_protegidos processos vigiados além dos executáveis
 #   orientacoes          códigos do que ajustar dentro do jogo (o texto fica na UI)
 #
-# Itens marcados com "# a confirmar" estão por verificar em máquina real.
+# Dica segue a régua de pesquisa (README.md): só `reflex_on` passou. Todo jogo
+# com `reflex = true` tem ["reflex_on"]; os demais, [].
+#
+# Itens marcados com "# a confirmar" seguem sem confirmação.
 
 versao_schema = 3
 
@@ -23,7 +26,7 @@ limitador_nativo = true                      # fps_max
 anticheat = "vac"
 anticheat_kernel = false
 processos_protegidos = []
-orientacoes = ["reflex_on_boost", "limitador_do_jogo", "tela_cheia", "vsync_jogo_off"]
+orientacoes = ["reflex_on"]
 evidencia = "NVIDIA Reflex supported products; competitivo-jogos.md §2"
 
 [[jogo]]
@@ -34,8 +37,11 @@ reflex = true
 limitador_nativo = true
 anticheat = "vanguard"
 anticheat_kernel = true
-processos_protegidos = []                    # vgc.exe roda desde o boot: não entra (F1-06)
-orientacoes = ["reflex_on_boost", "sem_limite_com_reflex", "tela_cheia"]
+# vgc.exe roda desde o boot: não entra (F1-06). Há um modo opcional do
+# Vanguard (On-Demand, 24/06/2026) em que ele só roda com o jogo aberto
+# (fontes secundárias em local/pesquisa/jogo-j2.md).
+processos_protegidos = []
+orientacoes = ["reflex_on"]
 evidencia = "NVIDIA Reflex supported products; competitivo-jogos.md §3"
 
 [[jogo]]
@@ -47,7 +53,7 @@ limitador_nativo = true
 anticheat = "vanguard"
 anticheat_kernel = true
 processos_protegidos = []
-orientacoes = ["limitador_do_jogo", "tela_cheia", "vsync_jogo_off"]
+orientacoes = []
 evidencia = "competitivo-jogos.md §4 (DX11, sem Reflex)"
 
 [[jogo]]
@@ -59,7 +65,7 @@ limitador_nativo = true
 anticheat = "eac_battleye"
 anticheat_kernel = true
 processos_protegidos = []
-orientacoes = ["reflex_on_boost", "limitador_do_jogo", "tela_cheia", "modo_performance_opcional"]
+orientacoes = ["reflex_on"]
 evidencia = "NVIDIA Reflex supported products; Epic; competitivo-jogos.md §5"
 
 [[jogo]]
@@ -67,16 +73,16 @@ id = "apex"
 nome = "Apex Legends"
 executaveis = [
     "r5apex.exe",
-    "r5apex_dx12.exe",                       # a confirmar
+    "r5apex_dx12.exe",                       # terceiros (jogo-j3.md)
 ]
 steam_appid = 1172470
 reflex = true
 limitador_nativo = true                      # +fps_max
-anticheat = "eac"
+anticheat = "javelin"                        # desde 29/09/2026 (antes, EAC)
 anticheat_kernel = true
 processos_protegidos = []
-orientacoes = ["reflex_on_boost", "fps_max_launch_ea", "resolucao_adaptativa_off"]
-evidencia = "NVIDIA Reflex supported products; EA; competitivo-jogos.md §6"
+orientacoes = ["reflex_on"]
+evidencia = "NVIDIA Reflex supported products; EA, Javelin no Apex: https://www.ea.com/games/apex-legends/apex-legends/news/javelin-anticheat-announcement; competitivo-jogos.md §6"
 
 [[jogo]]
 id = "overwatch2"
@@ -87,7 +93,7 @@ limitador_nativo = true
 anticheat = "blizzard"
 anticheat_kernel = false                     # a confirmar
 processos_protegidos = []
-orientacoes = ["reflex_on", "reflex_on_boost", "reduce_buffering"]
+orientacoes = ["reflex_on"]
 evidencia = "NVIDIA Reflex supported products; competitivo-jogos.md §7"
 
 [[jogo]]
@@ -95,7 +101,7 @@ id = "r6-siege"
 nome = "Rainbow Six Siege"
 executaveis = [
     "RainbowSix.exe",
-    "RainbowSix_BE.exe",                     # a confirmar
+    "RainbowSix_BE.exe",                     # inicializador do BattlEye (jogo-j4.md)
 ]
 steam_appid = 359550
 reflex = true
@@ -103,13 +109,16 @@ limitador_nativo = true                      # FPSLimit
 anticheat = "battleye"
 anticheat_kernel = true
 processos_protegidos = []
-orientacoes = ["reflex_on_boost", "fps_limit_cpu_100"]
+orientacoes = ["reflex_on"]
 evidencia = "NVIDIA Reflex supported products; Ubisoft; competitivo-jogos.md §8"
 
 [[jogo]]
 id = "cod"
 nome = "Call of Duty"
 executaveis = [
+    # Jogo atual: Modern Warfare 4 (outubro de 2026). Terceiros dizem que
+    # roda como cod.exe desde a Temporada 1; antes dela, um guia citava
+    # cod26-cod.exe. Conferir no Gerenciador de Tarefas (jogo-j3.md).
     "cod.exe",                               # a confirmar
 ]
 reflex = true
@@ -117,8 +126,8 @@ limitador_nativo = true
 anticheat = "ricochet"
 anticheat_kernel = true
 processos_protegidos = []
-orientacoes = ["reflex_on_boost", "limitador_do_jogo"]
-evidencia = "NVIDIA Reflex supported products; Activision (Ricochet); competitivo-jogos.md §9"
+orientacoes = ["reflex_on"]
+evidencia = "NVIDIA Reflex supported products; Activision (Ricochet); Modern Warfare 4: https://support.activision.com/modern-warfare-4/articles/pc-system-requirements-for-modern-warfare-4; competitivo-jogos.md §9"
 
 [[jogo]]
 id = "rocket-league"
@@ -130,7 +139,7 @@ limitador_nativo = true
 anticheat = "eac"
 anticheat_kernel = true
 processos_protegidos = []
-orientacoes = ["limitador_do_jogo", "vsync_jogo_off", "one_frame_thread_lag_off"]
+orientacoes = []
 evidencia = "Epic (Easy Anti-Cheat no Rocket League); competitivo-jogos.md §10"
 
 [[jogo]]
@@ -138,56 +147,56 @@ id = "pubg"
 nome = "PUBG: Battlegrounds"
 executaveis = ["TslGame.exe"]
 steam_appid = 578080
-reflex = true
+reflex = false
 limitador_nativo = true
 anticheat = "battleye"
 anticheat_kernel = true
 processos_protegidos = []
-orientacoes = ["reflex_on_boost", "limitador_do_jogo"]
-evidencia = "NVIDIA Reflex supported products; Krafton; competitivo-jogos.md §11"
+orientacoes = []
+evidencia = "Sem Reflex: fora de https://www.nvidia.com/en-us/geforce/technologies/reflex/supported-products/ e sem chave de Reflex nas amostras de GameUserSettings.ini (jogo-j4.md); Krafton; competitivo-jogos.md §11"
 
 [[jogo]]
 id = "dota2"
 nome = "Dota 2"
 executaveis = ["dota2.exe"]
 steam_appid = 570
-reflex = false
+reflex = true
 limitador_nativo = true                      # fps_max (padrão 120)
 anticheat = "vac"
 anticheat_kernel = false
 processos_protegidos = []
-orientacoes = ["fps_max_padrao_baixo"]
-evidencia = "Valve (VAC); competitivo-jogos.md §12"
+orientacoes = ["reflex_on"]
+evidencia = "NVIDIA, Reflex no Dota 2 (nov/2022): https://www.nvidia.com/en-us/geforce/news/dota-2-geforce-rtx-nvidia-reflex-support-available-now/; Valve (VAC); competitivo-jogos.md §12"
 
 [[jogo]]
 id = "marvel-rivals"
 nome = "Marvel Rivals"
 executaveis = [
-    "Marvel-Win64-Shipping.exe",             # a confirmar
+    "Marvel-Win64-Shipping.exe",             # FAQ oficial (jogo-j5.md)
 ]
 steam_appid = 2767030
 reflex = true
 limitador_nativo = true
 anticheat = "netease"
-anticheat_kernel = true                      # a confirmar (relatos inconsistentes; conservador)
+anticheat_kernel = true                      # driver NEP* visto em um PC (jogo-j5.md)
 processos_protegidos = []
-orientacoes = ["reflex_on_boost", "limitador_do_jogo"]
-evidencia = "NetEase, lista de software proibido (2025-02-26); competitivo-jogos.md §13"
+orientacoes = ["reflex_on"]
+evidencia = "NetEase, lista de software proibido (2025-02-26); NetEase, FAQ (executável): https://www.marvelrivals.com/guide/20241201/41348_1197223.html; competitivo-jogos.md §13"
 
 [[jogo]]
 id = "deadlock"
 nome = "Deadlock"
 executaveis = [
-    "deadlock.exe",                          # a confirmar
+    "deadlock.exe",                          # manifesto do jogo (jogo-j1.md)
 ]
 steam_appid = 1422450
 reflex = true
 limitador_nativo = true                      # fps_max
-anticheat = "vac"
+anticheat = "proprio"                        # anticheat da Valve, não VAC
 anticheat_kernel = false
 processos_protegidos = []
-orientacoes = ["reflex_on", "limitador_do_jogo"]
-evidencia = "NVIDIA Reflex supported products; Valve; competitivo-jogos.md §14"
+orientacoes = ["reflex_on"]
+evidencia = "NVIDIA Reflex supported products; Valve, anticheat próprio (26/09/2024): https://steamdb.com/en/deadlock/patches/09-26-2024-update-33015; competitivo-jogos.md §14"
 
 [[jogo]]
 id = "the-finals"
@@ -196,8 +205,8 @@ executaveis = ["Discovery.exe"]
 steam_appid = 2073850
 reflex = true
 limitador_nativo = true                      # FrameRateLimit
-anticheat = "eac"                            # EAC + sistema próprio da Embark
+anticheat = "eac_denuvo"
 anticheat_kernel = true
 processos_protegidos = []
-orientacoes = ["reflex_on", "limitador_do_jogo"]
-evidencia = "NVIDIA Reflex supported products; Embark; competitivo-jogos.md §15"
+orientacoes = ["reflex_on"]
+evidencia = "NVIDIA Reflex supported products; Embark, EAC (FAQ de 16/02/2026): https://id.embark.games/the-finals/support/faq/78-system-integrity-violation; Denuvo Anti-Cheat (Season 8): https://www.reachthefinals.com/patchnotes/800; competitivo-jogos.md §15"

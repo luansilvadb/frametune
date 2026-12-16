@@ -1,5 +1,9 @@
 # Varredura do Windows (busca aberta, fase E4)
 
+> **Registro histórico.** O laboratório que gerava este documento foi removido
+> em 16/12/2026. A régua vigente está em [`README.md`](README.md#princípios) e
+> em [`direcao.md`](direcao.md).
+
 Registro da busca aberta por ajustes do Windows (PRD `maximizar-experiencia-jogo`
 §7.E4): uma linha por ajuste considerado, com o desfecho. Mantido à mão. As
 passadas só leram o registro (`reg query`) e as fontes; nada foi gravado no
@@ -28,8 +32,9 @@ Windows. O resumo fica em [`candidatos-sistema.md`](candidatos-sistema.md).
 - **Estado da máquina que o Atlas atual não explica** (vale anotar na base de
   medição): `SystemResponsiveness = 0` (abaixo de 10 o Windows usa 20 [M1]),
   `NetworkThrottlingIndex = 0xFFFFFFFF`, Game DVR já desligado
-  (`GameDVR_Enabled = 0`, `AppCaptureEnabled = 0`) e VBS ligado (escolha feita
-  na instalação).
+  (`GameDVR_Enabled = 0`, `AppCaptureEnabled = 0`), VBS ligado (escolha feita
+  na instalação) e plano de energia ativo Alto desempenho (o padrão do Windows
+  11 é o Equilibrado; lido em 15/12/2026).
 
 ## Fontes
 
@@ -61,7 +66,7 @@ Todas acessadas em 04/12/2026, fora as com data própria. Nenhum valor do regist
 | [M22] | Windows IT Pro Blog (Microsoft), Expanding memory integrity protection across Windows devices (01/09/2026; acesso em 15/12/2026) | https://techcommunity.microsoft.com/blog/windows-itpro-blog/expanding-memory-integrity-protection-across-windows-devices/4551984 |
 | [N1] | NVIDIA KB 5157 (MPO, `OverlayTestMode = 5`, reiniciar) | https://nvidia.custhelp.com/app/answers/detail/a_id/5157/ |
 | [N2] | NVIDIA GeForce News, DirectX 12 Ultimate Game Ready Driver Released (24/06/2020; acesso em 15/12/2026) | https://www.nvidia.com/en-us/geforce/news/directx-12-ultimate-game-ready-driver/ |
-| [C1] | Gist (comunidade) sobre `PerfOptions`: `IoPriority` 0–2, `PagePriority` 1–5, `CpuPriorityClass = 4` não honrado | https://gist.github.com/HelderMagalhaes/899766e74da8cd3923fd47c41c07b320 |
+| [C1] | Gist (comunidade) sobre `PerfOptions`: `IoPriority` 0–2, `PagePriority` 1–5, `CpuPriorityClass = 4` (anotado em 04/12 como não honrado; a leitura de 15/12 não traz a ressalva) | https://gist.github.com/HelderMagalhaes/899766e74da8cd3923fd47c41c07b320 |
 | [C2] | Dump Analysis (2008), `IoPriority`/`PagePriority` em dumps | https://www.dumpanalysis.org/blog/index.php/2008/01/27/io-and-memory-priority-in-vista/ |
 | [C3] | The Verge (imprensa), Disabling these Windows 11 security features could improve gaming performance (06/10/2022; acesso em 15/12/2026): cita o artigo [M19] | https://www.theverge.com/2022/10/6/23390623/microsoft-windows-11-disable-security-features-improve-gaming-performance |
 | [C4] | TechRadar (imprensa), Are you a gamer running Windows 11? Here's Microsoft's advice to speed up games (acesso em 15/12/2026): cita o artigo [M19] | https://www.techradar.com/news/are-you-a-gamer-running-windows-11-heres-microsofts-advice-to-speed-up-games |
@@ -96,6 +101,70 @@ Todas acessadas em 04/12/2026, fora as com data própria. Nenhum valor do regist
 | [R1] | Repositório: `crates/nvt-medir/src/candidatos.rs` (`game-mode-off`, `owg-on`, `prioridade-alta-jogo`, `prioridade-acima-normal-jogo`) e [`candidatos-sistema.md`](candidatos-sistema.md) | — |
 | [R2] | Repositório: `crates/nvt-sim/src/janela.rs` (raw input com `RIDEV_INPUTSINK`; `SendInput` só de teclado) e busca em `crates/` sem `timeBeginPeriod`, `AvSetMmThreadCharacteristics`, `SetFullscreenState` nem `SetProcessInformation` | — |
 | [R3] | Repositório: `crates/nvt-medir/src/promocao.rs` (`validar_declaradas`, `decidir`) e `crates/nvt-ambiente/src/regras.rs` (`sha_settings`, `sha_base`) | — |
+| [S1] | MakeUseOf, Afam Onyimadu, um mês com o Windows Game Mode ligado e desligado (12/07/2026) (acesso em 15/12/2026) | https://www.makeuseof.com/i-tested-windows-game-mode-for-month-what-benchmarks-actually-showed/ |
+| [S2] | XDA, Abhinav Raj, teste de vários "game modes" (18/11/2025) (acesso em 15/12/2026) | https://www.xda-developers.com/i-tested-multiple-pc-game-modes-heres-what-works-best/ |
+| [S3] | MakeUseOf, Shaheer Khan, Game Mode desligado (01/08/2026) (acesso em 15/12/2026) | https://www.makeuseof.com/disabled-game-mode-gained-back-cpu-performance-didnt-know-lost/ |
+| [S4] | Xbox Wire, Tips on Windows 10 and Game DVR optimization (14/10/2016) (acesso em 15/12/2026) | https://news.xbox.com/en-us/2016/10/14/tips-on-windows-10-and-game-dvr-optimization |
+| [S5] | GitHub, Win11Debloat, issue #784 (04/10/2026; relato não confirmado) (acesso em 15/12/2026) | https://github.com/Raphire/Win11Debloat/issues/784 |
+| [S6] | DirectX Developer Blog, Updates in graphics and gaming (16/02/2022) (acesso em 15/12/2026) | https://devblogs.microsoft.com/directx/updates-in-graphics-and-gaming/ |
+| [S7] | DirectX Developer Blog, prévia do Auto HDR no PC (17/03/2021) (acesso em 15/12/2026) | https://devblogs.microsoft.com/directx/auto-hdr-preview-for-pc-available-today/ |
+| [S8] | NVIDIA, notas do driver RTX/Quadro 596.36 (28/04/2026) (acesso em 15/12/2026) | https://us.download.nvidia.com/Windows/Quadro_Certified/596.36/596.36-win10-win11-nvidia-rtx-quadro-release-notes.pdf |
+| [S9] | NVIDIA, FrameView 2.0 Release Notes (11/09/2026) (acesso em 15/12/2026) | https://www.nvidia.com/en-us/geforce/technologies/frameview/release-notes/ |
+| [S10] | Microsoft Learn, For best performance, use DXGI flip model (revisto em 15/04/2026) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/for-best-performance--use-dxgi-flip-model |
+| [S11] | GitHub, Danil1ch, Windows 11 + CS2 Optimization Research (03/07/2026) (acesso em 15/12/2026) | https://github.com/Danil1ch/Windows-11-CS2-Optimization-Research |
+| [S12] | GitHub, MPO-GPU-FIX, issue #26 (31/12/2025) (acesso em 15/12/2026) | https://github.com/RedDot-3ND7355/MPO-GPU-FIX/issues/26 |
+| [S13] | GitHub, 9Erza, CS2 Optimization Guide & Performance Benchmarks (testes de 17 a 22/04/2026) (acesso em 15/12/2026) | https://github.com/9Erza/CS2-Optimization-Guide |
+| [S14] | Microsoft Learn, MEMORY_PRIORITY_INFORMATION (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-memory_priority_information |
+| [S15] | MakeUseOf, Suman Biswas, ajustes de rede do Windows (30/10/2026) (acesso em 15/12/2026) | https://www.makeuseof.com/i-tested-the-windows-network-tweaks-gamers-swear-by-and-only-one-lowered-my-ping/ |
+| [S16] | GitHub, plankeeee, Better Timer Resolution (gráfico de 09/07/2024) (acesso em 15/12/2026) | https://github.com/plankeeee/BetterTimerResolution |
+| [S17] | Microsoft Learn, Taking Advantage of High-Definition Mouse Movement (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/dxtecharts/taking-advantage-of-high-dpi-mouse-movement |
+| [S18] | Microsoft Learn, Kernel-mode Hardware-enforced Stack Protection (30/10/2024) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows-server/security/kernel-mode-hardware-stack-protection |
+| [S19] | Microsoft Support, Notifications and Do Not Disturb in Windows (acesso em 15/12/2026) | https://support.microsoft.com/en-us/windows/experience/notifications-and-do-not-disturb-in-windows |
+| [S20] | note.com, 最適化おじさん(K), ajustes medidos (11/05/2025; sem hardware nem método) (acesso em 15/12/2026) | https://note.com/legit_raven3477/n/n783b446da975 |
+| [S21] | Microsoft Support, Windows background apps and your privacy (acesso em 15/12/2026) | https://support.microsoft.com/en-us/windows/privacy/windows-background-apps-and-your-privacy |
+| [S22] | Microsoft Learn, Fault Tolerant Heap (Windows 7; revisto em 31/05/2018) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/win7appqual/fault-tolerant-heap |
+| [S23] | Tom's Hardware, Jarred Walton, desempenho do NVIDIA App (16/12/2024) (acesso em 15/12/2026) | https://www.tomshardware.com/pc-components/gpus/we-tested-nvidia-app-performance-problems-games-run-up-to-15-percent-slower-with-the-app |
+| [S24] | NVIDIA, destaques das versões do NVIDIA App (11.0.1) (acesso em 15/12/2026) | https://www.nvidia.com/en-eu/software/nvidia-app/release-highlights/ |
+| [S25] | Digital Trends, Jacob Roach, desempenho do NVIDIA App (16/12/2024) (acesso em 15/12/2026) | https://www.digitaltrends.com/computing/nvidia-app-performance-loss-tested/ |
+| [S26] | VideoCardz, reproduz a TechSpot sobre o NVIDIA App (29/06/2026) (acesso em 15/12/2026) | https://videocardz.com/newz/nvidia-app-has-no-measurable-fps-impact-but-filters-can-reduce-performance-by-up-to-10 |
+| [S27] | TechPowerUp, análise do Ryzen 9 9950X3D2 (09/06/2026) (acesso em 15/12/2026) | https://www.techpowerup.com/review/amd-ryzen-9-9950x3d2-dual-edition/28.html |
+| [S28] | RigPolice, Vadim Cheban, estacionamento de núcleos (21/07/2026, atualizado em 29/11/2026) (acesso em 15/12/2026) | https://rigpolice.com/system/articles/disable-cpu-core-parking/ |
+| [S29] | HexHardware, Anshul Rana, C-states desligados (17/11/2026) (acesso em 15/12/2026) | https://hexhardware.com/i-tried-disabling-cpu-c-states-for-gaming-heres-what-happened/ |
+| [S30] | Microsoft Learn, IDLEDISABLE (09/11/2015) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/previous-versions/mt422913(v=vs.85) |
+| [S31] | Microsoft Learn, BCDEdit /set (29/04/2024) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/bcdedit--set |
+| [S32] | Fórum da Blizzard, `UseLargePages` no WoW (03/02/2024; relato) (acesso em 15/12/2026) | https://us.forums.blizzard.com/en/wow/t/disable-large-pages-uselargepages-for-wow-classic-era-possibly-other-versions/1779964 |
+| [S33] | Riot Games, erro VAN9002: o Vanguard exige o Control Flow Guard (acesso em 15/12/2026) | https://support.riotgames.com/en-us/riot/client/error-van-9002 |
+| [S34] | GitHub, KytyPS5, issue 240 (29/10/2026) (acesso em 15/12/2026) | https://github.com/chenxiao07/KytyPS5/issues/240 |
+| [S35] | Microsoft Support, proteção contra vírus e ameaças (aviso sobre exclusões) (acesso em 15/12/2026) | https://support.microsoft.com/en-us/windows/security/threat-malware-protection/virus-and-threat-protection-in-the-windows-security-app |
+| [S36] | RigPolice, Vadim Cheban, modo MSI (24/11/2026) (acesso em 15/12/2026) | https://rigpolice.com/system/articles/enable-msi-mode/ |
+| [S37] | Windows Latest, SysMain desligado em dois PCs (26/10/2026) (acesso em 15/12/2026) | https://www.windowslatest.com/2026/10/26/everyone-says-disabling-sysmain-speeds-up-windows-11-so-i-benchmarked-it-on-two-pcs-k4l9/ |
+| [S38] | Microsoft Learn, separação dos serviços do svchost (24/02/2023) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/application-management/svchost-service-refactoring |
+| [S39] | AtlasOS, script da divisão do svchost (`disable-service-host-split.ps1`) (acesso em 15/12/2026) | https://raw.githubusercontent.com/Atlas-OS/Atlas/b0b090c5ebb2b8c123bada1ebabd5adc829b03d1/package/Executables/AtlasModules/Scripts/Tweaks/performance/system/disable-service-host-split.ps1 |
+| [S40] | GitHub, cs2kitchen, `Win32PrioritySeparation` no CS2 (capturas de 15/12/2025) (acesso em 15/12/2026) | https://github.com/cs2kitchen/win32separation |
+| [S41] | TechPowerUp, análise do Ryzen 9 7950X3D (27/02/2023) (acesso em 15/12/2026) | https://www.techpowerup.com/review/amd-ryzen-9-7950x3d/29.html |
+| [S42] | Microsoft Learn, `IDXGIDevice::SetGPUThreadPriority` (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgidevice-setgputhreadpriority |
+| [S43] | Microsoft Support, Change the power mode for your Windows PC (acesso em 15/12/2026) | https://support.microsoft.com/en-us/windows/experience/change-the-power-mode-for-your-windows-pc |
+| [S44] | Caseking, números do teste do modo Xbox do Ancient Gameplays (15/05/2026) (acesso em 15/12/2026) | https://www.caseking.de/blog/mehr-fps-im-xbox-mode |
+| [S45] | MakeUseOf, Shaheer Khan, modo Xbox em tela cheia (04/07/2026) (acesso em 15/12/2026) | https://www.makeuseof.com/i-thought-xbox-fullscreen-mode-was-a-gimmick-then-i-saw-the-fps-gains/ |
+| [S46] | MundoWin, reproduz o teste do modo Xbox do NJ Tech (14/05/2026) (acesso em 15/12/2026) | https://mundowin.com/en/Xbox-mode-on-Windows-11:-how-it-really-works-and-what-changes-when-playing-on-PC/ |
+| [S47] | Windows Developer Blog, limite de raw input em segundo plano (26/05/2023) (acesso em 15/12/2026) | https://blogs.windows.com/windowsdeveloper/2023/05/26/delivering-delightful-performance-for-more-than-one-billion-users-worldwide/ |
+| [S48] | Microsoft Learn, USB selective suspend (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-selective-suspend |
+| [S49] | Microsoft Support, Control Dynamic Lighting devices in Windows (acesso em 15/12/2026) | https://support.microsoft.com/en-us/windows/hardware/input-devices/control-dynamic-lighting-devices-in-windows |
+| [S50] | Microsoft Learn, `SetProcessInformation` (01/07/2025) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessinformation |
+| [S51] | Microsoft Learn, TDR registry keys (07/11/2025) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows-hardware/drivers/display/tdr-registry-keys |
+| [S52] | Microsoft Learn, Debugging tips for WDDM drivers (26/03/2025) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows-hardware/drivers/display/debugging-tips-for-wddm-drivers |
+| [S53] | Microsoft Learn, Introduction to threaded DPCs (25/03/2025) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/introduction-to-threaded-dpcs |
+| [S54] | Microsoft Learn, `DwmEnableMMCSS` (14/08/2024) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmenablemmcss |
+| [S55] | Microsoft Learn, `TcpAckFrequency` (12/02/2026) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/registry-entry-control-tcp-acknowledgment-behavior |
+| [S56] | Microsoft Learn, Policy CSP Defender (14/10/2026) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender |
+| [S57] | Microsoft Learn, `Disable-MMAgent` (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/powershell/module/mmagent/disable-mmagent?view=windowsserver2025-ps |
+| [S58] | GitHub, horizon-rust/horizon, PR #4058, segment heap (29/10/2026) (acesso em 15/12/2026) | https://github.com/horizon-rust/horizon/pull/4058 |
+| [S59] | Microsoft Learn (arquivo), `KeyboardDelay` e `KeyboardSpeed` (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-2000-server/cc978658(v=technet.10) · https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-2000-server/cc978659(v=technet.10) |
+| [S60] | Microsoft Learn (arquivo), `ForegroundLockTimeout` (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-2000-server/cc957208(v=technet.10) |
+| [S61] | Microsoft Learn, Energy Saver (24/06/2024) (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows-hardware/design/component-guidelines/energy-saver |
+| [S62] | Microsoft Support, Change the refresh rate on your monitor (11/03/2026) (acesso em 15/12/2026) | https://support.microsoft.com/en-us/windows/hardware/display-graphics/change-the-refresh-rate-on-your-monitor-in-windows |
+| [S63] | Microsoft Learn, Policy CSP ADMX_MicrosoftDefenderAntivirus (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-microsoftdefenderantivirus |
+| [S64] | Microsoft Learn, instalação manual do WSL (acesso em 15/12/2026) | https://learn.microsoft.com/en-us/windows/wsl/install-manual |
 
 ## Filtros
 
@@ -120,17 +189,24 @@ também eliminam o ajuste aparecem entre parênteses.
 |---|---|
 | já medido (W8, fase D) | 2 |
 | já medido com reinício (W1 reaberto) | 1 |
-| pendente (lote W1) — não medido neste ciclo | 2 |
+| barrada por piora medida (pesquisa de 15/12) | 2 |
+| não passa na régua de pesquisa (pesquisa de 15/12) | 3 |
+| fora de vez (regra de anticheat) | 2 |
 | consultar | 0 |
-| não alcançado (W3) | 16 |
+| não alcançado (W3) | 15 |
 | descartado: W0 | 21 |
-| reaberto (W1): a medir com reinício | 3 |
 | descartado: W1 | 8 |
 | descartado: W2 | 8 |
-| descartado: W4 | 25 |
+| descartado: W4 | 24 |
 | descartado: W6 | 1 |
 | descartado: W7 | 2 |
 | **Total** | **89** |
+
+"Barrada", "não passa" e "fora de vez" são desfechos de 15/12/2026: não vêm dos
+filtros W, e sim da [régua de pesquisa](#retriagem-pela-régua-de-pesquisa-15122026)
+e da [regra de anticheat](README.md#princípios). Só mudou o Desfecho das
+linhas 1, 32, 33, 35, 44, 55 e 56; as outras guardam o do ciclo, e o veredito
+da pesquisa para elas está na retriagem.
 
 Nenhuma linha tem W5 como filtro decisivo; ele aparece como filtro adicional
 nas linhas 19, 20, 30, 44, 45, 64, 73, 85 e 86. A linha 89 (VMP) entrou em
@@ -143,7 +219,9 @@ primeiras são as do ciclo de 04/12/2026.
   reinício, sem medição; agora o `nvt-medir reinicio` mede entre boots. Fontes
   novas [M17] e [M18]. A linha 16 foi medida no mesmo dia (`hags-1`, campanha
   `20261212-151048`), sem promoção; ligar o HAGS virou a regra `hags-ligado`
-  por decisão do dono. As outras três seguem pendentes.
+  por decisão do dono. As outras três não foram medidas: a campanha foi
+  cancelada em 15/12/2026, as linhas 32 e 33 saíram de vez e a 35 não passou na
+  régua de pesquisa.
 - **Busca aberta 1** (linhas 1–54). Fontes [M1]–[M16], [N1], [C1], [C2],
   [A1]–[A11]. Cobriu os recursos de jogo do Windows (Modo de Jogo, Game Bar e
   DVR, FSO, OWG, VRR, Auto HDR, preferência de GPU), agendamento de GPU e MPO,
@@ -179,29 +257,39 @@ primeiras são as do ciclo de 04/12/2026.
   marcar o exe pela interface e mudaria a base de todas as medições (fonte só
   de comunidade).
 - **Fase D:** a linha 22 deixou de ser `pendente` e virou `já medido`; as
-  linhas 1 e 11 confirmam `não alcançado` (`game-mode-off`, `owg-on`).
+  linhas 1 e 11 confirmaram `não alcançado` no simulador (`game-mode-off`,
+  `owg-on`).
+- **Pesquisa de 15/12/2026** (86 linhas: todas menos 16, 32 e 33). Medições
+  publicadas e fontes oficiais, pela
+  [régua de pesquisa](#retriagem-pela-régua-de-pesquisa-15122026). Nenhuma
+  passa; 1 e 44 barradas. Reavaliou as linhas que já existiam: não procurou
+  ajustes novos.
 
-**Lote W1 (pendente: não medido neste ciclo).** `win32ps-16` e `win32ps-28`, HKLM
-`SYSTEM\CurrentControlSet\Control\PriorityControl` → `Win32PrioritySeparation`
-(DWORD, global, cenário `livre`, com o simulador em primeiro plano; valor atual
-0x26). A chave não está em `CHAVES_PERMITIDAS`: uma promoção passaria pelo E5.
-Riscos: o `checar` só relê o registro e não prova que o kernel adotou o valor
-([P3] usou depuração de kernel); o efeito vale para todo processo em primeiro
-plano; a expectativa é baixa (com muitas threads livres a expiração do
-quantum quase não troca a thread, e a prioridade de CPU não mudou nada na
-fase D); [P1] trata do XP Embedded e não garante versões futuras, e [P3]
-confere no Windows 10. Os valores intermediários da tabela de [P1] (0x15,
-0x14/0x25, 0x24, 0x18) ficam entre os dois extremos e não entraram no lote;
-a passada que fechar o lote W1 os reconsidera.
+**Lote W1 (decidido pela pesquisa de 15/12/2026: não precisa mais ser
+medido).** As linhas 55 e 56 não passam na
+[régua de pesquisa](#retriagem-pela-régua-de-pesquisa-15122026), e o
+laboratório não é mais exigido. O lote segue no medidor: `win32ps-16` e
+`win32ps-28`, HKLM `SYSTEM\CurrentControlSet\Control\PriorityControl` →
+`Win32PrioritySeparation` (DWORD, global, cenário `livre`, com o simulador em
+primeiro plano; valor atual 0x26). A chave não está em `CHAVES_PERMITIDAS`: uma
+promoção passaria pelo E5. Riscos: o `checar` só relê o registro e não prova
+que o kernel adotou o valor ([P3] usou depuração de kernel); o efeito vale para
+todo processo em primeiro plano; a expectativa é baixa (com muitas threads
+livres a expiração do quantum quase não troca a thread, e a prioridade de CPU
+não mudou nada na fase D); [P1] trata do XP Embedded e não garante versões
+futuras, e [P3] confere no Windows 10. Os valores intermediários da tabela de
+[P1] (0x15, 0x14/0x25, 0x24, 0x18) ficam entre os dois extremos, não entraram
+no lote e a pesquisa não os avaliou.
 
 **Convergência.** A varredura converge quando o lote W1 estiver decidido
 (linhas 55 e 56 com desfecho final) e uma passada nova pelas fontes não achar
-ajuste alcançável. Em 04/12 ela **não convergiu**: há 2 linhas pendentes. O
-ciclo fechou antes do lote W1, a pedido do usuário, com a medição parada no
-lote r do driver; nada do lote foi gravado no Windows, e
-`Win32PrioritySeparation` segue 0x26. Para completar, num terminal de
-administrador na raiz, com o FrameTune instalado desligado e fechado, o PC
-sem uso e `estado` = nada aplicado:
+ajuste alcançável. A primeira condição foi cumprida em 15/12/2026. A segunda
+não: a pesquisa desse dia não procurou ajustes novos. O ciclo de 04/12 fechou
+antes do lote W1, a pedido do usuário, com a medição parada no lote r do
+driver; nada do lote foi gravado no Windows, e `Win32PrioritySeparation` segue
+0x26. Quem quiser medir mesmo assim (opcional), num terminal de administrador
+na raiz, com o FrameTune instalado desligado e fechado, o PC sem uso e
+`estado` = nada aplicado:
 
 ```powershell
 reg query HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl /v Win32PrioritySeparation
@@ -218,6 +306,10 @@ O valor lido no fim tem de ser igual ao do começo (0x26). Uma promoção sai do
 `CHAVES_PERMITIDAS`, `[[sistema]]` e regra).
 
 ## Retriagem pela régua de 15/12/2026
+
+**Substituída no mesmo dia pela
+[retriagem pela régua de pesquisa](#retriagem-pela-régua-de-pesquisa-15122026);
+fica como histórico.**
 
 Em 15/12/2026 o dono do projeto trocou a régua de entrada no app: a regra entra
 por **(i)** fonte oficial (Microsoft, NVIDIA ou o fabricante do hardware)
@@ -366,7 +458,7 @@ medição é o mesmo, mas o `decidir` só compara o sha, não o efeito.
   com as regras atuais. A única campanha com reinício, `20261212-151048`
   (`hags-1`), é do HAGS, e o `reinicio confirmar` dela já recusa porque as
   regras mudaram ([`candidatos-sistema.md`](candidatos-sistema.md#resultado-do-hags-1-12122026)).
-  Comandos (não rodados), do [`CONTRIBUTING.md`](../CONTRIBUTING.md#medir):
+  Comandos (não rodados), do [`CONTRIBUTING.md`](https://github.com/luansilvadb/frametune/blob/62adbf8/CONTRIBUTING.md#medir):
 
   ```powershell
   cargo run --release -p nvt-medir -- reinicio plano
@@ -392,25 +484,182 @@ desde 12/12/2026, as linhas 33 (`hvci-0`), 32 (`vbs-0`) e 35
 confirmado. Nada em aberto sobre [M19]: o dono decidiu que ele não conta como
 fonte oficial a favor, então a 33 não depende de conferir o texto dele.
 
+## Retriagem pela régua de pesquisa (15/12/2026)
+
+A régua ([`README.md`](README.md#princípios)) pede pelo menos 2 medições
+publicadas, de testadores independentes, com FPS, frametime ou latência em
+jogos reais, hardware e método, em Windows 11 e hardware recente. Uma medição
+do mesmo nível com piora barra. Fonte oficial conta como uma fonte a mais e não
+substitui as medições.
+
+**Como foi feita.** As 86 linhas do Registro (todas menos a 16, HAGS, a 32,
+VBS, e a 33, HVCI) foram divididas em 8 grupos, pesquisadas na web em
+15/12/2026 e passaram por uma revisão independente. Os relatórios completos,
+com as pistas que não contam, ficam em `local/pesquisa/windows-g1.md` a
+`windows-g8.md` (fora do git).
+
+**Resultado: nenhuma linha passa.** Duas ficam barradas por piora medida: a 1
+(desligar o Modo de Jogo) e a 44 (plano de energia e estacionamento de
+núcleos). As outras 84 não passam por evidência insuficiente.
+
+**Nota da revisão (linha 65, modo Xbox).** O relatório do grupo 1 a marcou como
+barrada. O teste usado para barrar (NJ Tech) não informa método nem resolução,
+então não é medição do nível da régua: o veredito correto é **não passa**
+(evidência insuficiente). As medições a favor também não descrevem o método.
+
+Nos números, "a → b" é sem o ajuste → com o ajuste, e o par "x/y" é FPS médio /
+1% low, salvo indicação.
+
+| # | Ajuste | Veredito | Evidência principal |
+|---|---|---|---|
+| 1 | Modo de Jogo desligado | **barrada** (piora medida) | Ligado → desligado. MakeUseOf, 12/07/2026 [[S1]](https://www.makeuseof.com/i-tested-windows-game-mode-for-month-what-benchmarks-actually-showed/): i7-13700H, RTX 4060 Laptop, Windows 11 25H2, CapFrameX: Cyberpunk 2077 82,9/62,1 → 82,4/61,7; CS2 246,8/154,6 → 245,1/142,3; Forza Horizon 5 (Edge e Discord abertos) 96,1/71,5 → 94,6/48,2. XDA, 18/11/2025 [[S2]](https://www.xda-developers.com/i-tested-multiple-pc-game-modes-heres-what-works-best/): 7600X, RTX 4070 Ti Super, FPS médio no Fortnite 170 → 165 (o artigo não diz com todas as letras que a base era o modo desligado). Só um teste a favor de desligar, em 2 jogos (MakeUseOf, 01/08/2026 [[S3]](https://www.makeuseof.com/disabled-game-mode-gained-back-cpu-performance-didnt-know-lost/): 007 First Light 61,8/42,3 → 64,6/47,9). O padrão já é ligado |
+| 2 | Game DVR | não passa | Nenhuma medição achada que conte. Xbox Wire, 14/10/2016 [[S4]](https://news.xbox.com/en-us/2016/10/14/tips-on-windows-10-and-game-dvr-optimization) (Windows 10): com os ajustes recomendados, o Game DVR só roda quando acionado. Alerta que não é medição válida: relato no Win11Debloat, 04/10/2026 [[S5]](https://github.com/Raphire/Win11Debloat/issues/784), de 1% low zerado no GTA V, com este valor e outras mudanças juntas |
+| 3 | Captura de apps | não passa | Nenhuma medição achada que conte (mesmas fontes da linha 2) |
+| 4 | Gravação em segundo plano | não passa | Nenhuma medição achada. Xbox Wire, 14/10/2016 [[S4]](https://news.xbox.com/en-us/2016/10/14/tips-on-windows-10-and-game-dvr-optimization): a gravação em segundo plano pesa fora das GPUs mais fortes e já vem desligada (Windows 10) |
+| 5 | Política do Game DVR | não passa | Nenhuma medição achada. [M5] só descreve e diz que a política só é aplicada no Windows 10 |
+| 6 | Presence writer do Game Bar | não passa | Nenhuma medição achada |
+| 7 | Dicas e atalho do Game Bar | não passa | Nenhuma medição achada |
+| 8 | FSO desligadas (global) | não passa | Nenhuma medição achada que conte. A Microsoft, 17/12/2019 [M8]: com FSO o desempenho é, em média, igual ou melhor que o da tela cheia exclusiva (a favor do padrão) |
+| 9 | FSO desligadas por exe | não passa | Nenhuma medição achada que conte. [M8] ensina a desligar por jogo como solução de problema, sem dizer que ajuda em geral |
+| 10 | FSO por `__COMPAT_LAYER` | não passa | Nenhuma medição achada |
+| 11 | Otimizações para jogos em janela (OWG) | não passa | Nenhuma medição achada. Oficiais apontam ligado: [M6] (melhora o desempenho em DX10/11 em janela ou sem borda) e Microsoft, 16/02/2022 [[S6]](https://devblogs.microsoft.com/directx/updates-in-graphics-and-gaming/) (latência), sem números |
+| 12 | OWG por app | não passa | Nenhuma medição achada. [M6] só documenta desligar por app |
+| 13 | VRR do Windows para DX11 | não passa | Nenhuma medição achada. [M7] trata de compatibilidade, não de FPS ou latência |
+| 14 | Auto HDR | não passa | Nenhuma medição achada. A Microsoft, 17/03/2021 [[S7]](https://devblogs.microsoft.com/directx/auto-hdr-preview-for-pc-available-today/), admite custo de GPU e não espera impacto grande |
+| 15 | Preferência de GPU por app | não passa | Nenhuma medição achada. [M6] só descreve a escolha em PC com mais de uma GPU |
+| 17 | MPO desligado (`OverlayTestMode`) | não passa | Nenhuma medição achada que isole o MPO. Oficiais apontam o ligado: NVIDIA, driver profissional de 28/04/2026 [[S8]](https://us.download.nvidia.com/Windows/Quadro_Certified/596.36/596.36-win10-win11-nvidia-rtx-quadro-release-notes.pdf) (MPO completo na Blackwell melhora desempenho e eficiência); sem MPO, o overlay pode aumentar a latência [[S9]](https://www.nvidia.com/en-us/geforce/technologies/frameview/release-notes/); flip model com MPO dá latência menor [[S10]](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/for-best-performance--use-dxgi-flip-model). [N1] não abriu (403). Pista que não isola: Danil1ch (GitHub), 03/07/2026 [[S11]](https://github.com/Danil1ch/Windows-11-CS2-Optimization-Research), 1% low no CS2 77,4 → 137,8 com várias mudanças juntas |
+| 18 | MPO desligado (`DisableOverlays`) | não passa | Nenhuma medição achada. Sem fonte oficial para a chave; há relato, sem medição, de problema em jogo DX12 (MPO-GPU-FIX, 31/12/2025 [[S12]](https://github.com/RedDot-3ND7355/MPO-GPU-FIX/issues/26)). As oficiais da linha 17 valem aqui |
+| 19 | Power throttling desligado (global) | não passa | Nenhuma medição achada. [M3]: a janela em foco já roda em QoS alto |
+| 20 | Power throttling por processo | não passa | Nenhuma medição achada ([M3]) |
+| 21 | Prioridade de CPU alta | não passa | 9Erza, testes de 04/2026 [[S13]](https://github.com/9Erza/CS2-Optimization-Guide): 7800X3D, RX 9070 XT, CS2, CapFrameX: média 900,7 → 902,6; 1% low 284,5 → 287,5, com a opção `-high` do jogo, não o IFEO; o autor não recomenda. Laboratório, 04/12: sem efeito. A Microsoft só avisa para usar com cuidado ([M20], [M21]) |
+| 22 | Prioridade de CPU acima do normal | não passa | Nenhuma medição achada em jogo real. Laboratório, 04/12: sem efeito |
+| 23 | Prioridade de CPU tempo real | não passa | Nenhuma medição achada. A Microsoft diz para quase nunca usar tempo real ([M21]) |
+| 24 | Prioridade de E/S | não passa | Nenhuma medição achada. O padrão (normal) já é o teto documentado ([C1]) |
+| 25 | Prioridade de página | não passa | Nenhuma medição achada. O padrão é o normal [[S14]](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-memory_priority_information), também o maior nível documentado |
+| 26 | MMCSS `SystemResponsiveness` | não passa | Nenhuma medição achada. [M1]: abaixo de 10 volta a 20 |
+| 27 | MMCSS tarefa Games | não passa | Nenhuma medição achada. [M1]: `GPU Priority` e `SFIO Priority` não são usados |
+| 28 | Network throttling | não passa | MakeUseOf, 30/10/2026 [[S15]](https://www.makeuseof.com/i-tested-the-windows-network-tweaks-gamers-swear-by-and-only-one-lowered-my-ping/): ping no Marvel Rivals de cerca de 110 → 80 ms (não conta: sem hardware nem método); sem diferença em Monster Hunter Wilds e Elden Ring Nightreign |
+| 29 | `Win32PrioritySeparation = 0x26` | não passa | Nenhuma medição achada que conte. O padrão 2 dá o mesmo quantum ([P1]): não há o que ajustar |
+| 30 | Resolução global do timer | não passa | Uma medição, fraca: plankeeee (GitHub), 09/07/2024 [[S16]](https://github.com/plankeeee/BetterTimerResolution): 5800X3D, RTX 3070, Windows 11 23H2, CS2: média 355,3 → 357,9; 1% low 186,6 → 198,9. Sem ferramenta nem número de execuções, e o "depois" parece juntar três mudanças |
+| 31 | Aceleração do mouse desligada | não passa | Nenhuma medição achada. Jogo com raw input não sente a aceleração [[S17]](https://learn.microsoft.com/en-us/windows/win32/dxtecharts/taking-advantage-of-high-dpi-mouse-movement) |
+| 34 | Pilha imposta por hardware, proteção LSA | não passa | Nenhuma medição achada. A pilha imposta por hardware já vem desligada [[S18]](https://learn.microsoft.com/en-us/windows-server/security/kernel-mode-hardware-stack-protection) |
+| 35 | Mitigações de CPU | não passa | Nenhuma medição achada em jogo no Windows 11 com CPU recente. [M17]: o 3/3 também desliga MDS, TAA, L1TF e SSBD |
+| 36 | Notificações (toasts) | não passa | Nenhuma medição achada. O Não perturbe tem a condição automática "ao jogar" [[S19]](https://support.microsoft.com/en-us/windows/experience/notifications-and-do-not-disturb-in-windows) |
+| 37 | Não perturbe | não passa | Nenhuma medição achada ([[S19]](https://support.microsoft.com/en-us/windows/experience/notifications-and-do-not-disturb-in-windows)) |
+| 38 | Transparência | não passa | Nenhuma medição achada que conte. Pista [[S20]](https://note.com/legit_raven3477/n/n783b446da975): com as animações junto, +2% no 1% low, sem hardware, jogos nem método |
+| 39 | Efeitos visuais e animações | não passa | Nenhuma medição achada que conte (mesma pista da linha 38). [M13] só descreve |
+| 40 | Apps em segundo plano | não passa | Nenhuma medição achada. A opção do Windows não lista programas comuns de desktop [[S21]](https://support.microsoft.com/en-us/windows/privacy/windows-background-apps-and-your-privacy) |
+| 41 | Fault Tolerant Heap | não passa | Nenhuma medição achada. Atua por programa, para evitar novas travadas [[S22]](https://learn.microsoft.com/en-us/windows/win32/win7appqual/fault-tolerant-heap) |
+| 42 | Overlays de terceiros | não passa | Só o NVIDIA App tem medição. Tom's Hardware, 16/12/2024 [[S23]](https://www.tomshardware.com/pc-components/gpus/we-tested-nvidia-app-performance-problems-games-run-up-to-15-percent-slower-with-the-app): RTX 4060, 9800X3D, Windows 11 24H2, média de 5 jogos em 1080p médio, ao desligar os Filtros de Jogo: 87,0/64 → 92,5/69. O padrão já é desligado desde a 11.0.1 [[S24]](https://www.nvidia.com/en-eu/software/nvidia-app/release-highlights/); o outro teste com ganho (Digital Trends, 16/12/2024 [[S25]](https://www.digitaltrends.com/computing/nvidia-app-performance-loss-tested/)) não informa a versão do Windows; a TechSpot, via VideoCardz, 29/06/2026 [[S26]](https://videocardz.com/newz/nvidia-app-has-no-measurable-fps-impact-but-filters-can-reduce-performance-by-up-to-10), não achou custo no overlay. Steam, Discord e RTSS: nenhuma medição que conte |
+| 43 | Overlay do Game Bar removido | não passa | Nenhuma medição achada da remoção. Em X3D de dois CCDs há risco: o TechPowerUp, 09/06/2026 [[S27]](https://www.techpowerup.com/review/amd-ryzen-9-9950x3d2-dual-edition/28.html), diz que no 9950X3D o Game Bar era crítico |
+| 44 | Plano de energia e estacionamento | **barrada** (piora medida) | RigPolice, 29/11/2026 [[S28]](https://rigpolice.com/system/articles/disable-cpu-core-parking/): i9-14900F, RX 7800 XT, Windows 11 26H2, CS2, PresentMon, 18 boots. Núcleos mínimos em 100%: 723,8 → 719,6 FPS (p = 0,001); frametime do 1% low 3,95 → 3,96 ms (p = 0,003). 9Erza [[S13]](https://github.com/9Erza/CS2-Optimization-Guide), Equilibrado → Alto desempenho (média/1% low/0,1% low): 894,8/285,1/248,9 → 890,6/284,1/245,9. Nenhuma medição válida a favor |
+| 45 | CPU idle desligado | não passa | HexHardware, 17/11/2026 [[S29]](https://hexhardware.com/i-tried-disabling-cpu-c-states-for-gaming-heres-what-happened/): i5-12600K, Windows 11, 3 jogos: média 142,6 → 143,1; 1% low 91,8 → 92,1. É outro ajuste: C-states na BIOS, não o `IDLEDISABLE` [[S30]](https://learn.microsoft.com/en-us/previous-versions/mt422913(v=vs.85)) |
+| 46 | HPET / dynamic tick | não passa | Nenhuma medição achada que isole. A Microsoft: opção só para depuração [[S31]](https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/bcdedit--set) |
+| 47 | Fila de dados do mouse e do teclado | não passa | Nenhuma medição achada. [P11] só descreve (padrão 100) |
+| 48 | Páginas grandes | não passa | Nenhuma medição achada. Há relato de jogo que não abre (fórum da Blizzard, 03/02/2024 [[S32]](https://us.forums.blizzard.com/en/wow/t/disable-large-pages-uselargepages-for-wow-classic-era-possibly-other-versions/1779964)) |
+| 49 | Mitigações por exe (CFG etc.) | não passa | Nenhuma medição achada. O Riot Vanguard exige o CFG ligado [[S33]](https://support.riotgames.com/en-us/riot/client/error-van-9002) |
+| 50 | Exclusão do Defender | não passa | Nenhuma medição achada que conte. Pista: KytyPS5 (GitHub), 29/10/2026 [[S34]](https://github.com/chenxiao07/KytyPS5/issues/240), emulador de PS5, p99 31,5 → 26 ms (um testador, hardware não informado). A Microsoft avisa que a exclusão pode deixar o PC vulnerável [[S35]](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/virus-and-threat-protection-in-the-windows-security-app) |
+| 51 | Interrupções MSI / afinidade | não passa | RigPolice, 24/11/2026 [[S36]](https://rigpolice.com/system/articles/enable-msi-mode/): i9-14900F, RX 7800 XT, Windows 11 26H2, CS2, PresentMon, 12 boots por estado: frametime do 1% low de 3,92 ms no padrão, com o áudio da GPU em MSI e com a GPU forçada para linha (sem efeito). Afinidade: nenhuma medição |
+| 52 | SysMain, indexação, Windows Search | não passa | Nenhuma medição achada em jogo. Fora de jogos há ganho e perda (Windows Latest, 26/10/2026 [[S37]](https://www.windowslatest.com/2026/10/26/everyone-says-disabling-sysmain-speeds-up-windows-11-so-i-benchmarked-it-on-two-pcs-k4l9/)) |
+| 53 | Cache do sistema / kernel paginável | não passa | Nenhuma medição achada. [M2]: `LargeSystemCache` é obsoleto |
+| 54 | Divisão do svchost | não passa | Nenhuma medição achada. A separação é automática com mais de 3,5 GB de RAM [[S38]](https://learn.microsoft.com/en-us/windows/application-management/svchost-service-refactoring); o Atlas usa outro valor [[S39]](https://raw.githubusercontent.com/Atlas-OS/Atlas/b0b090c5ebb2b8c123bada1ebabd5adc829b03d1/package/Executables/AtlasModules/Scripts/Tweaks/performance/system/disable-service-host-split.ps1) |
+| 55 | `Win32PrioritySeparation = 0x16` | não passa | cs2kitchen, capturas de 15/12/2025 [[S40]](https://github.com/cs2kitchen/win32separation): 9800X3D, RTX 5070 Ti, Windows 11, CS2, CapFrameX, 5 execuções, `0x26` → `0x16`: média 793,9 → 789,1; 1% low 306,4 → 305,6 (sem efeito) |
+| 56 | `Win32PrioritySeparation = 0x28` | não passa | Mesma fonte e PC da linha 55 [[S40]](https://github.com/cs2kitchen/win32separation), `0x26` → `0x28`: média 793,9 → 796,9; 1% low 306,4 → 306,1 (sem efeito) |
+| 57 | `OverlayMinFPS = 0` | não passa | Nenhuma medição achada. [P4]: zero tira o FPS mínimo para usar plano de overlay; não desliga o MPO |
+| 58 | Bits do FSE aprimorado | não passa | Nenhuma medição achada, nem fonte confiável de valor ([P5]) |
+| 59 | "Lembrar que é um jogo" | não passa | Nenhuma medição achada do antes e depois. Em X3D de dois CCDs a detecção falhou em alguns jogos (TechPowerUp, 27/02/2023 [[S41]](https://www.techpowerup.com/review/amd-ryzen-9-7950x3d/29.html); medido pela opção da BIOS) |
+| 60 | Perfil do Modo de Jogo | não passa | Nenhuma medição achada |
+| 61 | GPU de alto desempenho padrão | não passa | Nenhuma medição achada |
+| 62 | Prioridade de GPU por processo | não passa | Nenhuma medição achada. [P6] só descreve |
+| 63 | Prioridade da thread de GPU | não passa | Nenhuma medição achada. A Microsoft avisa que o uso errado atrasa a renderização [[S42]](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgidevice-setgputhreadpriority) |
+| 64 | Modo "Melhor desempenho" | não passa | Nenhuma medição achada em jogo. Microsoft: "Maximizes performance" [[S43]](https://support.microsoft.com/en-us/windows/experience/change-the-power-mode-for-your-windows-pc); o padrão é o Equilibrado |
+| 65 | Modo Xbox (tela cheia) | não passa (ver a nota da revisão) | Ancient Gameplays (vídeo; números em [[S44]](https://www.caseking.de/blog/mehr-fps-im-xbox-mode), 15/05/2026): 9700X, RTX 4070 Ti Super, 1080p, área de trabalho → modo Xbox: RE Requiem 161,9/95,8 → 160,7/116,9. MakeUseOf, 04/07/2026 [[S45]](https://www.makeuseof.com/i-thought-xbox-fullscreen-mode-was-a-gimmick-then-i-saw-the-fps-gains/): 5600, RX 5600 XT, AC Mirage 62 → 70. NJ Tech [[S46]](https://mundowin.com/en/Xbox-mode-on-Windows-11:-how-it-really-works-and-what-changes-when-playing-on-PC/): 5600X, RX 7800 XT, Crimson Desert 101 → 98, CS2 588 → 572. Nenhum descreve o método. [P9]: o modo limita processos de fundo |
+| 66 | Raw input em segundo plano | não passa | Nenhuma medição achada com números. O limite já é o padrão e é o estado bom [[S47]](https://blogs.windows.com/windowsdeveloper/2023/05/26/delivering-delightful-performance-for-more-than-one-billion-users-worldwide/) |
+| 67 | Suspensão seletiva USB/HID | não passa | Nenhuma medição achada. Em HID já vem desligada ([P8]); para USB a Microsoft recomenda não desligar [[S48]](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-selective-suspend) |
+| 68 | Iluminação dinâmica | não passa | Nenhuma medição achada. A Microsoft só descreve [[S49]](https://support.microsoft.com/en-us/windows/hardware/input-devices/control-dynamic-lighting-devices-in-windows) |
+| 69 | Timer por processo | não passa | Nenhuma medição achada. O Windows 11 só ignora o pedido com a janela coberta ou oculta [[S50]](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessinformation) |
+| 70 | TDR | não passa | Nenhuma medição achada. A Microsoft diz que o usuário não deve mexer [[S51]](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/tdr-registry-keys) |
+| 71 | Preempção da GPU | não passa | Nenhuma medição achada. É chave de depuração, ligada por padrão [[S52]](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/debugging-tips-for-wddm-drivers) |
+| 72 | Timers e DPC do kernel | não passa | Nenhuma medição achada. DPC em thread já vem ligado [[S53]](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/introduction-to-threaded-dpcs) |
+| 73 | Tolerância de latência | não passa | Nenhuma medição achada, nem fonte do valor |
+| 74 | Chaves do driver NVIDIA | não passa | Nenhuma medição achada |
+| 75 | MMCSS não documentado | não passa | Nenhuma medição achada que conte. [M1] não cita esses valores |
+| 76 | MMCSS das tarefas do DWM | não passa | Nenhuma medição achada. Por essa via, o DWM só entra no MMCSS se um processo pedir [[S54]](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmenablemmcss) |
+| 77 | Nagle / ACK atrasado | não passa | MakeUseOf, 30/10/2026 [[S15]](https://www.makeuseof.com/i-tested-the-windows-network-tweaks-gamers-swear-by-and-only-one-lowered-my-ping/): sem melhora relevante, sem números (não conta). A Microsoft não recomenda mudar `TcpAckFrequency` sem estudo [[S55]](https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/registry-entry-control-tcp-acknowledgment-behavior) |
+| 78 | CPU da varredura do Defender | não passa | Nenhuma medição achada. Padrão 50, ignorado na varredura com o PC ocioso [[S56]](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender) |
+| 79 | Compressão de memória | não passa | Nenhuma medição achada. A Microsoft só documenta o comando [[S57]](https://learn.microsoft.com/en-us/powershell/module/mmagent/disable-mmagent?view=windowsserver2025-ps) |
+| 80 | Segment heap por exe | não passa | Uma medição: horizon-rust (GitHub, PR #4058), 29/10/2026 [[S58]](https://github.com/horizon-rust/horizon/pull/4058): i9-13900K, RTX 3090, Windows 11, cliente de Minecraft em Rust, Vulkan 1440p: média 94,63 → 138,43 FPS; p99 36,59 → 10,78 ms. Uma sessão por variante, pelo manifesto, não pelo IFEO |
+| 81 | Threads do loader por exe | não passa | Nenhuma medição achada |
+| 82 | `PerfOptions` em `dwm.exe` e `audiodg.exe` | não passa | Nenhuma medição achada |
+| 83 | Atraso e repetição do teclado | não passa | Nenhuma medição achada. Os valores só tratam da tecla mantida [[S59]](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-2000-server/cc978658(v=technet.10)) |
+| 84 | Tempo de trava do primeiro plano | não passa | Nenhuma medição achada. Só controla quem toma o foco [[S60]](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-2000-server/cc957208(v=technet.10)) |
+| 85 | Índices do plano pelo registro | não passa | É o meio de gravar, não um ajuste. RigPolice [[S28]](https://rigpolice.com/system/articles/disable-cpu-core-parking/): EPP 0 sem efeito (723,8 → 723,4 FPS; 1% low 3,95 → 3,95 ms); o índice de estacionamento é o da linha 44 |
+| 86 | Economia de energia (24H2) | não passa | Nenhuma medição achada. Na tomada já vem desligada [[S61]](https://learn.microsoft.com/en-us/windows-hardware/design/component-guidelines/energy-saver) |
+| 87 | Taxa de atualização dinâmica (DRR) | não passa | Nenhuma medição achada. A Microsoft diz que pode limitar a taxa máxima de jogos sem VRR [[S62]](https://support.microsoft.com/en-us/windows/hardware/display-graphics/change-the-refresh-rate-on-your-monitor-in-windows) |
+| 88 | Exclusões do Defender por política | não passa | Nenhuma medição achada. A política desliga a varredura dos caminhos [[S63]](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-microsoftdefenderantivirus) |
+| 89 | Virtual Machine Platform | não passa | Nenhuma medição achada que isole a VMP. O WSL 2 exige o recurso [[S64]](https://learn.microsoft.com/en-us/windows/wsl/install-manual); [M19] segue fora do ar |
+
+**Destaques.**
+
+- **Linha 35 (mitigações de CPU).** Nenhuma medição em jogo no Windows 11 com
+  CPU recente. O valor 3/3 também desliga MDS, TAA, L1TF e SSBD nas CPUs
+  afetadas ([M17]).
+- **Linhas 17 e 18 (MPO).** As fontes oficiais lidas apontam o MPO ligado, o
+  padrão, como o estado bom.
+- **Linha 30 (timer).** Uma medição só, e fraca.
+- **Linha 80 (segment heap).** É o único ganho grande achado num ajuste isolado
+  (+46% no FPS médio), mas é uma sessão só, num cliente de Minecraft em Rust,
+  ligado pelo manifesto e não pela chave IFEO. Pode ser medido no laboratório,
+  que é opcional.
+
+**Páginas que não abriram** (nada delas entrou como número):
+
+- **Grupo 1, recursos de jogo** (1–7, 43, 58–60, 65): windowsforum.com,
+  support.xbox.com, elevenforum.com, digitrendz.blog, eteknix.com e os gráficos
+  do TechPowerUp sobre o 9950X3D2.
+- **Grupo 2, tela cheia e MPO** (8–15, 17, 18, 57, 61, 87): NVIDIA KB 5157
+  ([N1]), Neowin e TechPowerUp sobre MPO, elevenforum, itechguides, toolify,
+  Dell e tópicos do fórum GeForce.
+- **Grupo 3, prioridades e heap** (21–25, 29, 48, 55, 56, 80–82): um artigo do
+  note.com, xbitlabs, nexusmods, guru3d, overclock.net, o fórum da Bohemia,
+  khorvie.tech e ponderworthy.com.
+- **Grupo 4, MMCSS e rede** (26–28, 75–77): speedguide.net, guru3d,
+  laptopjudge.com, windowsforum.com, mmo-champion.com e bluetracker.gg.
+- **Grupo 5, energia** (19, 20, 44, 45, 64, 73, 85, 86): TechSpot, The FPS
+  Review, windowsforum.com, fórum ROG, SilverPC, ofzenandcomputing,
+  windowsnews.ai, os gráficos do Hardware Busters e uma página de suporte da
+  Microsoft sobre economia de energia.
+- **Grupo 6, timer, kernel e driver** (30, 46, 51, 62, 63, 69–72, 74): fórum
+  Blur Busters, TechPowerUp (HPET), XbitLabs, um post no X e um tópico do
+  overclock.net.
+- **Grupo 7, segurança e memória** (34, 35, 41, 49, 50, 53, 54, 78, 79, 88,
+  89): páginas da Intel, Phoronix, HotHardware, Guru3D, AnandTech, Zhihu,
+  Windows Forum, LaptopJudge, sysgeek e [M19].
+- **Grupo 8, interface e entrada** (31, 36–40, 42, 47, 52, 66–68, 83, 84):
+  TechSpot, TechPowerUp, windowsforum, elevenforum e um artigo do XbitLabs.
+
+**Limite:** os vídeos não foram assistidos. O que é de vídeo está citado pela
+matéria que o reproduz.
+
 ## Registro
 
 | # | Ajuste | Raiz\Chave → valor (item) | Tipo | Escopo | Valores (fonte) | Desfecho | Referência |
 |---|---|---|---|---|---|---|---|
-| 1 | Modo de Jogo desligado | HKCU\Software\Microsoft\GameBar → `AutoGameModeEnabled` | DWORD | global | 0; 1 = padrão ([M15]) | não alcançado (W3): o Windows não dá recursos de jogo ao simulador; fase D `game-mode-off`, `checagem-20261204-141400` | [M15], [R1] |
+| 1 | Modo de Jogo desligado | HKCU\Software\Microsoft\GameBar → `AutoGameModeEnabled` | DWORD | global | 0; 1 = padrão ([M15]) | **barrada por piora medida** na [pesquisa de 15/12](#retriagem-pela-régua-de-pesquisa-15122026); no ciclo, não alcançado (W3): o Windows não dá recursos de jogo ao simulador; fase D `game-mode-off`, `checagem-20261204-141400` | [M15], [R1] |
 | 2 | Game DVR | HKCU\System\GameConfigStore → `GameDVR_Enabled` | DWORD | global | 0 ([A5]) | não alcançado (W3): a captura só se prende a jogo reconhecido | [A5] |
 | 3 | Captura de apps | HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR → `AppCaptureEnabled` | DWORD | global | 0 ([A5]) | não alcançado (W3) | [A5] |
 | 4 | Gravação em segundo plano | HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR → `HistoricalCaptureEnabled` | DWORD | global | 0/1, sem fonte | descartado: W0 (também W3) | — |
 | 5 | Política do Game DVR | HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR → `AllowGameDVR` | DWORD | global | 0 = desliga ([M5]) | não alcançado (W3) | [M5], [A5] |
 | 6 | Presence writer do Game Bar | HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Gaming.GameBar.PresenceServer.Internal.PresenceWriter → `ActivationType` | DWORD | global | 0 ([A5]) | não alcançado (W3); chave do TrustedInstaller | [A5] |
 | 7 | Dicas e atalho de controle do Game Bar | HKCU\Software\Microsoft\GameBar → `ShowStartupPanel`, `GamePanelStartupTipIndex`, `UseNexusForGameBarEnabled` | DWORD | global | 0 / 3 / 0 ([A5]) | não alcançado (W3) | [A5] |
-| 8 | Otimizações de tela cheia (FSO) desligadas | HKCU\System\GameConfigStore → `GameDVR_FSEBehaviorMode`, `GameDVR_FSEBehavior`, `GameDVR_HonorUserFSEBehaviorMode`, `GameDVR_DXGIHonorFSEWindowsCompatible` (e `GameDVR_EFSEFeatureFlags`, linha 58) | DWORD (juntos) | global | 2 / 2 / 1 / 1 ([A5]) | não alcançado (W3): FSO só converte tela cheia exclusiva DXGI, e nenhum simulador a pede ([R2]) | [M8], [A5] |
-| 9 | FSO desligadas por exe | HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers → `<caminho do exe>` | REG_SZ de tokens, nome = caminho | por exe | `~ DISABLEDXMAXIMIZEDWINDOWEDMODE` ([M8]) | descartado: W4 (também W3) | [M8] |
+| 8 | Otimizações de tela cheia (FSO) desligadas | HKCU\System\GameConfigStore → `GameDVR_FSEBehaviorMode`, `GameDVR_FSEBehavior`, `GameDVR_HonorUserFSEBehaviorMode`, `GameDVR_DXGIHonorFSEWindowsCompatible` (e `GameDVR_EFSEFeatureFlags`, linha 58) | DWORD (juntos) | global | 2 / 2 / 1 / 1 ([A5]; o mesmo arquivo grava também `GameDVR_DSEBehavior = 2`) | não alcançado (W3): FSO só converte tela cheia exclusiva DXGI, e nenhum simulador a pede ([R2]) | [M8], [A5] |
+| 9 | FSO desligadas por exe | HKCU\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers → `<caminho do exe>` | REG_SZ de tokens, nome = caminho | por exe | `~ DISABLEDXMAXIMIZEDWINDOWEDMODE` ([M8]; nome não conferido na fonte) | descartado: W4 (também W3) | [M8] |
 | 10 | FSO desligadas por variável de ambiente | HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment → `__COMPAT_LAYER` | REG_SZ de tokens | global (todo processo) | `~ DISABLEDXMAXIMIZEDWINDOWEDMODE` ([A5]) | descartado: W4 (também W3) | [A5] |
-| 11 | Otimizações para jogos em janela (OWG) | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`SwapEffectUpgradeEnable`) | item de REG_SZ | global | 0/1 ([M6]) | não alcançado (W3): só DX10/11 com blt; fase D `owg-on`, execução `20261203-211038` | [M6], [R1] |
-| 12 | OWG por app | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `<caminho do exe>` (`SwapEffectUpgradeEnable`) | item de REG_SZ, nome = caminho | por exe | 0/1 ([M6]) | descartado: W4 (também W3) | [M6] |
-| 13 | VRR do Windows para DX11 | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`VRROptimizeEnable`) | item de REG_SZ | global | 0/1 ([M7]) | descartado: W6 (VRR contra a regra `sync-desligado`; também W3) | [M7] |
-| 14 | Auto HDR | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`AutoHDREnable`) | item de REG_SZ | global | 0/1 ([M6]) | não alcançado (W3): exige tela HDR e jogo reconhecido; muda a cor | [M6] |
-| 15 | Preferência de GPU por app | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `<caminho do exe>` (`GpuPreference`) | item de REG_SZ, nome = caminho | por exe | 0 padrão / 1 economia / 2 alto desempenho ([M6]) | descartado: W7 (só há escolha com mais de uma GPU; também W4) | [M6] |
+| 11 | Otimizações para jogos em janela (OWG) | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`SwapEffectUpgradeEnable`) | item de REG_SZ | global | 0/1 ([M6]; nome não conferido na fonte) | não alcançado (W3): só DX10/11 com blt; fase D `owg-on`, execução `20261203-211038` | [M6], [R1] |
+| 12 | OWG por app | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `<caminho do exe>` (`SwapEffectUpgradeEnable`) | item de REG_SZ, nome = caminho | por exe | 0/1 ([M6]; nome não conferido na fonte) | descartado: W4 (também W3) | [M6] |
+| 13 | VRR do Windows para DX11 | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`VRROptimizeEnable`) | item de REG_SZ | global | 0/1 ([M7]; nome não conferido na fonte) | descartado: W6 (VRR contra a regra `sync-desligado`; também W3) | [M7] |
+| 14 | Auto HDR | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `DirectXUserGlobalSettings` (`AutoHDREnable`) | item de REG_SZ | global | 0/1 ([M6]; nome não conferido na fonte) | não alcançado (W3): exige tela HDR e jogo reconhecido; muda a cor | [M6] |
+| 15 | Preferência de GPU por app | HKCU\Software\Microsoft\DirectX\UserGpuPreferences → `<caminho do exe>` (`GpuPreference`) | item de REG_SZ, nome = caminho | por exe | 0 padrão / 1 economia / 2 alto desempenho ([M6]; nome não conferido na fonte) | descartado: W7 (só há escolha com mais de uma GPU; também W4) | [M6] |
 | 16 | HAGS | HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers → `HwSchMode` | DWORD | global | 1 desligado / 2 ligado ([M9]) | já medido com reinício (W1 reaberto): `hags-1`, não promovido (DX11 piora, DX12 sem efeito, Vulkan melhora sem confirmação; [`candidatos-sistema.md`](candidatos-sistema.md#resultado-do-hags-1-12122026)); `hags-2` não se aplica a um PC com HAGS já ligado; o ligado é a regra `hags-ligado`, por decisão do dono, com essa rodada só e sem confirmação | [M9] |
 | 17 | MPO desligado | HKLM\SOFTWARE\Microsoft\Windows\Dwm → `OverlayTestMode` | DWORD | global | 5 ([N1]) | descartado: W1 (o Bevy DX12 em plano de overlay seria alcançado) | [N1] |
 | 18 | MPO desligado (forma nova) | HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers → `DisableOverlays` | DWORD | global | 1, sem fonte | descartado: W0 (também W1) | — |
@@ -418,7 +667,7 @@ fonte oficial a favor, então a 33 não depende de conferir o texto dele.
 | 20 | Power throttling por processo | API `SetProcessInformation(ProcessPowerThrottling)`, `powercfg /powerthrottling` | não é registro | por exe | ([M3]) | descartado: W4 (também W5) | [M3] |
 | 21 | Prioridade de CPU alta | HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{exe}\PerfOptions → `CpuPriorityClass` | DWORD | por exe | 3 ([M14]) | já medido (W8): `prioridade-alta-jogo`, fora sem ganho; execuções `20261204-141558` e `20261204-143312`, `decidir 20261204-143913` | [M14], [R1] |
 | 22 | Prioridade de CPU acima do normal | IFEO\{exe}\PerfOptions → `CpuPriorityClass` | DWORD | por exe | 6 ([M14]; `acima_do_normal` no catálogo) | já medido (W8): `prioridade-acima-normal-jogo`, fora sem ganho; mesmas execuções e `decidir` da linha 21 | [M14], [R1] |
-| 23 | Prioridade de CPU tempo real | IFEO\{exe}\PerfOptions → `CpuPriorityClass` | DWORD | por exe | 4, não honrado pelo IFEO ([C1]) | descartado: W0 | [C1] |
+| 23 | Prioridade de CPU tempo real | IFEO\{exe}\PerfOptions → `CpuPriorityClass` | DWORD | por exe | 4 ([C1]: a versão lida em 15/12 lista 4 como tempo real, sem a ressalva de que o IFEO não o honra, anotada em 04/12) | descartado: W0 | [C1] |
 | 24 | Prioridade de E/S | IFEO\{exe}\PerfOptions → `IoPriority` | DWORD | por exe | 0 muito baixa / 1 baixa / 2 normal = padrão e teto ([C1], [M16]) | descartado: W0 (nenhum valor citado acima do padrão) | [C1], [M16] |
 | 25 | Prioridade de página (memória) | IFEO\{exe}\PerfOptions → `PagePriority` | DWORD | por exe | 1–5, 5 normal = padrão e teto ([C1], [C2]) | descartado: W0 (nenhum valor citado acima do padrão) | [C1], [C2] |
 | 26 | MMCSS: reserva para tarefas de fundo | HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile → `SystemResponsiveness` | DWORD | global | padrão 20, em passos de 10; abaixo de 10 volta a 20 ([M1]); o Atlas grava 10 ([A2]) | descartado: W2 (também W3: só threads no MMCSS) | [M1], [A2] |
@@ -427,10 +676,10 @@ fonte oficial a favor, então a 33 não depende de conferir o texto dele.
 | 29 | Separação de prioridade, valor padrão | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x26 (38) = padrão do cliente, equivalente a 0x2 ([M2], [P1], [P2]); o Atlas grava o mesmo ([A3]) | descartado: W2 (outros valores: linhas 55 e 56) | [M2], [P1], [A3] |
 | 30 | Resolução global do timer | HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel → `GlobalTimerResolutionRequests` | DWORD | global | 1 ([A6]); comportamento em [M10] | descartado: W1 (também W3: os simuladores não pedem resolução de timer, [R2]; e W5) | [M10], [A6] |
 | 31 | Aceleração do mouse desligada | HKCU\Control Panel\Mouse → `MouseSpeed`, `MouseThreshold1`, `MouseThreshold2` | REG_SZ simples | global | "0" ([M13], [A4]) | descartado: W2 (também W1: gravado só no registro, vale após logoff; muda a UX) | [M13], [A4] |
-| 32 | VBS | HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard → `EnableVirtualizationBasedSecurity` | DWORD | global | 0/1 ([M11]) | reaberto (W1): `vbs-0`, a medir com reinício (o Atlas a desliga na instalação por padrão, [A12], mas no PC de medição ela está ligada; reduz segurança: só sem anticheat que a exija, [M18]) | [M11], [M18], [A7], [A12] |
-| 33 | Integridade de memória (HVCI) | HKLM\…\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity → `Enabled` | DWORD | global | 0/1 ([M11]) | reaberto (W1): `hvci-0`, a medir com reinício (como a linha 32) | [M11], [M18], [A7], [A12] |
+| 32 | VBS | HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard → `EnableVirtualizationBasedSecurity` | DWORD | global | 0/1 ([M11]) | **fora de vez** (15/12/2026): o app nunca desliga a VBS, exigida pelo Riot Vanguard e pelo FACEIT ([regra de anticheat](README.md#princípios)); antes, reaberto (W1) para `vbs-0` (o Atlas a desliga na instalação por padrão, [A12], mas no PC de medição ela está ligada) | [M11], [M18], [A7], [A12] |
+| 33 | Integridade de memória (HVCI) | HKLM\…\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity → `Enabled` | DWORD | global | 0/1 ([M11]) | **fora de vez** (15/12/2026): o app nunca desliga a HVCI, exigida pelo Riot Vanguard ([regra de anticheat](README.md#princípios)); antes, reaberto (W1) para `hvci-0` | [M11], [M18], [A7], [A12] |
 | 34 | Isolamento de núcleo: pilha imposta por hardware no kernel, proteção LSA | HKLM\…\DeviceGuard\Scenarios\KernelShadowStacks → `Enabled`; HKLM\SYSTEM\CurrentControlSet\Control\Lsa → `RunAsPPL` | DWORD | global | sem valor conferido | descartado: W0 (também W1; reduz segurança) | — |
-| 35 | Mitigações de CPU (Spectre/Meltdown) | HKLM\…\Session Manager\Memory Management → `FeatureSettingsOverride`, `FeatureSettingsOverrideMask` | DWORD | global | 3 / 3 ([M17]) | reaberto (W1): `mitigacoes-cpu-0`, a medir com reinício (reduz segurança; os AMD não são vulneráveis ao Meltdown, [M17]) | [M17], [A10] |
+| 35 | Mitigações de CPU (Spectre/Meltdown) | HKLM\…\Session Manager\Memory Management → `FeatureSettingsOverride`, `FeatureSettingsOverrideMask` | DWORD | global | 3 / 3 ([M17]) | **não passa** na [pesquisa de 15/12](#retriagem-pela-régua-de-pesquisa-15122026): nenhuma medição em jogo no Windows 11 com CPU recente (reduz segurança; os AMD não são vulneráveis ao Meltdown, e nas CPUs afetadas o 3/3 também desliga MDS, TAA, L1TF e SSBD, [M17]); antes, reaberto (W1) para `mitigacoes-cpu-0` | [M17], [A10] |
 | 36 | Notificações (toasts) | HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications → `ToastEnabled` | DWORD | global | 0/1 | não alcançado (W3): nenhuma notificação durante a execução; muda a UX | — |
 | 37 | Não perturbe / assistente de foco | Cloud Data Store `Windows.Data.DoNotDisturb.QuietHoursSettings` | binário | global | ([M12]) | descartado: W4 | [M12] |
 | 38 | Transparência | HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize → `EnableTransparency` | DWORD | global | 0/1 ([M12]) | não alcançado (W3): o quadro dos simuladores não passa pela composição do DWM | [M12] |
@@ -439,20 +688,20 @@ fonte oficial a favor, então a 33 não depende de conferir o texto dele.
 | 41 | Fault Tolerant Heap | HKLM\SOFTWARE\Microsoft\FTH → `Enabled` | DWORD | global | 0 ([A8]) | descartado: W2 | [A8] |
 | 42 | Overlays de terceiros (Steam, Discord, NVIDIA App, RTSS) | configuração de cada programa | outro | por programa | — | descartado: W4 (não é ajuste do Windows) | — |
 | 43 | Overlay do Game Bar removido | pacote Appx `Microsoft.XboxGamingOverlay` | pacote | global | ([A5]) | descartado: W4 | [A5] |
-| 44 | Plano de energia (Desempenho máximo, estacionamento de núcleos, "Allow Throttle States") | `powercfg` | plano de energia | global | o Atlas aplica plano próprio com "Allow Throttle States" desligado ([A9], [A13]) | descartado: W4 (também W5; e W2 no plano do Atlas, opção marcada por padrão, [A12]) | [A9], [A12], [A13] |
+| 44 | Plano de energia (Desempenho máximo, estacionamento de núcleos, "Allow Throttle States") | `powercfg` | plano de energia | global | o Atlas aplica plano próprio com "Allow Throttle States" desligado ([A9], [A13]) | **barrada por piora medida** (estacionamento de núcleos desligado) na [pesquisa de 15/12](#retriagem-pela-régua-de-pesquisa-15122026); no ciclo, descartado: W4 (também W5; e W2 no plano do Atlas, opção marcada por padrão, [A12]) | [A9], [A12], [A13] |
 | 45 | CPU idle desligado | `powercfg` | plano de energia | global | ([A11], opcional) | descartado: W4 (também W5) | [A11] |
 | 46 | HPET / dynamic tick | `bcdedit` `useplatformclock`, `disabledynamictick` | BCD | global | — | descartado: W4 (também W1) | — |
 | 47 | Fila de dados do mouse e do teclado | HKLM\SYSTEM\CurrentControlSet\Services\mouclass\Parameters → `MouseDataQueueSize` (e `kbdclass`) | DWORD | global | padrão 100 ([P11]) | descartado: W1 (o driver lê na partida; também W3: entrada sintética) | [P11] |
 | 48 | Páginas grandes | IFEO\{exe} → `UseLargePages` | DWORD + direito "Bloquear páginas na memória" | por exe | sem valor conferido | descartado: W4 (exige política de direitos; chave fora de `PerfOptions`) | — |
-| 49 | Mitigações por exe (CFG etc.) | IFEO\{exe} → `MitigationOptions` | REG_BINARY | por exe | — | descartado: W4 (também W7) | — |
+| 49 | Mitigações por exe (CFG etc.) | IFEO\{exe} → `MitigationOptions` | REG_BINARY | por exe | — (o Riot Vanguard exige o Control Flow Guard, CFG, ligado [[S33]](https://support.riotgames.com/en-us/riot/client/error-van-9002)) | descartado: W4 (também W7) | — |
 | 50 | Exclusão do Defender para o jogo | `Add-MpPreference -ExclusionPath` | outro | por pasta | — | descartado: W4 (reduz segurança) | — |
 | 51 | Interrupções MSI / afinidade | HKLM\SYSTEM\CurrentControlSet\Enum\PCI\…\Interrupt Management | DWORD por dispositivo | por dispositivo | — | descartado: W1 (também W7) | — |
 | 52 | SysMain, indexação, Windows Search | serviços | serviço | global | — | descartado: W4 | [A1] |
 | 53 | Cache do sistema / kernel paginável | HKLM\…\Session Manager\Memory Management → `LargeSystemCache`, `DisablePagingExecutive` | DWORD | global | 0/1 ([M2] expõe `LargeSystemCache`) | descartado: W1 | [M2] |
-| 54 | Divisão do svchost | HKLM\SYSTEM\CurrentControlSet\Control → `SvcHostSplitThresholdInKB` | DWORD | global | ([A8]) | descartado: W2 (também W1) | [A8] |
-| 55 | Separação de prioridade: quantum longo e variável, primeiro plano 3:1 | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x16 (22): 36/6 na tabela de [P1]; "smoothest" em [P13]; vale sem reinício ([P1], [P3]) | **pendente (lote W1) — não medido neste ciclo**: `win32ps-16` | [P1], [P2], [P3], [P13] |
-| 56 | Separação de prioridade: quantum curto e fixo, sem impulso | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x28 (40): 18/18 em [P1] (0x29 e 0x2A equivalem); "snappiest" em [P13]; vale sem reinício ([P1], [P3]) | **pendente (lote W1) — não medido neste ciclo**: `win32ps-28` | [P1], [P2], [P3], [P13] |
-| 57 | FPS mínimo do DWM para overlay | HKLM\SOFTWARE\Microsoft\Windows\Dwm → `OverlayMinFPS` | DWORD | global | 0 ([P4]) | não alcançado (W3): só importa a swap chain de FPS baixo; o Bevy DX12 já está em plano de overlay e o `nvt-sim` em flip independente | [P4] |
+| 54 | Divisão do svchost | HKLM\SYSTEM\CurrentControlSet\Control → `SvcHostSplitThresholdInKB` | DWORD | global | ([A8]; o script do Atlas grava `SvcHostSplitDisable` em cada serviço, não este valor [[S39]](https://raw.githubusercontent.com/Atlas-OS/Atlas/b0b090c5ebb2b8c123bada1ebabd5adc829b03d1/package/Executables/AtlasModules/Scripts/Tweaks/performance/system/disable-service-host-split.ps1)) | descartado: W2 (também W1) | [A8] |
+| 55 | Separação de prioridade: quantum longo e variável, primeiro plano 3:1 | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x16 (22): 36/6 na tabela de [P1]; "smoothest" em [P13]; vale sem reinício ([P1], [P3]) | **não passa** na [pesquisa de 15/12](#retriagem-pela-régua-de-pesquisa-15122026) (uma medição, sem efeito); o lote W1 (`win32ps-16`) não é mais exigido | [P1], [P2], [P3], [P13] |
+| 56 | Separação de prioridade: quantum curto e fixo, sem impulso | HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl → `Win32PrioritySeparation` | DWORD | global | 0x28 (40): 18/18 em [P1] (0x29 e 0x2A equivalem); "snappiest" em [P13]; vale sem reinício ([P1], [P3]) | **não passa** na [pesquisa de 15/12](#retriagem-pela-régua-de-pesquisa-15122026) (uma medição, sem efeito); o lote W1 (`win32ps-28`) não é mais exigido | [P1], [P2], [P3], [P13] |
+| 57 | FPS mínimo do DWM para overlay | HKLM\SOFTWARE\Microsoft\Windows\Dwm → `OverlayMinFPS` | DWORD | global | 0 ([P4]: zero torna **mais** provável o uso de plano de overlay; não desliga o MPO, como guias dizem) | não alcançado (W3): só importa a swap chain de FPS baixo; o Bevy DX12 já está em plano de overlay e o `nvt-sim` em flip independente | [P4] |
 | 58 | Bits do FSE aprimorado | HKCU\System\GameConfigStore → `GameDVR_EFSEFeatureFlags` | DWORD | global | bits sem documentação ([P5]) | descartado: W0 (também W3) | [P5], [A5] |
 | 59 | "Lembrar que é um jogo" | HKCU\System\GameConfigStore\Children\{GUID} → `MatchedExeFullPath`, `Flags`… | chave por GUID, exe num valor | por exe | escrito pelo Game Bar | descartado: W4 | — |
 | 60 | Perfil do Modo de Jogo | HKCU\System\GameConfigStore → `Win32_AutoGameModeDefaultProfile`, `Win32_GameModeRelatedProcesses` | REG_BINARY | global | sem fonte | descartado: W0 (também W4) | — |

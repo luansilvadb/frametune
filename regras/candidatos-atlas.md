@@ -1,11 +1,15 @@
 # Candidatos do guia do AtlasOS
 
+> **Registro histórico.** O laboratório que gerava este documento foi removido
+> em 16/12/2026. A régua vigente está em [`README.md`](README.md#princípios) e
+> em [`direcao.md`](direcao.md).
+
 O guia de pós-instalação do AtlasOS manda o usuário configurar a NVIDIA à
 mão ([drivers de GPU](https://atlasos.net/docs/essential-setup/drivers/gpu/)).
 Cada item abaixo é só um **candidato**: vira regra `estavel` em `base.toml`
-por ganho medido e confirmado ou por fonte oficial mais medição sem piora
-([detalhes](candidatos-drs.md#fonte-oficial-e-sem-piora)).
-Estar no guia do Atlas não conta como evidência. O AtlasOS não é fonte oficial.
+pela régua de pesquisa ou por ganho medido e confirmado no laboratório
+([princípios](README.md#princípios)).
+Estar no guia do Atlas não conta como evidência: é só pista.
 
 O nv-tuner não mexe no que o Atlas já faz no Windows. A taxa de atualização
 máxima e a faixa dinâmica completa, que o guia também pede, não estão nesta
@@ -134,7 +138,8 @@ Reabra o jogo a cada troca: o driver lê o perfil quando o jogo abre.
   não ajuste do Windows) e só pelo app, com o valor original guardado e o
   **Desfazer tudo** cobrindo.
 - Bloqueado em notebook e em qualquer GPU sem refrigeração dedicada.
-- Exige reinício, e a tela precisa dizer isso antes de aplicar.
+- Exige reinício, e quem diz isso é o [README da raiz](../README.md), no
+  padrão do HAGS (sem aviso na janela).
 
 ## Resultado
 
@@ -145,12 +150,12 @@ base (nv-tuner aplicado); "melhor" e "pior" só com faixas separadas.
 
 | # | Candidato | Resultado no simulador | Decisão |
 |---|---|---|---|
-| 1 | Energia global | Tudo dentro do ruído (FPS +0,6%, CPU→tela +0,2%) | fora: sem ganho medido |
-| 2 | Shader cache ilimitado | Tudo dentro do ruído (início dos shaders −5%, faixas sobrepostas) | fora: sem ganho medido |
+| 1 | Energia global | Tudo dentro do ruído (FPS +0,6%, CPU→tela +0,2%) | fora: sem ganho medido. [Pesquisa de 15/12](varredura-inspector.md#retriagem-pela-régua-de-pesquisa-15122026): **barrada** (frágil: piora pequena no DX11, noutra execução, `20261202-115812`) |
+| 2 | Shader cache ilimitado | Tudo dentro do ruído (início dos shaders −5%, faixas sobrepostas) | fora: sem ganho medido. [Pesquisa de 15/12](varredura-inspector.md#retriagem-pela-régua-de-pesquisa-15122026): não passa (nenhuma medição publicada com números) |
 | 3 | Filtragem de textura em alto desempenho | FPS +8,7%, frametime p99 −15,7%, CPU→tela média −8,2% e p99 −15,5% | **entrou** (`filtragem-alto-desempenho`) |
 | 4 | Low Latency On | CPU→tela −47%, mas pelo limite de 1 frame pré-renderizado (veja abaixo) | fora: o Ultra completo é melhor |
 | 4b | Ultra completo (Ultra + pre-rendered = 1) | CPU→tela média −47% e p99 −49%, 1% low +6%, FPS −2,1% | **entrou**: completa `baseline-baixa-latencia-ultra` |
-| 5 | P-State 0 | FPS +2,9%, 1% low +11,2% (faixas quase encostadas), CPU→tela −2,3%; GPU fica no clock máximo mesmo parada | fora: ganho pequeno e no limite do ruído para um custo permanente de energia e calor |
+| 5 | P-State 0 | FPS +2,9%, 1% low +11,2% (faixas quase encostadas), CPU→tela −2,3%; GPU fica no clock máximo mesmo parada | fora: ganho pequeno e no limite do ruído para um custo permanente de energia e calor. [Pesquisa de 15/12](varredura-inspector.md#retriagem-pela-régua-de-pesquisa-15122026): não passam o P-State 0 (nenhuma medição externa em jogo) nem o CUDA Force P2 Off (só uma medição, de 2021, fora do recorte) |
 
 **Low Latency.** A regra antiga ("Ultra") não gravava *Maximum pre-rendered
 frames* = 1, e a fila de frames continuava funda. Com o limite, On e Ultra
