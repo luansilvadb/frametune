@@ -178,6 +178,10 @@ valores = { na = 0, a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, j = 0xA, k = 0xB, 
 #             permitida (`CHAVES_PERMITIDAS` no catálogo)
 #   item      opcional: item `nome=valor;` dentro de um REG_SZ (os outros itens ficam)
 #   por_jogo  vale por executável de jogo, em regras com escopo = "por_jogo"
+#   ruim      opcional: o app só age se o valor atual fizer mal, `{ igual = [0] }`
+#             ou `{ menor_que = 100 }`; ausente ou outro valor fica como está
+#   apagar    com `ruim`: apaga o valor (ausente = padrão do Windows) em vez de
+#             gravar; o valor em `valores` é o padrão que a ausência dá
 # A régua decide (README.md): um ajuste que importa para jogo entra mesmo que
 # o AtlasOS também o aplique (direcao.md, decisão 11).
 
@@ -200,3 +204,153 @@ raiz = "hklm"
 chave = 'SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
 valor = "HwSchMode"
 valores = { ligado = 2 }
+
+# Item dentro de um REG_SZ: os outros itens do mesmo valor ficam.
+[[sistema]]
+nome = "otimizacoes_em_janela"
+descricao = "Otimizações para jogos em janela (DirectXUserGlobalSettings, item SwapEffectUpgradeEnable)"
+raiz = "hkcu"
+chave = 'Software\Microsoft\DirectX\UserGpuPreferences'
+valor = "DirectXUserGlobalSettings"
+item = "SwapEffectUpgradeEnable"
+valores = { ligado = 1 }
+
+# ── Ajustes do Windows que só corrigem um valor que faz mal ──────────────────
+
+[[sistema]]
+nome = "modo_de_jogo"
+descricao = "Modo de Jogo do Windows"
+raiz = "hkcu"
+chave = 'Software\Microsoft\GameBar'
+valor = "AutoGameModeEnabled"
+valores = { ligado = 1 }
+ruim = { igual = [0] }
+
+# O valor desliga a notificação: 0 = TRIM ligado.
+[[sistema]]
+nome = "trim"
+descricao = "TRIM do SSD no NTFS (DisableDeleteNotification)"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Control\FileSystem'
+valor = "DisableDeleteNotification"
+valores = { ligado = 0 }
+ruim = { igual = [1] }
+
+[[sistema]]
+nome = "preempcao_gpu"
+descricao = "Preempção do agendador da GPU (EnablePreemption)"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Scheduler'
+valor = "EnablePreemption"
+valores = { padrao = 1 }
+ruim = { igual = [0] }
+apagar = true
+
+[[sistema]]
+nome = "dpc_em_thread"
+descricao = "DPCs em thread do kernel (ThreadDpcEnable)"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
+valor = "ThreadDpcEnable"
+valores = { padrao = 1 }
+ruim = { igual = [0] }
+apagar = true
+
+[[sistema]]
+nome = "tdr_nivel"
+descricao = "TDR: o que o Windows faz quando a GPU trava (TdrLevel)"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+valor = "TdrLevel"
+valores = { padrao = 3 }
+ruim = { menor_que = 3 }
+apagar = true
+
+# Prazo maior que o padrão fica (cálculos longos).
+[[sistema]]
+nome = "tdr_prazo"
+descricao = "TDR: segundos até a GPU ser dada como travada (TdrDelay)"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+valor = "TdrDelay"
+valores = { padrao = 2 }
+ruim = { menor_que = 2 }
+apagar = true
+
+[[sistema]]
+nome = "tdr_prazo_ddi"
+descricao = "TDR: segundos que uma thread pode ficar no driver (TdrDdiDelay)"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+valor = "TdrDdiDelay"
+valores = { padrao = 5 }
+ruim = { menor_que = 5 }
+apagar = true
+
+[[sistema]]
+nome = "trava_do_primeiro_plano"
+descricao = "Tempo, em ms, em que um programa não pode tomar o foco (ForegroundLockTimeout)"
+raiz = "hkcu"
+chave = 'Control Panel\Desktop'
+valor = "ForegroundLockTimeout"
+valores = { padrao = 200000 }
+ruim = { igual = [0] }
+
+[[sistema]]
+nome = "fila_do_mouse"
+descricao = "Fila de dados do mouse (MouseDataQueueSize)"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Services\mouclass\Parameters'
+valor = "MouseDataQueueSize"
+valores = { padrao = 100 }
+ruim = { menor_que = 100 }
+
+[[sistema]]
+nome = "fila_do_teclado"
+descricao = "Fila de dados do teclado (KeyboardDataQueueSize)"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Services\kbdclass\Parameters'
+valor = "KeyboardDataQueueSize"
+valores = { padrao = 100 }
+ruim = { menor_que = 100 }
+
+# ── Ajustes do Windows fora do formato de um valor do registro ───────────────
+# `[[ambiente]]`: energia, boot (BCD) e arquivo de paginação, com o mesmo
+# contrato (original guardado antes, Desfazer tudo volta). O `alvo` é um dos
+# que o código conhece (`AlvoAmbiente`), e o que é valor ruim em cada um está no
+# motor. Todos só corrigem o que faz mal; o único valor é `padrao`.
+
+[[ambiente]]
+nome = "cpu_ocioso"
+alvo = "cpu_ocioso"
+descricao = "Estados ociosos da CPU no plano de energia ativo (IDLEDISABLE); ruim: 1 (desligados)"
+
+[[ambiente]]
+nome = "estacionamento_de_nucleos"
+alvo = "estacionamento_de_nucleos"
+descricao = "Estacionamento de núcleos no plano de energia ativo (CPMINCORES); ruim: 100 onde o padrão do Windows é menor"
+
+[[ambiente]]
+nome = "plano_x3d"
+alvo = "plano_x3d"
+descricao = "Plano de energia Equilibrado num AMD X3D de dois CCDs; ruim: outro plano ativo"
+
+[[ambiente]]
+nome = "relogio_de_plataforma"
+alvo = "relogio_de_plataforma"
+descricao = "HPET forçado no BCD (useplatformclock); ruim: Yes"
+
+[[ambiente]]
+nome = "tick_de_plataforma"
+alvo = "tick_de_plataforma"
+descricao = "Tick de plataforma forçado no BCD (useplatformtick); ruim: Yes"
+
+[[ambiente]]
+nome = "tick_dinamico"
+alvo = "tick_dinamico"
+descricao = "Tick dinâmico desligado no BCD (disabledynamictick); ruim: Yes"
+
+[[ambiente]]
+nome = "arquivo_de_paginacao"
+alvo = "arquivo_de_paginacao"
+descricao = "Arquivo de paginação (PagingFiles); ruim: nenhum configurado"

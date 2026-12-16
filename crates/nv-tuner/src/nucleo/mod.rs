@@ -18,7 +18,7 @@ pub mod rules;
 pub mod versao;
 
 pub use capabilities::{Arquitetura, Capabilities, EstadoHags, EstadoVrr};
-pub use catalogo::{Catalogo, DefSetting, Faixa, PreferenciaGovernante};
+pub use catalogo::{AlvoAmbiente, Catalogo, DefSetting, Faixa, PreferenciaGovernante};
 pub use evaluator::{avaliar, limite_vrr};
 pub use explicacao::{
     Falha, MotivoDeclarado, MotivoNaoAplicada, RegraAplicada, RegraNaoAplicada, ResumoJogo,

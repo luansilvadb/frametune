@@ -39,6 +39,13 @@ pub const CONFIRMAR_DESFAZER: &str = "Tudo o que o FrameTune mudou no driver, na
 pub const NENHUM_JOGO: &str = "Nenhum jogo encontrado";
 pub const NENHUM_JOGO_DETALHE: &str = "Os ajustes do driver valem mesmo assim para qualquer jogo.";
 
+// Sem placa NVIDIA: só o Windows é ajustado.
+pub const SEM_NVIDIA: &str = "Sem placa NVIDIA: o driver não é ajustado";
+pub const CONFIRMAR_DESFAZER_SEM_NVIDIA: &str = "Tudo o que o FrameTune mudou no Windows volta ao \
+     valor de antes. Os ajustes ficam desligados até você clicar em “Voltar a ajustar”.";
+pub const NENHUM_JOGO_DETALHE_SEM_NVIDIA: &str =
+    "Os ajustes do Windows valem mesmo assim para qualquer jogo.";
+
 /// Estado geral mostrado no topo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Veredito {
@@ -70,7 +77,7 @@ pub fn veredito(p: Option<&Painel>) -> Veredito {
 impl Veredito {
     pub fn titulo(&self) -> String {
         match self {
-            Self::Lendo => "Lendo o driver e os jogos…".into(),
+            Self::Lendo => "Lendo o PC e os jogos…".into(),
             Self::SemDriver(_) => "Driver NVIDIA não encontrado".into(),
             Self::Desligado => "Os ajustes estão desligados".into(),
             Self::JogoAberto(_) => "Feche o jogo para ajustar".into(),
@@ -80,18 +87,29 @@ impl Veredito {
         }
     }
 
-    pub fn detalhe(&self) -> String {
+    pub fn detalhe(&self, sem_nvidia: bool) -> String {
         match self {
             Self::Lendo => String::new(),
             Self::SemDriver(_) => {
                 "Instale ou atualize o driver da NVIDIA e abra o FrameTune de novo.".into()
             }
+            Self::Desligado if sem_nvidia => "Nada é mudado no Windows até você religar.".into(),
             Self::Desligado => "Nada é mudado no driver até você religar.".into(),
+            Self::JogoAberto(_) if sem_nvidia => {
+                "Com um jogo aberto, o FrameTune não mexe no Windows. Aberto agora:".into()
+            }
             Self::JogoAberto(_) => {
                 "Com um jogo aberto, o FrameTune não mexe no driver. Aberto agora:".into()
             }
+            Self::Pendente(_) if sem_nvidia => {
+                "O Windows está diferente do recomendado para este PC.".into()
+            }
             Self::Pendente(_) => {
                 "O driver ou a tela estão diferentes do recomendado para este PC.".into()
+            }
+            Self::Otimizado if sem_nvidia => {
+                "O Windows está com os ajustes recomendados. A cada logon o FrameTune confere de novo."
+                    .into()
             }
             Self::Otimizado => {
                 "O driver está com os ajustes recomendados. A cada logon o FrameTune confere de novo."
@@ -162,7 +180,8 @@ fn aplicados(n: usize) -> String {
 
 /// Mensagem depois de uma ação. A lista de processos de um jogo aberto não
 /// se repete aqui: o status já a mostra.
-pub fn resultado(r: &Result<Resultado, Recusa>) -> Mensagem {
+pub fn resultado(r: &Result<Resultado, Recusa>, sem_nvidia: bool) -> Mensagem {
+    let onde = if sem_nvidia { "Windows" } else { "driver" };
     let m = |tom, titulo, texto: String| Mensagem { tom, titulo, texto };
     match r {
         Ok(r) if r.falhas.is_empty() && r.confirmadas == 0 => {
@@ -171,7 +190,7 @@ pub fn resultado(r: &Result<Resultado, Recusa>) -> Mensagem {
         Ok(r) if r.falhas.is_empty() => m(
             Tom::Sucesso,
             "Pronto",
-            format!("{} no driver.", aplicados(r.confirmadas)),
+            format!("{} no {onde}.", aplicados(r.confirmadas)),
         ),
         Ok(r) => m(
             Tom::Aviso,
@@ -190,6 +209,14 @@ pub fn resultado(r: &Result<Resultado, Recusa>) -> Mensagem {
         Err(Recusa::Desligado) => m(Tom::Info, "", "Os ajustes estão desligados.".into()),
         Err(e) => Mensagem::erro(e.to_string()),
     }
+}
+
+/// Linha do hardware sob o status: a GPU e o driver, ou a falta de placa.
+pub fn linha_gpu(p: &Painel) -> Option<String> {
+    if p.sem_nvidia {
+        return Some(SEM_NVIDIA.into());
+    }
+    p.gpu.as_deref().map(gpu)
 }
 
 /// "turing · driver 621.40" → "NVIDIA Turing · Driver 621.40".
@@ -302,5 +329,47 @@ pub fn orientacao(o: Orientacao) -> &'static str {
             "NVIDIA Reflex em On reduz a latência; em alguns jogos, o 1% low cai um pouco. \
              On + Boost não mostrou ganho consistente."
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn sem_nvidia_e_o_estado_normal_sem_falar_em_driver() {
+        let mut p = Painel {
+            ligado: true,
+            sem_nvidia: true,
+            ..Painel::default()
+        };
+        let v = veredito(Some(&p));
+        assert_eq!(v, Veredito::Otimizado);
+        assert!(!v.detalhe(true).contains("driver"));
+        assert_eq!(linha_gpu(&p).as_deref(), Some(SEM_NVIDIA));
+        p.pendentes = 1;
+        let v = veredito(Some(&p));
+        assert_eq!(v.titulo(), "1 ajuste para aplicar");
+        assert!(!v.detalhe(true).contains("driver"));
+        let feito = Ok(Resultado {
+            confirmadas: 1,
+            falhas: Vec::new(),
+        });
+        assert_eq!(
+            resultado(&feito, true).texto,
+            "1 ajuste aplicado no Windows."
+        );
+    }
+
+    #[test]
+    fn com_nvidia_a_linha_mostra_a_gpu() {
+        let p = Painel {
+            gpu: Some("turing · driver 621.40".into()),
+            ..Painel::default()
+        };
+        assert_eq!(
+            linha_gpu(&p).as_deref(),
+            Some("NVIDIA Turing · Driver 621.40")
+        );
     }
 }

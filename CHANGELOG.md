@@ -5,6 +5,18 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.15.0] - 2026-12-16
+
+- O app funciona sem placa NVIDIA e ajusta só o Windows.
+- O app liga as Otimizações para jogos em janela do Windows.
+- O app corrige valores do Windows que fazem mal para jogo, se mudados.
+- Modo de Jogo, TRIM e arquivo de paginação desligados voltam a ligados.
+- Opções de depuração da GPU, do kernel e do boot voltam ao padrão.
+- Foco, filas de mouse e teclado e energia da CPU também são corrigidos.
+- Nos Ryzen X3D de dois CCDs, o plano de energia volta ao Equilibrado.
+- Alguns desses ajustes valem só depois de reiniciar o PC.
+- O Desfazer tudo volta esses ajustes.
+
 ## [0.14.0] - 2026-12-16
 
 - O app deixa de forçar o modelo do DLSS.
@@ -211,7 +223,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.14.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.15.0
 [0.14.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.14.0
 [0.13.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.13.0
 [0.12.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.12.1

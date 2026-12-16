@@ -68,6 +68,41 @@ fn hags_so_entra_no_plano_com_suporte_confirmado() {
 }
 
 #[test]
+fn ajustes_do_windows_valem_sem_placa_nvidia() {
+    let r = ConjuntoRegras::embutido().unwrap();
+    let caps = Capabilities::sem_nvidia(EstadoHags::Desconhecido);
+    let plano = avaliar(&caps, &[], &Preferences::default(), &r);
+    let nomes: Vec<&str> = plano
+        .sistema_global
+        .iter()
+        .map(|m| m.setting.as_str())
+        .collect();
+    assert_eq!(
+        nomes,
+        [
+            "arquivo_de_paginacao",
+            "cpu_ocioso",
+            "dpc_em_thread",
+            "estacionamento_de_nucleos",
+            "fila_do_mouse",
+            "fila_do_teclado",
+            "modo_de_jogo",
+            "otimizacoes_em_janela",
+            "plano_x3d",
+            "preempcao_gpu",
+            "relogio_de_plataforma",
+            "tdr_nivel",
+            "tdr_prazo",
+            "tdr_prazo_ddi",
+            "tick_de_plataforma",
+            "tick_dinamico",
+            "trava_do_primeiro_plano",
+            "trim",
+        ]
+    );
+}
+
+#[test]
 fn setting_desconhecida() {
     let e = erros(&arquivo(&[regra(
         "x",
@@ -210,5 +245,80 @@ valores = {{ on = 1 }}
     // Na chave do HAGS, só o valor dele.
     let video = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
     assert!(Catalogo::from_toml("s.toml", &toml(video, "HwSchMode", false)).is_ok());
-    assert!(Catalogo::from_toml("s.toml", &toml(video, "TdrLevel", false)).is_err());
+    assert!(Catalogo::from_toml("s.toml", &toml(video, "TdrDebugMode", false)).is_err());
+}
+
+#[test]
+fn catalogo_confere_o_que_so_corrige() {
+    let toml = |extra: &str| {
+        format!(
+            r#"
+versao_schema = 1
+[[sistema]]
+nome = "x"
+descricao = "x"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Services\mouclass\Parameters'
+valor = "MouseDataQueueSize"
+valores = {{ padrao = 100 }}
+{extra}
+"#
+        )
+    };
+    let erro = |extra: &str| {
+        Catalogo::from_toml("s.toml", &toml(extra))
+            .unwrap_err()
+            .to_string()
+    };
+    for ok in [
+        "ruim = { menor_que = 100 }",
+        "ruim = { igual = [0, 1] }\napagar = true",
+    ] {
+        assert!(Catalogo::from_toml("s.toml", &toml(ok)).is_ok(), "{ok}");
+    }
+    // O app gravaria um valor que ele mesmo corrige.
+    assert!(erro("ruim = { igual = [100] }").contains("entre os ruins"));
+    assert!(erro("ruim = { menor_que = 101 }").contains("entre os ruins"));
+    assert!(erro("apagar = true").contains("exige `ruim`"));
+    assert!(erro("item = \"a\"\nruim = { igual = [0] }\napagar = true").contains("`item`"));
+}
+
+#[test]
+fn catalogo_confere_os_ajustes_de_ambiente() {
+    let toml = |a: &str, b: &str| {
+        format!(
+            r#"
+versao_schema = 1
+[[ambiente]]
+nome = "x"
+descricao = "x"
+alvo = "{a}"
+[[ambiente]]
+nome = "y"
+descricao = "y"
+alvo = "{b}"
+"#
+        )
+    };
+    assert!(Catalogo::from_toml("s.toml", &toml("cpu_ocioso", "plano_x3d")).is_ok());
+    let erro = |t: String| Catalogo::from_toml("s.toml", &t).unwrap_err().to_string();
+    assert!(erro(toml("cpu_ocioso", "cpu_ocioso")).contains("já usado"));
+    // Só os alvos que o código conhece.
+    assert!(!erro(toml("cpu_ocioso", "desligar_tudo")).is_empty());
+    // São da máquina: regra por jogo não os pede.
+    let e = erros(&arquivo(&[regra(
+        "x",
+        "por_jogo",
+        "[regra.aplicar]\ncpu_ocioso = \"padrao\"\n",
+    )]));
+    assert!(
+        matches!(
+            &e[..],
+            [ErroRegra::EscopoInvalido {
+                esperado: "global",
+                ..
+            }]
+        ),
+        "{e:?}"
+    );
 }

@@ -16,6 +16,7 @@ do driver NVIDIA (global e por jogo) e o Windows. Lidas e validadas pelo módulo
 | `candidatos-sistema.md` | Registro histórico: ajustes do Windows medidos no simulador e os que ficaram de fora |
 | `varredura-inspector.md` | Registro histórico: cada setting da NVAPI e do NVIDIA Profile Inspector, ocultas inclusive, com o desfecho |
 | `varredura-windows.md` | Registro histórico: cada ajuste do Windows considerado, com o desfecho |
+| `candidatos-ambiente.md` | Pesquisa de 16/12/2026: ajustes de ambiente fora do catálogo e a checagem de pré-voo da BIOS |
 
 ## Princípios
 
@@ -83,12 +84,20 @@ regras. O padrão do driver é ligado, então desligar não devolve o padrão. S
 ganho de desempenho, não passa na régua; e, com o G-SYNC desligado (regra
 `sync-desligado`), o indicador nem aparece.
 
+Refinado em 16/12/2026 ([decisão 20](direcao.md#versão-0150)): o app devolve o
+padrão só onde o valor mudado faz mal, por piora medida ou risco documentado, como
+o Modo de Jogo desligado. Nos neutros, como o `Win32PrioritySeparation`, não
+mexe, para não brigar com o AtlasOS à toa.
+
 ### AtlasOS
 
 O AtlasOS não é limite. O app cobre PCs com e sem Atlas. Um ajuste do Windows
 que importa para jogo entra pela régua, mesmo que o Atlas também o faça: no PC
-com Atlas o app não grava nada, porque já está certo. Remoção de bloatware fica
-fora.
+com Atlas, o que já está certo fica como está. Onde o valor mudado faz mal, o
+app devolve o padrão, mesmo que a mudança seja do Atlas; nos valores neutros,
+não mexe ([decisão 20](direcao.md#versão-0150)). Assim, num Ryzen X3D de dois
+CCDs, ele volta ao plano Equilibrado a partir de qualquer plano, inclusive o do
+Atlas ([decisão 22](direcao.md#versão-0150)). Remoção de bloatware fica fora.
 
 ### Anticheat
 
@@ -112,6 +121,15 @@ quando a fonte diz que o anticheat exige.
 | Ricochet | Nada sobre VBS, HVCI ou mitigações de CPU | [TPM e Secure Boot](https://support.activision.com/articles/trusted-platform-module-and-secure-boot) |
 | NetEase Game Security | Nada sobre VBS, HVCI ou mitigações de CPU | [Marvel Rivals na Steam](https://store.steampowered.com/app/2767030/Marvel_Rivals/) |
 | BattlEye, Elytra, ACE (Tencent), nProtect GameGuard, XIGNCODE3, VAC, Blizzard e anticheat próprio do jogo | Nada registrado | nenhuma fonte oficial encontrada |
+
+**Indício a confirmar (FACEIT).** O guia
+[PC-Tuning](https://github.com/valleyofdoom/PC-Tuning#spectre-meltdown-and-cpu-microcode)
+diz que a mitigação de Meltdown é exigida pelo FACEIT (“required for a minority
+of anticheats”), e a
+[retriagem de 16/12/2026](varredura-windows.md#retriagem-pela-régua-nova-16122026)
+o anota. Não é fonte oficial, e a página do FACEIT respondeu 403, então não entra
+na tabela como exigência. Antes de qualquer regra que desligue mitigações de CPU,
+é preciso confirmar.
 
 Anticheat fora da tabela, como o Denuvo Anti-Cheat, não tem exigência
 registrada. A tabela vinha do código do laboratório

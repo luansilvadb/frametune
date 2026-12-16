@@ -141,6 +141,16 @@ impl Capabilities {
 }
 
 impl Capabilities {
+    /// PC sem placa NVIDIA: nada do que é da NVIDIA existe. Só o HAGS, que é
+    /// do Windows, pode valer.
+    pub fn sem_nvidia(hags: EstadoHags) -> Self {
+        Self {
+            vram_mb: 0,
+            hags,
+            ..Self::tipicas(Arquitetura::Unknown(0))
+        }
+    }
+
     /// Capacidades típicas de uma arquitetura, para testes e valores iniciais.
     /// A detecção real sobrescreve tudo com o que foi lido na máquina.
     pub fn tipicas(arquitetura: Arquitetura) -> Self {

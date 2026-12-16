@@ -10,18 +10,27 @@ use windows_sys::Wdk::Graphics::Direct3D::{
 
 /// Fabricante PCI da NVIDIA.
 const NVIDIA: u32 = 0x10DE;
+/// Fabricante PCI da Microsoft (o adaptador de vídeo por software).
+const MICROSOFT: u32 = 0x1414;
 
 /// HAGS ligado agora nas placas NVIDIA; `None` = nenhuma suporta. Erro = não
 /// deu para saber.
 pub fn ler() -> Result<Option<bool>, String> {
-    ligado(&placas_nvidia()?)
+    ligado(&placas(|fabricante| fabricante == NVIDIA)?)
+}
+
+/// Como [`ler`], no PC sem placa NVIDIA: vale qualquer placa (AMD, Intel...),
+/// fora o adaptador por software da Microsoft. A consulta é ao Windows (WDDM),
+/// sem passar pela biblioteca de fabricante nenhum.
+pub fn ler_sem_nvidia() -> Result<Option<bool>, String> {
+    ligado(&placas(|fabricante| fabricante != MICROSOFT)?)
 }
 
 /// Capacidades de cada placa (bit 0 = suporta, bit 1 = ligado); `None` = a
 /// placa não respondeu.
 fn ligado(placas: &[Option<u32>]) -> Result<Option<bool>, String> {
     if placas.is_empty() {
-        return Err("nenhuma placa NVIDIA na lista do Windows".into());
+        return Err("nenhuma placa de vídeo para ler na lista do Windows".into());
     }
     let mut suporta = placas
         .iter()
@@ -36,8 +45,8 @@ fn ligado(placas: &[Option<u32>]) -> Result<Option<bool>, String> {
     }
 }
 
-/// Capacidades WDDM 2.7 de cada placa NVIDIA.
-fn placas_nvidia() -> Result<Vec<Option<u32>>, String> {
+/// Capacidades WDDM 2.7 de cada placa dos fabricantes aceitos.
+fn placas(aceita: impl Fn(u32) -> bool) -> Result<Vec<Option<u32>>, String> {
     let mut pedido = D3DKMT_ENUMADAPTERS2 {
         NumAdapters: 0,
         pAdapters: std::ptr::null_mut(),
@@ -62,7 +71,7 @@ fn placas_nvidia() -> Result<Vec<Option<u32>>, String> {
         // D3DKMT_QUERY_DEVICE_IDS: índice da placa física (0), fabricante e
         // mais cinco campos.
         let ids = consultar::<7>(a.hAdapter, KMTQAITYPE_PHYSICALADAPTERDEVICEIDS);
-        if ids.is_some_and(|i| i[1] == NVIDIA) {
+        if ids.is_some_and(|i| aceita(i[1])) {
             // D3DKMT_WDDM_2_7_CAPS: um u32 de bits.
             let caps = consultar::<1>(a.hAdapter, KMTQAITYPE_WDDM_2_7_CAPS);
             placas.push(caps.map(|c| c[0]));
@@ -114,6 +123,6 @@ mod testes {
     #[test]
     #[ignore = "lê o estado desta máquina"]
     fn le_esta_maquina() {
-        println!("{:x?} {:?}", placas_nvidia(), ler());
+        println!("{:?} {:?}", ler(), ler_sem_nvidia());
     }
 }

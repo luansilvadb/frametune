@@ -1,7 +1,7 @@
 //! Estado do app num arquivo só (`%ProgramData%\nv-tuner\nv-tuner.json`):
 //! ligado ou desligado, preferências, valor original de cada ajuste que o app
-//! gravou (para o Desfazer), perfis que o app criou no driver, a tela e os
-//! ajustes do Windows antes do app.
+//! gravou (para o Desfazer), perfis que o app criou no driver, a tela, os
+//! ajustes do Windows e os de energia, boot e paginação antes do app.
 
 use std::fs;
 use std::io::Write;
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use nvt_drs::{ProfileRef, SettingValue};
 use serde::{Deserialize, Serialize};
 
+use crate::motor::ambiente::OriginalAmbiente;
 use crate::motor::sistema::OriginalSistema;
 use crate::motor::tela::OriginalTela;
 use crate::nucleo::Preferences;
@@ -43,6 +44,10 @@ pub struct Estado {
     /// Ajustes do Windows antes do app (ausente nas versões anteriores).
     #[serde(default)]
     pub sistema: Vec<OriginalSistema>,
+    /// Energia, boot e arquivo de paginação antes do app (ausente nas versões
+    /// anteriores).
+    #[serde(default)]
+    pub ambiente: Vec<OriginalAmbiente>,
 }
 
 impl Default for Estado {
@@ -55,6 +60,7 @@ impl Default for Estado {
             perfis_criados: Vec::new(),
             tela: None,
             sistema: Vec::new(),
+            ambiente: Vec::new(),
         }
     }
 }
@@ -150,7 +156,16 @@ pub fn caminho_estado() -> PathBuf {
 mod testes {
     use super::*;
 
-    fn pasta() -> PathBuf {
+    /// Pasta temporária de um teste, apagada no fim, também quando ele falha.
+    struct Pasta(PathBuf);
+
+    impl Drop for Pasta {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn pasta() -> Pasta {
         let p = std::env::temp_dir().join(format!(
             "nvt-estado-{}-{:?}",
             std::process::id(),
@@ -158,12 +173,13 @@ mod testes {
         ));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
-        p
+        Pasta(p)
     }
 
     #[test]
     fn ida_e_volta() {
-        let c = pasta().join("estado.json");
+        let p = pasta();
+        let c = p.0.join("estado.json");
         let mut e = Estado::default();
         e.originais.push(Original {
             perfil: ProfileRef::Named("Jogo".into()),
@@ -179,7 +195,8 @@ mod testes {
     fn estado_da_versao_anterior_carrega() {
         // nv-tuner.json antigo: sem `sistema`, com as preferências que já
         // saíram (`qualidade`, `sincronismo`) e um original gravado.
-        let c = pasta().join("antigo.json");
+        let p = pasta();
+        let c = p.0.join("antigo.json");
         fs::write(
             &c,
             r#"{"formato":1,"ligado":true,"preferencias":{"sincronismo":"GSync","qualidade":"Equilibrado","limite_fps":141},"originais":[{"perfil":{"tipo":"Named","nome":"X"},"id":7,"valor":{"tipo":"Dword","valor":3}}],"perfis_criados":["X"],"tela":null}"#,
@@ -187,7 +204,7 @@ mod testes {
         .unwrap();
         let (e, erro) = Estado::carregar(&c);
         assert!(erro.is_none());
-        assert!(e.ligado && e.sistema.is_empty());
+        assert!(e.ligado && e.sistema.is_empty() && e.ambiente.is_empty());
         assert_eq!(e.preferencias.limite_fps, Some(141));
         // Sem o original, o Desfazer tudo não teria o que restaurar.
         assert_eq!(
@@ -204,10 +221,10 @@ mod testes {
     #[test]
     fn ilegivel_volta_desligado_e_guarda_o_arquivo() {
         let p = pasta();
-        let c = p.join("estado.json");
+        let c = p.0.join("estado.json");
         fs::write(&c, b"{lixo").unwrap();
         let (e, erro) = Estado::carregar(&c);
         assert!(!e.ligado && erro.is_some());
-        assert!(p.join("estado.json.invalido").exists());
+        assert!(p.0.join("estado.json.invalido").exists());
     }
 }

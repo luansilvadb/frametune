@@ -1,11 +1,14 @@
 //! Ajustes do Windows (`[[sistema]]` do catálogo): um valor no registro,
 //! DWORD ou item `nome=valor;` dentro de um REG_SZ.
 //!
+//! Alguns só corrigem um valor que faz mal (`ruim` no catálogo): ausente ou
+//! bom, o app não mexe; a correção grava o valor da regra ou apaga o valor.
+//!
 //! Mesmo contrato do driver e da tela: o valor original vai para o
 //! [`Estado`] antes de qualquer gravação, a gravação é conferida relendo, um
 //! ajuste que saiu do plano volta ao original, e o **Desfazer tudo** volta
 //! todos. Chaves que o app criou são apagadas no Desfazer (se ficarem
-//! vazias).
+//! vazias). Num REG_SZ, os itens que mudaram depois do app ficam como estão.
 //!
 //! HKLM vale para a máquina e a tarefa do logon grava. HKCU só pode ser
 //! gravado na sessão do usuário (a janela): a tarefa do logon roda como
@@ -15,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::estado::Estado;
 use super::{Jogo, Resultado};
-use crate::nucleo::catalogo::{CHAVE_HAGS, MARCADOR_EXE, Raiz, VALOR_HAGS};
+use crate::nucleo::catalogo::{CHAVE_HAGS, Correcao, MARCADOR_EXE, Raiz, VALOR_HAGS};
 use crate::nucleo::{Catalogo, EstadoHags, Plan};
 
 /// Onde fica um ajuste no registro.
@@ -85,12 +88,17 @@ pub struct AjusteSistema {
     pub local: Local,
     /// Valor atual (`None` = não existe).
     pub de: Option<u32>,
-    pub para: u32,
+    /// `None` = apagar o valor.
+    pub para: Option<u32>,
 }
 
 impl AjusteSistema {
     pub fn descricao(&self) -> String {
-        format!("{} = {}", self.local.descricao(), self.para)
+        let local = self.local.descricao();
+        match self.para {
+            Some(v) => format!("{local} = {v}"),
+            None => format!("{local}: apagar (volta ao padrão do Windows)"),
+        }
     }
 }
 
@@ -113,6 +121,15 @@ pub trait Sistema {
         valor: &str,
         dado: &str,
     ) -> Result<(), String>;
+    /// Os dados de um REG_MULTI_SZ, em UTF-16 e com os terminadores.
+    fn ler_multi(&self, raiz: Raiz, chave: &str, valor: &str) -> Result<Option<Vec<u16>>, String>;
+    fn gravar_multi(
+        &mut self,
+        raiz: Raiz,
+        chave: &str,
+        valor: &str,
+        dado: &[u16],
+    ) -> Result<(), String>;
     /// Apaga o valor; não existir não é erro.
     fn apagar_valor(&mut self, raiz: Raiz, chave: &str, valor: &str) -> Result<(), String>;
     fn chave_existe(&self, raiz: Raiz, chave: &str) -> bool;
@@ -120,6 +137,23 @@ pub trait Sistema {
     fn apagar_chave_vazia(&mut self, raiz: Raiz, chave: &str) -> Result<(), String>;
     /// O HKCU é o do usuário da sessão? (Falso na tarefa do logon.)
     fn hkcu_do_usuario(&self) -> bool;
+}
+
+/// Os textos não vazios de um REG_MULTI_SZ.
+pub fn textos_multi(dado: &[u16]) -> Vec<String> {
+    dado.split(|&c| c == 0)
+        .filter(|t| !t.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+/// Os dados de um REG_MULTI_SZ com estes textos.
+pub fn multi(textos: &[&str]) -> Vec<u16> {
+    textos
+        .iter()
+        .flat_map(|t| t.encode_utf16().chain([0]))
+        .chain([0])
+        .collect()
 }
 
 /// Itens `nome=valor;` de um REG_SZ, na ordem.
@@ -145,25 +179,59 @@ pub fn com_item(texto: &str, nome: &str, valor: &str) -> String {
         Some(x) => x.1 = valor.to_owned(),
         None => v.push((nome.to_owned(), valor.to_owned())),
     }
-    v.iter().map(|(n, x)| format!("{n}={x};")).collect()
+    montar(&v)
+}
+
+fn montar(itens: &[(String, String)]) -> String {
+    itens.iter().map(|(n, x)| format!("{n}={x};")).collect()
+}
+
+fn item_de(texto: &str, nome: &str) -> Option<String> {
+    itens(texto)
+        .into_iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(nome))
+        .map(|(_, v)| v)
+}
+
+/// O texto a gravar para desfazer um item (`None` = apagar o valor). Se só ele
+/// mudou desde o app, volta o original exato; se outros itens mudaram depois,
+/// eles ficam como estão e só o item volta.
+fn texto_restaurado(atual: Option<&str>, original: Option<&str>, item: &str) -> Option<String> {
+    let outros = |t: Option<&str>| {
+        let mut v = t.map(itens).unwrap_or_default();
+        v.retain(|(n, _)| !n.eq_ignore_ascii_case(item));
+        v
+    };
+    match atual {
+        Some(a) if outros(Some(a)) != outros(original) => {
+            let novo = match original.and_then(|t| item_de(t, item)) {
+                Some(v) => com_item(a, item, &v),
+                None => montar(&outros(Some(a))),
+            };
+            (!novo.is_empty()).then_some(novo)
+        }
+        _ => original.map(str::to_owned),
+    }
 }
 
 fn ler<S: Sistema>(s: &S, l: &Local) -> Result<Option<u32>, String> {
     match &l.item {
         None => s.ler_dword(l.raiz, &l.chave, &l.valor),
-        Some(i) => Ok(s.ler_texto(l.raiz, &l.chave, &l.valor)?.and_then(|t| {
-            itens(&t)
-                .into_iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(i))
-                .and_then(|(_, v)| v.parse().ok())
-        })),
+        Some(i) => Ok(s
+            .ler_texto(l.raiz, &l.chave, &l.valor)?
+            .and_then(|t| item_de(&t, i))
+            .and_then(|v| v.parse().ok())),
     }
 }
 
-fn gravar<S: Sistema>(s: &mut S, l: &Local, v: u32) -> Result<(), String> {
-    match &l.item {
-        None => s.gravar_dword(l.raiz, &l.chave, &l.valor, v),
-        Some(i) => {
+/// `None` apaga o valor.
+fn gravar<S: Sistema>(s: &mut S, l: &Local, v: Option<u32>) -> Result<(), String> {
+    match (&l.item, v) {
+        (None, Some(v)) => s.gravar_dword(l.raiz, &l.chave, &l.valor, v),
+        (None, None) => s.apagar_valor(l.raiz, &l.chave, &l.valor),
+        // O catálogo não deixa: apagar o valor levaria os outros itens junto.
+        (Some(i), None) => Err(format!("o item {i} não pode ser apagado")),
+        (Some(i), Some(v)) => {
             let atual = s.ler_texto(l.raiz, &l.chave, &l.valor)?.unwrap_or_default();
             s.gravar_texto(
                 l.raiz,
@@ -200,10 +268,18 @@ fn restaurar<S: Sistema>(s: &mut S, o: &OriginalSistema) -> Result<(), String> {
     let l = &o.local;
     match &o.anterior {
         Anterior::Dword(Some(v)) => s.gravar_dword(l.raiz, &l.chave, &l.valor, *v)?,
-        Anterior::Texto(Some(t)) => s.gravar_texto(l.raiz, &l.chave, &l.valor, t)?,
-        Anterior::Dword(None) | Anterior::Texto(None) => {
-            if s.chave_existe(l.raiz, &l.chave) {
-                s.apagar_valor(l.raiz, &l.chave, &l.valor)?;
+        Anterior::Dword(None) => apagar_se_houver(s, l)?,
+        Anterior::Texto(t) => {
+            let novo = match &l.item {
+                Some(i) => {
+                    let atual = s.ler_texto(l.raiz, &l.chave, &l.valor)?;
+                    texto_restaurado(atual.as_deref(), t.as_deref(), i)
+                }
+                None => t.clone(),
+            };
+            match novo {
+                Some(t) => s.gravar_texto(l.raiz, &l.chave, &l.valor, &t)?,
+                None => apagar_se_houver(s, l)?,
             }
         }
     }
@@ -213,12 +289,27 @@ fn restaurar<S: Sistema>(s: &mut S, o: &OriginalSistema) -> Result<(), String> {
     Ok(())
 }
 
-/// O original voltou? (Compara o valor lido com o anterior.)
+fn apagar_se_houver<S: Sistema>(s: &mut S, l: &Local) -> Result<(), String> {
+    if s.chave_existe(l.raiz, &l.chave) {
+        s.apagar_valor(l.raiz, &l.chave, &l.valor)?;
+    }
+    Ok(())
+}
+
+/// O original voltou? Num REG_SZ com item, só o item é do app.
 fn restaurado<S: Sistema>(s: &S, o: &OriginalSistema) -> Result<bool, String> {
     let l = &o.local;
     Ok(match &o.anterior {
         Anterior::Dword(v) => s.ler_dword(l.raiz, &l.chave, &l.valor)? == *v,
-        Anterior::Texto(t) => s.ler_texto(l.raiz, &l.chave, &l.valor)? == *t,
+        Anterior::Texto(t) => {
+            let atual = s.ler_texto(l.raiz, &l.chave, &l.valor)?;
+            match &l.item {
+                Some(i) => {
+                    atual.and_then(|a| item_de(&a, i)) == t.as_deref().and_then(|t| item_de(t, i))
+                }
+                None => atual == *t,
+            }
+        }
     })
 }
 
@@ -231,10 +322,20 @@ fn exe_valido(exe: &str) -> bool {
         && exe.to_ascii_lowercase().ends_with(".exe")
 }
 
-/// Ajustes que o plano quer: (setting, onde, valor). Um mesmo lugar fica com
-/// o primeiro (o global vem antes; jogos em ordem).
-pub fn desejados(plano: &Plan, cat: &Catalogo, jogos: &[Jogo]) -> Vec<(String, Local, u32)> {
-    let mut v: Vec<(String, Local, u32)> = Vec::new();
+/// Um ajuste que o plano quer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Desejado {
+    pub setting: String,
+    pub local: Local,
+    pub valor: u32,
+    /// Só corrige o valor ruim.
+    pub correcao: Option<Correcao>,
+}
+
+/// Ajustes que o plano quer. Um mesmo lugar fica com o primeiro (o global vem
+/// antes; jogos em ordem).
+pub fn desejados(plano: &Plan, cat: &Catalogo, jogos: &[Jogo]) -> Vec<Desejado> {
+    let mut v: Vec<Desejado> = Vec::new();
     let mut por_ajuste = |setting: &str, exe: Option<&str>, valor: u32| {
         let Some(reg) = cat.get(setting).and_then(|d| d.registro.as_ref()) else {
             return;
@@ -250,8 +351,13 @@ pub fn desejados(plano: &Plan, cat: &Catalogo, jogos: &[Jogo]) -> Vec<(String, L
             valor: reg.valor.clone(),
             item: reg.item.clone(),
         };
-        if !v.iter().any(|(_, x, _)| x.mesmo(&l)) {
-            v.push((setting.to_owned(), l, valor));
+        if !v.iter().any(|d| d.local.mesmo(&l)) {
+            v.push(Desejado {
+                setting: setting.to_owned(),
+                local: l,
+                valor,
+                correcao: reg.correcao.clone(),
+            });
         }
     };
     for m in &plano.sistema_global {
@@ -286,26 +392,38 @@ pub fn planejar<S: Sistema>(
     let alcanca = |l: &Local| l.raiz == Raiz::Hklm || usuario;
     let desejados = desejados(plano, cat, jogos);
     let mut ajustes = Vec::new();
-    for (setting, local, para) in &desejados {
-        if !alcanca(local) || (local.eh_hags() && hags != EstadoHags::Desligado) {
+    for d in &desejados {
+        if !alcanca(&d.local) || (d.local.eh_hags() && hags != EstadoHags::Desligado) {
             continue;
         }
-        let de = ler(s, local)?;
-        if de != Some(*para) {
-            ajustes.push(AjusteSistema {
-                setting: setting.clone(),
-                local: local.clone(),
-                de,
-                para: *para,
-            });
-        }
+        let (de, para) = match &d.correcao {
+            None => {
+                let de = ler(s, &d.local)?;
+                if de == Some(d.valor) {
+                    continue;
+                }
+                (de, Some(d.valor))
+            }
+            // Sem conseguir ler (outro tipo no registro, por exemplo), não se
+            // sabe se é ruim: não mexe.
+            Some(c) => match ler(s, &d.local) {
+                Ok(Some(v)) if c.ruim.pega(v) => (Some(v), (!c.apagar).then_some(d.valor)),
+                _ => continue,
+            },
+        };
+        ajustes.push(AjusteSistema {
+            setting: d.setting.clone(),
+            local: d.local.clone(),
+            de,
+            para,
+        });
     }
     let reverter = estado
         .sistema
         .iter()
         .filter(|o| alcanca(&o.local))
         .filter(|o| !o.local.eh_hags() || hags != EstadoHags::Desconhecido)
-        .filter(|o| !desejados.iter().any(|(_, l, _)| l.mesmo(&o.local)))
+        .filter(|o| !desejados.iter().any(|d| d.local.mesmo(&o.local)))
         .cloned()
         .collect();
     Ok((ajustes, reverter))
@@ -341,7 +459,7 @@ pub fn aplicar<S: Sistema>(
     // 2. Gravações, conferidas relendo.
     for a in ajustes {
         match gravar(s, &a.local, a.para) {
-            Ok(()) if ler(s, &a.local)? == Some(a.para) => r.confirmadas += 1,
+            Ok(()) if ler(s, &a.local)? == a.para => r.confirmadas += 1,
             Ok(()) => r
                 .falhas
                 .push(format!("{}: não confirmado na releitura", a.descricao())),
@@ -484,6 +602,43 @@ impl Sistema for SistemaReal {
             .map_err(|e| format!(r"{chave}\{valor}: {e}"))
     }
 
+    fn ler_multi(&self, raiz: Raiz, chave: &str, valor: &str) -> Result<Option<Vec<u16>>, String> {
+        let k = match raiz_real(raiz).open_subkey_with_flags(chave, winreg::enums::KEY_READ) {
+            Ok(k) => k,
+            Err(e) if nao_existe(&e) => return Ok(None),
+            Err(e) => return Err(format!("{chave}: {e}")),
+        };
+        match k.get_raw_value(valor) {
+            Ok(v) if v.vtype == winreg::enums::REG_MULTI_SZ && v.bytes.len() % 2 == 0 => Ok(Some(
+                v.bytes
+                    .chunks_exact(2)
+                    .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                    .collect(),
+            )),
+            Ok(_) => Err(format!(r"{chave}\{valor}: não é um REG_MULTI_SZ")),
+            Err(e) if nao_existe(&e) => Ok(None),
+            Err(e) => Err(format!(r"{chave}\{valor}: {e}")),
+        }
+    }
+
+    fn gravar_multi(
+        &mut self,
+        raiz: Raiz,
+        chave: &str,
+        valor: &str,
+        dado: &[u16],
+    ) -> Result<(), String> {
+        let (k, _) = raiz_real(raiz)
+            .create_subkey(chave)
+            .map_err(|e| format!("{chave}: {e}"))?;
+        let dado = winreg::RegValue {
+            bytes: dado.iter().flat_map(|c| c.to_le_bytes()).collect(),
+            vtype: winreg::enums::REG_MULTI_SZ,
+        };
+        k.set_raw_value(valor, &dado)
+            .map_err(|e| format!(r"{chave}\{valor}: {e}"))
+    }
+
     fn apagar_valor(&mut self, raiz: Raiz, chave: &str, valor: &str) -> Result<(), String> {
         let k = match raiz_real(raiz).open_subkey_with_flags(chave, winreg::enums::KEY_SET_VALUE) {
             Ok(k) => k,
@@ -524,29 +679,37 @@ impl Sistema for SistemaReal {
 }
 
 #[cfg(test)]
-mod testes {
+pub(crate) mod testes {
     use std::collections::BTreeMap;
 
     use super::*;
     use crate::motor::{self, falso::DriverFalso};
     use crate::nucleo::plan::Origem;
-    use crate::nucleo::{BaseJogos, ConjuntoRegras, SettingChange};
+    use crate::nucleo::{BaseJogos, Capabilities, ConjuntoRegras, SettingChange, avaliar};
 
     /// Registro em memória: (raiz, chave em minúsculas) → valores.
     #[derive(Debug, Default, Clone)]
-    struct SistemaFalso {
-        chaves: BTreeMap<(Raiz, String), BTreeMap<String, Dado>>,
+    pub(crate) struct SistemaFalso {
+        pub(crate) chaves: BTreeMap<(Raiz, String), BTreeMap<String, Dado>>,
         sistema: bool,
-        gravacoes: usize,
+        pub(crate) gravacoes: usize,
     }
 
     #[derive(Debug, Clone, PartialEq)]
-    enum Dado {
+    pub(crate) enum Dado {
         Dword(u32),
         Texto(String),
+        Multi(Vec<u16>),
     }
 
     impl SistemaFalso {
+        /// Como a tarefa do logon o vê (SYSTEM).
+        pub(crate) fn como_system() -> Self {
+            Self {
+                sistema: true,
+                ..Self::default()
+            }
+        }
         fn chave(raiz: Raiz, c: &str) -> (Raiz, String) {
             (raiz, c.to_lowercase())
         }
@@ -570,10 +733,11 @@ mod testes {
 
     impl Sistema for SistemaFalso {
         fn ler_dword(&self, raiz: Raiz, chave: &str, valor: &str) -> Result<Option<u32>, String> {
-            Ok(match self.valor(raiz, chave, valor) {
-                Some(Dado::Dword(v)) => Some(*v),
-                _ => None,
-            })
+            match self.valor(raiz, chave, valor) {
+                Some(Dado::Dword(v)) => Ok(Some(*v)),
+                Some(_) => Err(format!(r"{chave}\{valor}: não é DWORD")),
+                None => Ok(None),
+            }
         }
         fn ler_texto(
             &self,
@@ -581,10 +745,11 @@ mod testes {
             chave: &str,
             valor: &str,
         ) -> Result<Option<String>, String> {
-            Ok(match self.valor(raiz, chave, valor) {
-                Some(Dado::Texto(v)) => Some(v.clone()),
-                _ => None,
-            })
+            match self.valor(raiz, chave, valor) {
+                Some(Dado::Texto(v)) => Ok(Some(v.clone())),
+                Some(_) => Err(format!(r"{chave}\{valor}: não é texto")),
+                None => Ok(None),
+            }
         }
         fn gravar_dword(
             &mut self,
@@ -614,6 +779,33 @@ mod testes {
                 .get_mut(&Self::chave(raiz, chave))
                 .unwrap()
                 .insert(valor.to_lowercase(), Dado::Texto(dado.to_owned()));
+            Ok(())
+        }
+        fn ler_multi(
+            &self,
+            raiz: Raiz,
+            chave: &str,
+            valor: &str,
+        ) -> Result<Option<Vec<u16>>, String> {
+            match self.valor(raiz, chave, valor) {
+                Some(Dado::Multi(v)) => Ok(Some(v.clone())),
+                Some(_) => Err(format!(r"{chave}\{valor}: não é um REG_MULTI_SZ")),
+                None => Ok(None),
+            }
+        }
+        fn gravar_multi(
+            &mut self,
+            raiz: Raiz,
+            chave: &str,
+            valor: &str,
+            dado: &[u16],
+        ) -> Result<(), String> {
+            self.criar(raiz, chave);
+            self.gravacoes += 1;
+            self.chaves
+                .get_mut(&Self::chave(raiz, chave))
+                .unwrap()
+                .insert(valor.to_lowercase(), Dado::Multi(dado.to_vec()));
             Ok(())
         }
         fn apagar_valor(&mut self, raiz: Raiz, chave: &str, valor: &str) -> Result<(), String> {
@@ -815,7 +1007,7 @@ valores = { normal = 2, alta = 3 }
         let d = DriverFalso::turing();
         d.definir_hags(hags);
         let diff = motor::planejar(&d, &regras, &BaseJogos::embutida().unwrap(), e, &[]).unwrap();
-        planejar(
+        let (mut ajustes, mut reverter) = planejar(
             s,
             &diff.plano,
             &regras.catalogo,
@@ -823,7 +1015,10 @@ valores = { normal = 2, alta = 3 }
             e,
             diff.capacidades.hags,
         )
-        .unwrap()
+        .unwrap();
+        ajustes.retain(|a| a.setting == "hags");
+        reverter.retain(|o| o.local.eh_hags());
+        (ajustes, reverter)
     }
 
     /// Registro com o HAGS pedido (ou sem o valor) ao lado de outro valor.
@@ -845,7 +1040,7 @@ valores = { normal = 2, alta = 3 }
             let mut s = original.clone();
             let mut e = Estado::default();
             let (aj, rev) = planejar_hags(&s, &e, EstadoHags::Desligado);
-            assert_eq!((aj.len(), aj[0].de, aj[0].para), (1, antes, 2));
+            assert_eq!((aj.len(), aj[0].de, aj[0].para), (1, antes, Some(2)));
             let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
             assert_eq!((r.confirmadas, r.falhas.len()), (1, 0));
             // À espera do reinício, e depois dele: nada a gravar nem a voltar.
@@ -940,12 +1135,264 @@ valores = { normal = 2, alta = 3 }
         };
         s.gravar_texto(Raiz::Hkcu, &l.chave, &l.valor, "A=7;")
             .unwrap();
-        gravar(&mut s, &l, 1).unwrap();
+        gravar(&mut s, &l, Some(1)).unwrap();
         assert_eq!(ler(&s, &l).unwrap(), Some(1));
         assert_eq!(
             s.ler_texto(Raiz::Hkcu, &l.chave, &l.valor).unwrap(),
             Some("A=7;B=1;".into())
         );
+    }
+
+    const OWG: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
+    const OWG_VALOR: &str = "DirectXUserGlobalSettings";
+    const DESKTOP: &str = r"Control Panel\Desktop";
+    const SCHEDULER: &str = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Scheduler";
+
+    /// Um valor que só se corrige quando faz mal.
+    struct Caso {
+        raiz: Raiz,
+        chave: &'static str,
+        valor: &'static str,
+        ruins: &'static [u32],
+        /// Bons que não são o padrão contam: ficam como estão.
+        bons: &'static [u32],
+        /// Depois da correção (`None` = apagado).
+        depois: Option<u32>,
+    }
+
+    fn casos() -> Vec<Caso> {
+        use Raiz::{Hkcu, Hklm};
+        let caso = |raiz, chave, valor, ruins, bons, depois| Caso {
+            raiz,
+            chave,
+            valor,
+            ruins,
+            bons,
+            depois,
+        };
+        vec![
+            caso(
+                Hkcu,
+                r"Software\Microsoft\GameBar",
+                "AutoGameModeEnabled",
+                &[0],
+                &[1],
+                Some(1),
+            ),
+            caso(
+                Hklm,
+                r"SYSTEM\CurrentControlSet\Control\FileSystem",
+                "DisableDeleteNotification",
+                &[1],
+                &[0],
+                Some(0),
+            ),
+            caso(Hklm, SCHEDULER, "EnablePreemption", &[0], &[1], None),
+            caso(
+                Hklm,
+                r"SYSTEM\CurrentControlSet\Control\Session Manager\kernel",
+                "ThreadDpcEnable",
+                &[0],
+                &[1],
+                None,
+            ),
+            caso(Hklm, CHAVE_HAGS, "TdrLevel", &[0, 1, 2], &[3], None),
+            caso(Hklm, CHAVE_HAGS, "TdrDelay", &[0, 1], &[2, 8, 60], None),
+            caso(Hklm, CHAVE_HAGS, "TdrDdiDelay", &[4], &[5, 60], None),
+            caso(
+                Hkcu,
+                DESKTOP,
+                "ForegroundLockTimeout",
+                &[0],
+                &[200_000, 500_000],
+                Some(200_000),
+            ),
+            caso(
+                Hklm,
+                r"SYSTEM\CurrentControlSet\Services\mouclass\Parameters",
+                "MouseDataQueueSize",
+                &[16, 99],
+                &[100, 200],
+                Some(100),
+            ),
+            caso(
+                Hklm,
+                r"SYSTEM\CurrentControlSet\Services\kbdclass\Parameters",
+                "KeyboardDataQueueSize",
+                &[16, 99],
+                &[100, 200],
+                Some(100),
+            ),
+        ]
+    }
+
+    /// O que as regras embutidas pedem, num PC sem placa NVIDIA.
+    fn planejar_embutidas(
+        s: &SistemaFalso,
+        e: &Estado,
+    ) -> (Vec<AjusteSistema>, Vec<OriginalSistema>) {
+        let regras = ConjuntoRegras::embutido().unwrap();
+        let caps = Capabilities::sem_nvidia(HAGS);
+        let plano = avaliar(&caps, &[], &e.preferencias, &regras);
+        planejar(s, &plano, &regras.catalogo, &[], e, caps.hags).unwrap()
+    }
+
+    /// As otimizações em janela já ligadas: sobram só as correções.
+    fn com_owg_ligado() -> SistemaFalso {
+        let mut s = SistemaFalso::default();
+        s.gravar_texto(Raiz::Hkcu, OWG, OWG_VALOR, "SwapEffectUpgradeEnable=1;")
+            .unwrap();
+        s.gravacoes = 0;
+        s
+    }
+
+    #[test]
+    fn corrige_o_valor_ruim_e_desfazer_volta_ao_exato() {
+        for c in casos() {
+            for &ruim in c.ruins {
+                let mut s = com_owg_ligado();
+                s.gravar_dword(c.raiz, c.chave, c.valor, ruim).unwrap();
+                let original = s.clone();
+                let mut e = Estado::default();
+                let (aj, rev) = planejar_embutidas(&s, &e);
+                let pedidos: Vec<_> = aj
+                    .iter()
+                    .map(|a| (a.local.valor.as_str(), a.de, a.para))
+                    .collect();
+                assert_eq!(pedidos, [(c.valor, Some(ruim), c.depois)]);
+                let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+                assert_eq!((r.confirmadas, r.falhas.len()), (1, 0), "{}", c.valor);
+                assert_eq!(s.ler_dword(c.raiz, c.chave, c.valor).unwrap(), c.depois);
+                // Corrigido: nada a gravar nem a voltar.
+                assert_eq!(planejar_embutidas(&s, &e), (vec![], vec![]));
+                let r = desfazer(&mut s, &mut e, ok).unwrap();
+                assert_eq!((r.confirmadas, r.falhas.len()), (1, 0), "{}", c.valor);
+                assert!(e.sistema.is_empty());
+                assert_eq!(s.chaves, original.chaves, "{} = {ruim}", c.valor);
+            }
+        }
+    }
+
+    #[test]
+    fn valor_bom_ou_ausente_fica_como_esta() {
+        // Ausente.
+        let e = Estado::default();
+        assert_eq!(planejar_embutidas(&com_owg_ligado(), &e), (vec![], vec![]));
+        for c in casos() {
+            for &bom in c.bons {
+                let mut s = com_owg_ligado();
+                s.gravar_dword(c.raiz, c.chave, c.valor, bom).unwrap();
+                assert_eq!(
+                    planejar_embutidas(&s, &e),
+                    (vec![], vec![]),
+                    "{} = {bom}",
+                    c.valor
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn correcao_do_hkcu_so_na_sessao_do_usuario() {
+        let mut s = SistemaFalso::como_system();
+        for c in casos() {
+            s.gravar_dword(c.raiz, c.chave, c.valor, c.ruins[0])
+                .unwrap();
+        }
+        let original = s.clone();
+        let mut e = Estado::default();
+        // Na tarefa do logon: só HKLM, e nem as otimizações em janela.
+        let (aj, rev) = planejar_embutidas(&s, &e);
+        assert!(aj.iter().all(|a| a.local.raiz == Raiz::Hklm));
+        assert_eq!(
+            aj.len(),
+            casos().iter().filter(|c| c.raiz == Raiz::Hklm).count()
+        );
+        let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        assert!(r.falhas.is_empty(), "{:?}", r.falhas);
+        // Na janela: o que falta é o HKCU.
+        s.sistema = false;
+        let (aj, rev) = planejar_embutidas(&s, &e);
+        assert!(aj.iter().all(|a| a.local.raiz == Raiz::Hkcu));
+        assert_eq!(
+            aj.len(),
+            1 + casos().iter().filter(|c| c.raiz == Raiz::Hkcu).count()
+        );
+        aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        desfazer(&mut s, &mut e, ok).unwrap();
+        assert_eq!(s.chaves, original.chaves);
+    }
+
+    #[test]
+    fn valor_de_outro_tipo_nao_e_mexido_nem_trava_os_outros() {
+        let mut s = com_owg_ligado();
+        s.gravar_texto(Raiz::Hkcu, DESKTOP, "ForegroundLockTimeout", "0")
+            .unwrap();
+        s.gravar_dword(Raiz::Hklm, SCHEDULER, "EnablePreemption", 0)
+            .unwrap();
+        let (aj, _) = planejar_embutidas(&s, &Estado::default());
+        let pedidos: Vec<_> = aj.iter().map(|a| a.setting.as_str()).collect();
+        assert_eq!(pedidos, ["preempcao_gpu"]);
+    }
+
+    #[test]
+    fn otimizacoes_em_janela_preservam_os_outros_itens() {
+        let ler_owg = |s: &SistemaFalso| s.ler_texto(Raiz::Hkcu, OWG, OWG_VALOR).unwrap();
+        let aplicado = |antes: Option<&str>| {
+            let mut s = SistemaFalso::default();
+            if let Some(t) = antes {
+                s.gravar_texto(Raiz::Hkcu, OWG, OWG_VALOR, t).unwrap();
+            }
+            let original = s.clone();
+            let mut e = Estado::default();
+            let (aj, rev) = planejar_embutidas(&s, &e);
+            let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+            assert_eq!((r.confirmadas, r.falhas.len()), (1, 0), "{antes:?}");
+            (s, original, e)
+        };
+        // Sem mais mudanças, o Desfazer volta o texto exato (ou apaga o valor
+        // e as chaves criadas).
+        for (antes, depois) in [
+            (None, "SwapEffectUpgradeEnable=1;"),
+            (
+                Some("VRROptimizeEnable=0;AutoHDREnable=1;"),
+                "VRROptimizeEnable=0;AutoHDREnable=1;SwapEffectUpgradeEnable=1;",
+            ),
+            (
+                Some("SwapEffectUpgradeEnable=0;AutoHDREnable=1;"),
+                "SwapEffectUpgradeEnable=1;AutoHDREnable=1;",
+            ),
+        ] {
+            let (mut s, original, mut e) = aplicado(antes);
+            assert_eq!(ler_owg(&s).as_deref(), Some(depois));
+            desfazer(&mut s, &mut e, ok).unwrap();
+            assert_eq!(s.chaves, original.chaves, "{antes:?}");
+        }
+        // Outro item mudado depois do app fica; só o do app volta.
+        for (antes, mudado, desfeito) in [
+            (
+                Some("AutoHDREnable=1;"),
+                "AutoHDREnable=0;SwapEffectUpgradeEnable=1;",
+                "AutoHDREnable=0;",
+            ),
+            (
+                Some("SwapEffectUpgradeEnable=0;AutoHDREnable=1;"),
+                "SwapEffectUpgradeEnable=1;AutoHDREnable=0;",
+                "SwapEffectUpgradeEnable=0;AutoHDREnable=0;",
+            ),
+            (
+                None,
+                "SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;",
+                "VRROptimizeEnable=1;",
+            ),
+        ] {
+            let (mut s, _, mut e) = aplicado(antes);
+            s.gravar_texto(Raiz::Hkcu, OWG, OWG_VALOR, mudado).unwrap();
+            let r = desfazer(&mut s, &mut e, ok).unwrap();
+            assert_eq!((r.confirmadas, r.falhas.len()), (1, 0), "{antes:?}");
+            assert!(e.sistema.is_empty());
+            assert_eq!(ler_owg(&s).as_deref(), Some(desfeito), "{antes:?}");
+        }
     }
 
     #[test]
@@ -969,10 +1416,21 @@ valores = { normal = 2, alta = 3 }
         s.gravar_dword(Raiz::Hkcu, &chave, "X", 3).unwrap();
         assert_eq!(s.ler_dword(Raiz::Hkcu, &chave, "X").unwrap(), Some(3));
         s.gravar_texto(Raiz::Hkcu, &chave, "T", "A=1;").unwrap();
+        // Tipo errado é erro, não "ausente": o app não apaga o que não entende.
+        assert!(s.ler_dword(Raiz::Hkcu, &chave, "T").is_err());
+        assert!(s.ler_texto(Raiz::Hkcu, &chave, "X").is_err());
         assert_eq!(
             s.ler_texto(Raiz::Hkcu, &chave, "T").unwrap(),
             Some("A=1;".into())
         );
+        // REG_MULTI_SZ volta com os mesmos dados, também o vazio.
+        for dado in [multi(&[r"?:\pagefile.sys"]), multi(&[]), Vec::new()] {
+            s.gravar_multi(Raiz::Hkcu, &chave, "M", &dado).unwrap();
+            assert_eq!(s.ler_multi(Raiz::Hkcu, &chave, "M").unwrap(), Some(dado));
+        }
+        assert!(s.ler_multi(Raiz::Hkcu, &chave, "T").is_err());
+        assert_eq!(textos_multi(&multi(&["a", "b"])), ["a", "b"]);
+        s.apagar_valor(Raiz::Hkcu, &chave, "M").unwrap();
         s.apagar_valor(Raiz::Hkcu, &chave, "X").unwrap();
         s.apagar_valor(Raiz::Hkcu, &chave, "T").unwrap();
         s.apagar_chave_vazia(Raiz::Hkcu, &chave).unwrap();

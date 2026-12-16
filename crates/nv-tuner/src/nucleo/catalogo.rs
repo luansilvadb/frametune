@@ -3,7 +3,12 @@
 //!
 //! Além das settings do driver (`[[setting]]`), há ajustes do Windows
 //! (`[[sistema]]`): um valor no registro, DWORD ou item `nome=valor;` dentro
-//! de um REG_SZ. Só os valores de [`CHAVES_PERMITIDAS`] são aceitos.
+//! de um REG_SZ. Só os valores de [`CHAVES_PERMITIDAS`] são aceitos. Com
+//! `ruim`, o ajuste só corrige ([`Correcao`]).
+//!
+//! Os ajustes do Windows que não são um valor do registro (`[[ambiente]]`:
+//! energia, boot, arquivo de paginação) são os de [`AlvoAmbiente`], cada um com
+//! a sua noção de valor ruim no motor.
 //!
 //! O catálogo é também a lista permitida: uma regra só pode referenciar
 //! settings que estão nele.
@@ -60,8 +65,8 @@ pub enum Raiz {
 /// Marcador do executável do jogo na chave de um ajuste por jogo.
 pub const MARCADOR_EXE: &str = "{exe}";
 
-/// Chave do HAGS. Guarda outros valores do sistema de vídeo (atraso do
-/// watchdog, VRR…): só [`VALOR_HAGS`] é permitido.
+/// Chave do HAGS. Guarda outros valores do sistema de vídeo (VRR, por
+/// exemplo): além de [`VALOR_HAGS`], só os do TDR são permitidos.
 pub const CHAVE_HAGS: &str = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
 
 /// HAGS pedido para o próximo boot: 1 desligado, 2 ligado, ausente = o padrão
@@ -78,7 +83,86 @@ pub const CHAVES_PERMITIDAS: &[(Raiz, &str, &str)] = &[
         "CpuPriorityClass",
     ),
     (Raiz::Hklm, CHAVE_HAGS, VALOR_HAGS),
+    // Recuperação da GPU travada (TDR).
+    (Raiz::Hklm, CHAVE_HAGS, "TdrLevel"),
+    (Raiz::Hklm, CHAVE_HAGS, "TdrDelay"),
+    (Raiz::Hklm, CHAVE_HAGS, "TdrDdiDelay"),
+    // Preempção da GPU.
+    (
+        Raiz::Hklm,
+        r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Scheduler",
+        "EnablePreemption",
+    ),
+    // DPCs em thread.
+    (
+        Raiz::Hklm,
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\kernel",
+        "ThreadDpcEnable",
+    ),
+    // TRIM.
+    (
+        Raiz::Hklm,
+        r"SYSTEM\CurrentControlSet\Control\FileSystem",
+        "DisableDeleteNotification",
+    ),
+    // Filas de dados do mouse e do teclado.
+    (
+        Raiz::Hklm,
+        r"SYSTEM\CurrentControlSet\Services\mouclass\Parameters",
+        "MouseDataQueueSize",
+    ),
+    (
+        Raiz::Hklm,
+        r"SYSTEM\CurrentControlSet\Services\kbdclass\Parameters",
+        "KeyboardDataQueueSize",
+    ),
+    // Modo de Jogo.
+    (
+        Raiz::Hkcu,
+        r"Software\Microsoft\GameBar",
+        "AutoGameModeEnabled",
+    ),
+    // Otimizações para jogos em janela.
+    (
+        Raiz::Hkcu,
+        r"Software\Microsoft\DirectX\UserGpuPreferences",
+        "DirectXUserGlobalSettings",
+    ),
+    // Trava do primeiro plano.
+    (
+        Raiz::Hkcu,
+        r"Control Panel\Desktop",
+        "ForegroundLockTimeout",
+    ),
 ];
+
+/// Valor atual que faz mal (`ruim` no catálogo).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ruim {
+    /// Um destes.
+    Igual(Vec<u32>),
+    /// Menor que este.
+    MenorQue(u32),
+}
+
+impl Ruim {
+    pub fn pega(&self, v: u32) -> bool {
+        match self {
+            Self::Igual(l) => l.contains(&v),
+            Self::MenorQue(m) => v < *m,
+        }
+    }
+}
+
+/// Ajuste que só corrige: o app age apenas com o valor atual ruim. Ausente, ou
+/// outro valor, fica como está.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Correcao {
+    pub ruim: Ruim,
+    /// Apaga o valor (ausente = padrão do Windows) em vez de gravar o da regra.
+    pub apagar: bool,
+}
 
 /// Onde um ajuste do Windows fica no registro.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +176,29 @@ pub struct DefRegistro {
     pub item: Option<String>,
     /// Vale por executável de jogo (regras `por_jogo`); senão, global.
     pub por_jogo: bool,
+    /// `None` = grava sempre que o valor atual for diferente.
+    pub correcao: Option<Correcao>,
+}
+
+/// Ajustes do Windows fora do formato de um valor do registro. Todos só
+/// corrigem o que faz mal ([`crate::motor::ambiente`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlvoAmbiente {
+    /// Estados ociosos da CPU desligados no plano ativo (`IDLEDISABLE`).
+    CpuOcioso,
+    /// Estacionamento de núcleos desligado no plano ativo (`CPMINCORES`).
+    EstacionamentoDeNucleos,
+    /// Plano fora do Equilibrado num AMD X3D de dois CCDs.
+    PlanoX3d,
+    /// HPET forçado no BCD (`useplatformclock`).
+    RelogioDePlataforma,
+    /// Tick de plataforma forçado no BCD (`useplatformtick`).
+    TickDePlataforma,
+    /// Tick dinâmico desligado no BCD (`disabledynamictick`).
+    TickDinamico,
+    /// Nenhum arquivo de paginação configurado.
+    ArquivoDePaginacao,
 }
 
 /// Definição de uma setting do catálogo.
@@ -117,6 +224,9 @@ pub struct DefSetting {
     /// setting do driver.
     #[serde(skip)]
     pub registro: Option<DefRegistro>,
+    /// Ajuste do Windows (`[[ambiente]]`). `None` nos outros.
+    #[serde(skip)]
+    pub ambiente: Option<AlvoAmbiente>,
 }
 
 /// `[[sistema]]` como está no TOML.
@@ -133,9 +243,27 @@ struct DefSistemaBruto {
     #[serde(default)]
     por_jogo: bool,
     valores: BTreeMap<String, u32>,
+    #[serde(default)]
+    ruim: Option<Ruim>,
+    #[serde(default)]
+    apagar: bool,
+}
+
+/// `[[ambiente]]` como está no TOML. O único valor é `padrao`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefAmbienteBruto {
+    nome: String,
+    descricao: String,
+    alvo: AlvoAmbiente,
 }
 
 impl DefSetting {
+    /// É da lista de settings do driver (tem ID DRS)?
+    fn eh_do_driver(&self) -> bool {
+        self.registro.is_none() && self.ambiente.is_none()
+    }
+
     /// Nome do valor, se for um dos nomeados.
     pub fn nome_do_valor(&self, valor: u32) -> Option<&str> {
         self.valores
@@ -167,6 +295,8 @@ struct ArquivoCatalogo {
     setting: Vec<DefSetting>,
     #[serde(default)]
     sistema: Vec<DefSistemaBruto>,
+    #[serde(default)]
+    ambiente: Vec<DefAmbienteBruto>,
 }
 
 impl carga::Versionado for ArquivoCatalogo {
@@ -282,6 +412,18 @@ impl Catalogo {
             {
                 erros.push(erro("valor ou item do registro inválido".into()));
             }
+            if let Some(ruim) = &b.ruim {
+                // Gravar um valor ruim faria o app corrigir sem parar.
+                if let Some((nome, _)) = b.valores.iter().find(|(_, v)| ruim.pega(**v)) {
+                    erros.push(erro(format!("o valor \"{nome}\" está entre os ruins")));
+                }
+            } else if b.apagar {
+                erros.push(erro("`apagar` exige `ruim`".into()));
+            }
+            if b.apagar && b.item.is_some() {
+                // Apagar levaria os outros itens junto.
+                erros.push(erro("`apagar` não vale para um `item`".into()));
+            }
             if settings.contains_key(&b.nome) {
                 erros.push(erro("nome duplicado".into()));
                 continue;
@@ -301,7 +443,45 @@ impl Catalogo {
                         valor: b.valor,
                         item: b.item,
                         por_jogo: b.por_jogo,
+                        correcao: b.ruim.map(|ruim| Correcao {
+                            ruim,
+                            apagar: b.apagar,
+                        }),
                     }),
+                    ambiente: None,
+                },
+            );
+        }
+        let mut alvos = Vec::new();
+        for b in bruto.ambiente {
+            let erro = |mensagem: &str| ErroRegra::Catalogo {
+                arquivo: arquivo.to_owned(),
+                setting: b.nome.clone(),
+                mensagem: mensagem.to_owned(),
+            };
+            if !nome_valido(&b.nome) {
+                erros.push(erro("nome deve ser snake_case (a-z, 0-9, _)"));
+            }
+            // Dois nomes para o mesmo lugar brigariam pelo original.
+            if alvos.contains(&b.alvo) {
+                erros.push(erro("`alvo` já usado por outro ajuste"));
+            }
+            alvos.push(b.alvo);
+            if settings.contains_key(&b.nome) {
+                erros.push(erro("nome duplicado"));
+                continue;
+            }
+            settings.insert(
+                b.nome.clone(),
+                DefSetting {
+                    nome: b.nome,
+                    id: 0,
+                    descricao: b.descricao,
+                    valores: BTreeMap::from([("padrao".to_owned(), 0)]),
+                    faixa: None,
+                    governada_por: Vec::new(),
+                    registro: None,
+                    ambiente: Some(b.alvo),
                 },
             );
         }
@@ -332,9 +512,9 @@ impl Catalogo {
         self.settings.values()
     }
 
-    /// O nome é um ajuste do Windows (`[[sistema]]`)?
+    /// O nome é um ajuste do Windows (`[[sistema]]` ou `[[ambiente]]`)?
     pub fn eh_sistema(&self, nome: &str) -> bool {
-        self.get(nome).is_some_and(|d| d.registro.is_some())
+        self.get(nome).is_some_and(|d| !d.eh_do_driver())
     }
 
     /// IDs DRS permitidos (lista permitida de gravação).
@@ -342,7 +522,7 @@ impl Catalogo {
         let mut ids: Vec<u32> = self
             .settings
             .values()
-            .filter(|d| d.registro.is_none())
+            .filter(|d| d.eh_do_driver())
             .map(|d| d.id)
             .collect();
         ids.sort_unstable();
