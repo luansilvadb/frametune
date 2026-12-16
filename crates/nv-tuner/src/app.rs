@@ -4,18 +4,28 @@
 //! Cada operação abre a NVAPI e uma sessão nova do driver e as fecha no fim.
 //! Com jogo ou anticheat aberto, nada é gravado.
 //!
+//! Sem placa NVIDIA, o ambiente é só o Windows: o driver e a tela (que usa a
+//! NVAPI) ficam de fora, e os originais deles que o estado tiver continuam lá,
+//! para quando houver driver. Com placa NVIDIA, ou sem saber se há, o driver
+//! que falha é erro e nada é gravado.
+//!
 //! A tela (taxa de atualização e faixa dinâmica, [`motor::tela`]) só é
 //! ajustada pela janela, na sessão do usuário: a tarefa do logon roda como
 //! SYSTEM, sem acesso aos modos de vídeo.
+//!
+//! Energia, boot e arquivo de paginação ([`motor::ambiente`]) são da máquina: a
+//! janela e a tarefa do logon os aplicam, com ou sem placa NVIDIA.
+
+#[cfg(test)]
+mod testes;
 
 use std::path::PathBuf;
 
-use nvt_drs::NvApi;
-
-use crate::motor::sistema::{self, AjusteSistema, SistemaReal};
-use crate::motor::tela::{self, Tela, TelaReal};
-use crate::motor::varredura::{self, Varredura};
-use crate::motor::{self, Diff, DrsReal, Estado, Resultado};
+use crate::motor::ambiente::{self, AjusteAmbiente, OriginalAmbiente};
+use crate::motor::sistema::{self, AjusteSistema, Sistema, SistemaReal};
+use crate::motor::tela::{self, Tela};
+use crate::motor::varredura::Varredura;
+use crate::motor::{self, Diff, DriverStore, Estado, Maquina, MaquinaReal, Resultado};
 use crate::nucleo::{BaseJogos, ConjuntoRegras, Orientacao, Preferences};
 
 /// Por que uma operação não gravou nada.
@@ -23,7 +33,8 @@ use crate::nucleo::{BaseJogos, ConjuntoRegras, Orientacao, Preferences};
 pub enum Recusa {
     /// Jogos ou anticheats abertos (ou lista de processos indisponível).
     JogoAberto(Vec<String>),
-    /// Driver NVIDIA ausente, sem GPU ou erro da NVAPI.
+    /// Há placa NVIDIA (ou não deu para saber) e o driver falhou: ausente, sem
+    /// GPU ou erro da NVAPI.
     Driver(String),
     /// O app está desligado (depois do Desfazer tudo).
     Desligado,
@@ -59,6 +70,8 @@ pub struct JogoPainel {
 pub struct Painel {
     pub ligado: bool,
     pub preferencias: Preferences,
+    /// Não há placa NVIDIA: só o Windows é ajustado.
+    pub sem_nvidia: bool,
     /// GPU e driver, ex.: "turing · driver 621.40".
     pub gpu: Option<String>,
     /// Ajustes do plano no perfil global.
@@ -114,7 +127,11 @@ impl App {
 
     /// Lê tudo (driver, jogos) sem gravar.
     pub fn painel(&self) -> Painel {
-        let v = varredura::varrer(&self.base);
+        self.painel_em(&MaquinaReal::default(), &SistemaReal::new(true))
+    }
+
+    fn painel_em(&self, m: &impl Maquina, sis: &impl Sistema) -> Painel {
+        let v = m.varrer(&self.base);
         let mut p = Painel {
             ligado: self.estado.ligado,
             preferencias: self.estado.preferencias.clone(),
@@ -123,13 +140,19 @@ impl App {
             ..Painel::default()
         };
         p.avisos.extend(self.aviso_estado.clone());
-        match self
-            .com_driver(|d| motor::planejar(d, &self.regras, &self.base, &self.estado, &v.jogos))
-        {
+        let diff = match driver_do_pc(m) {
+            None => {
+                p.sem_nvidia = true;
+                Ok(self.planejar_sem_driver(m, &v))
+            }
+            Some(Ok(d)) => motor::planejar(&d, &self.regras, &self.base, &self.estado, &v.jogos),
+            Some(Err(e)) => Err(Recusa::Driver(e).to_string()),
+        };
+        match diff {
             Ok(diff) => {
                 preencher(&mut p, &diff);
                 match sistema::planejar(
-                    &SistemaReal::new(true),
+                    sis,
                     &diff.plano,
                     &self.regras.catalogo,
                     &diff.jogos,
@@ -150,6 +173,15 @@ impl App {
                     }
                     Err(e) => p.avisos.push(format!("ajustes do Windows: {e}")),
                 }
+                let (ajustes, reverter) = self.planejar_ambiente(m, sis, &diff);
+                p.pendentes += ajustes.len() + reverter.len();
+                p.sistema
+                    .extend(ajustes.iter().map(AjusteAmbiente::descricao));
+                p.sistema.extend(
+                    reverter
+                        .iter()
+                        .map(|o| format!("{}: volta ao original", o.descricao())),
+                );
                 for j in &mut p.jogos {
                     j.icone = v
                         .jogos
@@ -158,10 +190,11 @@ impl App {
                         .and_then(|e| e.icone.clone());
                 }
             }
-            Err(e) => p.erro_driver = Some(e.to_string()),
+            Err(e) => p.erro_driver = Some(e),
         }
-        if let Ok(api) = NvApi::load() {
-            if let Some(l) = TelaReal::new(&api).ler() {
+        // A tela usa a NVAPI.
+        if !p.sem_nvidia {
+            if let Some(l) = m.tela().and_then(|t| t.ler()) {
                 p.tela = tela::planejar(&l).iter().map(|a| a.descricao()).collect();
                 p.pendentes += p.tela.len();
             }
@@ -169,17 +202,35 @@ impl App {
         p
     }
 
-    fn com_driver<T>(
+    fn planejar_ambiente(
         &self,
-        f: impl FnOnce(&mut DrsReal<'_>) -> Result<T, String>,
-    ) -> Result<T, Recusa> {
-        let api = NvApi::load().map_err(|e| Recusa::Driver(e.to_string()))?;
-        let mut d = DrsReal::abrir(&api).map_err(|e| Recusa::Driver(e.to_string()))?;
-        f(&mut d).map_err(Recusa::Outro)
+        m: &impl Maquina,
+        sis: &impl Sistema,
+        diff: &Diff,
+    ) -> (Vec<AjusteAmbiente>, Vec<OriginalAmbiente>) {
+        ambiente::planejar(
+            &m.energia(),
+            &m.boot(),
+            sis,
+            m.processador().is_some_and(|c| c.x3d_de_dois_ccds()),
+            &diff.plano,
+            &self.regras.catalogo,
+            &self.estado,
+        )
     }
 
-    /// Aplica o plano do driver, o da tela e os ajustes do Windows. Desligado
-    /// ou com jogo aberto, não grava nada.
+    fn planejar_sem_driver(&self, m: &impl Maquina, v: &Varredura) -> Diff {
+        motor::planejar_sem_driver(
+            m.hags_sem_nvidia(),
+            &self.regras,
+            &self.base,
+            &self.estado,
+            &v.jogos,
+        )
+    }
+
+    /// Aplica o plano do driver, o da tela e os ajustes do Windows. Sem placa
+    /// NVIDIA, só os do Windows. Desligado ou com jogo aberto, não grava nada.
     pub fn aplicar(&mut self) -> Result<Resultado, Recusa> {
         self.aplicar_com(true)
     }
@@ -187,25 +238,42 @@ impl App {
     /// `sessao_usuario = false` (tarefa do logon, como SYSTEM): driver e
     /// ajustes do Windows em HKLM; a tela e o HKCU ficam para a janela.
     fn aplicar_com(&mut self, sessao_usuario: bool) -> Result<Resultado, Recusa> {
+        self.aplicar_em(
+            &MaquinaReal::default(),
+            &mut SistemaReal::new(sessao_usuario),
+        )
+    }
+
+    fn aplicar_em(
+        &mut self,
+        m: &impl Maquina,
+        sis: &mut impl Sistema,
+    ) -> Result<Resultado, Recusa> {
         if !self.estado.ligado {
             return Err(Recusa::Desligado);
         }
-        let v = varredura::varrer(&self.base);
+        let v = m.varrer(&self.base);
         if !v.abertos.is_empty() {
             return Err(Recusa::JogoAberto(v.abertos));
         }
-        let api = NvApi::load().map_err(|e| Recusa::Driver(e.to_string()))?;
-        let mut d = DrsReal::abrir(&api).map_err(|e| Recusa::Driver(e.to_string()))?;
-        let diff = motor::planejar(&d, &self.regras, &self.base, &self.estado, &v.jogos)
-            .map_err(Recusa::Driver)?;
-        let mut tela_real = TelaReal::new(&api);
-        let tela_pendente = sessao_usuario
-            && tela_real
-                .ler()
-                .is_some_and(|l| !tela::planejar(&l).is_empty());
-        let mut sis = SistemaReal::new(sessao_usuario);
+        // `None` = sem placa NVIDIA.
+        let mut driver = driver_do_pc(m).transpose().map_err(Recusa::Driver)?;
+        let diff = match &driver {
+            Some(d) => motor::planejar(d, &self.regras, &self.base, &self.estado, &v.jogos)
+                .map_err(Recusa::Driver)?,
+            None => self.planejar_sem_driver(m, &v),
+        };
+        // A tela usa a NVAPI, e só a sessão do usuário a ajusta.
+        let mut tela_real = match driver {
+            Some(_) if sis.hkcu_do_usuario() => m.tela(),
+            _ => None,
+        };
+        let tela_pendente = tela_real
+            .as_ref()
+            .and_then(|t| t.ler())
+            .is_some_and(|l| !tela::planejar(&l).is_empty());
         let (ajustes, reverter) = sistema::planejar(
-            &sis,
+            sis,
             &diff.plano,
             &self.regras.catalogo,
             &diff.jogos,
@@ -214,57 +282,93 @@ impl App {
         )
         .map_err(Recusa::Outro)?;
         let sistema_pendente = !ajustes.is_empty() || !reverter.is_empty();
-        if diff.vazio() && !tela_pendente && !sistema_pendente {
+        let (ambiente, ambiente_reverter) = self.planejar_ambiente(m, sis, &diff);
+        let ambiente_pendente = !ambiente.is_empty() || !ambiente_reverter.is_empty();
+        if diff.vazio() && !tela_pendente && !sistema_pendente && !ambiente_pendente {
             return Ok(Resultado::default());
         }
-        self.conferir_jogos(&v)?;
+        self.conferir_jogos(m, &v)?;
         let caminho = self.caminho.clone();
         let mut r = Resultado::default();
-        if !diff.vazio() {
-            r = motor::aplicar(
-                &mut d,
-                &self.regras.catalogo,
-                &mut self.estado,
-                &diff,
-                |e| e.salvar(&caminho),
-            )
+        if let Some(d) = driver.as_mut().filter(|_| !diff.vazio()) {
+            r = motor::aplicar(d, &self.regras.catalogo, &mut self.estado, &diff, |e| {
+                e.salvar(&caminho)
+            })
             .map_err(Recusa::Outro)?;
         }
-        if tela_pendente {
-            let t = tela::aplicar(&mut tela_real, &mut self.estado, |e| e.salvar(&caminho))
+        if let Some(t) = tela_real.as_mut().filter(|_| tela_pendente) {
+            let t = tela::aplicar(t, &mut self.estado, |e| e.salvar(&caminho))
                 .map_err(Recusa::Outro)?;
             r.somar(t);
         }
         if sistema_pendente {
-            let s = sistema::aplicar(&mut sis, &mut self.estado, &ajustes, &reverter, |e| {
+            let s = sistema::aplicar(sis, &mut self.estado, &ajustes, &reverter, |e| {
                 e.salvar(&caminho)
             })
             .map_err(Recusa::Outro)?;
             r.somar(s);
         }
+        if ambiente_pendente {
+            let a = ambiente::aplicar(
+                &mut m.energia(),
+                &mut m.boot(),
+                sis,
+                &mut self.estado,
+                &ambiente,
+                &ambiente_reverter,
+                |e| e.salvar(&caminho),
+            )
+            .map_err(Recusa::Outro)?;
+            r.somar(a);
+        }
         Ok(r)
     }
 
-    /// Desfazer tudo: volta o que o app gravou e desliga.
+    /// Desfazer tudo: volta o que o app gravou e desliga. Sem placa NVIDIA,
+    /// volta o Windows e guarda os originais do driver e da tela.
     pub fn desfazer(&mut self) -> Result<Resultado, Recusa> {
-        self.conferir_jogos(&Varredura::default())?;
-        let api = NvApi::load().map_err(|e| Recusa::Driver(e.to_string()))?;
-        let mut d = DrsReal::abrir(&api).map_err(|e| Recusa::Driver(e.to_string()))?;
+        self.desfazer_em(&MaquinaReal::default(), &mut SistemaReal::new(true))
+    }
+
+    fn desfazer_em(
+        &mut self,
+        m: &impl Maquina,
+        sis: &mut impl Sistema,
+    ) -> Result<Resultado, Recusa> {
+        self.conferir_jogos(m, &Varredura::default())?;
+        let driver = driver_do_pc(m).transpose().map_err(Recusa::Driver)?;
         let caminho = self.caminho.clone();
-        let mut r = motor::desfazer(&mut d, &self.regras.catalogo, &mut self.estado, |e| {
-            e.salvar(&caminho)
-        })
-        .map_err(Recusa::Outro)?;
-        let t = tela::desfazer(&mut TelaReal::new(&api), &mut self.estado, |e| {
-            e.salvar(&caminho)
-        })
-        .map_err(Recusa::Outro)?;
-        r.somar(t);
-        let s = sistema::desfazer(&mut SistemaReal::new(true), &mut self.estado, |e| {
-            e.salvar(&caminho)
-        })
-        .map_err(Recusa::Outro)?;
+        let mut r = Resultado::default();
+        match driver {
+            Some(mut d) => {
+                r = motor::desfazer(&mut d, &self.regras.catalogo, &mut self.estado, |e| {
+                    e.salvar(&caminho)
+                })
+                .map_err(Recusa::Outro)?;
+                if let Some(mut t) = m.tela() {
+                    let t = tela::desfazer(&mut t, &mut self.estado, |e| e.salvar(&caminho))
+                        .map_err(Recusa::Outro)?;
+                    r.somar(t);
+                }
+            }
+            // Sem onde voltar o driver e a tela: só desliga.
+            None => {
+                self.estado.ligado = false;
+                self.persistir().map_err(Recusa::Outro)?;
+            }
+        }
+        let s = sistema::desfazer(sis, &mut self.estado, |e| e.salvar(&caminho))
+            .map_err(Recusa::Outro)?;
         r.somar(s);
+        let a = ambiente::desfazer(
+            &mut m.energia(),
+            &mut m.boot(),
+            sis,
+            &mut self.estado,
+            |e| e.salvar(&caminho),
+        )
+        .map_err(Recusa::Outro)?;
+        r.somar(a);
         Ok(r)
     }
 
@@ -282,9 +386,9 @@ impl App {
         self.aplicar()
     }
 
-    /// Última conferência antes de tocar no driver.
-    fn conferir_jogos(&self, v: &Varredura) -> Result<(), Recusa> {
-        match varredura::jogos_abertos(&self.base, &v.jogos) {
+    /// Última conferência antes de gravar.
+    fn conferir_jogos(&self, m: &impl Maquina, v: &Varredura) -> Result<(), Recusa> {
+        match m.jogos_abertos(&self.base, &v.jogos) {
             Ok(a) if a.is_empty() => Ok(()),
             Ok(a) => Err(Recusa::JogoAberto(a)),
             Err(e) => Err(Recusa::JogoAberto(vec![e])),
@@ -292,12 +396,30 @@ impl App {
     }
 }
 
+/// O driver deste PC. `None` = não há placa NVIDIA. Com ela, ou sem saber, a
+/// sessão ou o erro dela.
+///
+/// A placa só é procurada quando o driver não abre ou não lista GPU: um driver
+/// que funciona nunca é deixado de lado.
+fn driver_do_pc<M: Maquina>(m: &M) -> Option<Result<M::Driver<'_>, String>> {
+    let driver = m.driver();
+    let funciona = driver
+        .as_ref()
+        .is_ok_and(|d| d.gpus().is_ok_and(|g| !g.is_empty()));
+    if !funciona && m.placa_nvidia() == Ok(false) {
+        return None;
+    }
+    Some(driver)
+}
+
 fn preencher(p: &mut Painel, diff: &Diff) {
     let caps = &diff.capacidades;
-    p.gpu = Some(format!(
-        "{} · driver {}.{:02}",
-        caps.arquitetura, caps.driver_version.0[0], caps.driver_version.0[1]
-    ));
+    p.gpu = (!p.sem_nvidia).then(|| {
+        format!(
+            "{} · driver {}.{:02}",
+            caps.arquitetura, caps.driver_version.0[0], caps.driver_version.0[1]
+        )
+    });
     p.ajustes_globais = diff.plano.global.len();
     p.pendentes_globais = diff.pendentes(&crate::nucleo::Alvo::Global);
     p.pendentes = diff.mudancas.len() + diff.reverter.len();
@@ -372,17 +494,25 @@ pub fn mostrar_plano() -> i32 {
         println!("driver: {e}");
         return 1;
     }
-    println!("GPU: {}", p.gpu.as_deref().unwrap_or("?"));
-    println!("ajustes globais: {}", p.ajustes_globais);
+    if p.sem_nvidia {
+        println!("sem placa NVIDIA: o driver não é ajustado");
+    } else {
+        println!("GPU: {}", p.gpu.as_deref().unwrap_or("?"));
+        println!("ajustes globais: {}", p.ajustes_globais);
+    }
     println!("pendentes: {}", p.pendentes);
     if !p.abertos.is_empty() {
         println!("jogos abertos: {}", p.abertos.join(", "));
     }
     for j in &p.jogos {
-        println!(
-            "- {}: {} ajuste(s), {} pendente(s)",
-            j.nome, j.ajustes, j.pendentes
-        );
+        if p.sem_nvidia {
+            println!("- {}", j.nome);
+        } else {
+            println!(
+                "- {}: {} ajuste(s), {} pendente(s)",
+                j.nome, j.ajustes, j.pendentes
+            );
+        }
     }
     for t in &p.tela {
         println!("- tela: {t}");

@@ -6,16 +6,23 @@
 //! vai para o [`Estado`], que é salvo antes de o driver ser tocado; o Desfazer
 //! volta cada um deles. Só settings e valores do catálogo
 //! (`regras/settings.toml`) são gravados. Os ajustes do Windows do catálogo
-//! ficam em [`sistema`], com o mesmo contrato.
+//! ficam em [`sistema`], com o mesmo contrato. Sem placa NVIDIA, só eles entram
+//! no plano ([`planejar_sem_driver`]).
 
+pub mod ambiente;
+pub mod boot;
 pub mod driver;
+pub mod energia;
 pub mod estado;
 #[cfg(test)]
-mod falso;
+pub(crate) mod falso;
+pub mod maquina;
 pub mod sistema;
 pub mod tela;
 #[cfg(test)]
 mod testes;
+#[cfg(test)]
+mod testes_reais;
 pub mod varredura;
 
 use std::collections::HashSet;
@@ -23,11 +30,13 @@ use std::collections::HashSet;
 use nvt_drs::{ProfileRef, Setting, SettingValue};
 
 use crate::nucleo::{
-    Alvo, BaseJogos, Capabilities, Catalogo, ConjuntoRegras, GameFacts, Plan, SettingChange,
+    Alvo, BaseJogos, Capabilities, Catalogo, ConjuntoRegras, EstadoHags, GameFacts, Plan,
+    SettingChange,
 };
 
 pub use driver::{DriverStore, DrsReal};
 pub use estado::{Estado, Original};
+pub use maquina::{Maquina, MaquinaReal};
 pub use varredura::{JogoEntrada, Varredura};
 
 /// Máximo de unidades UTF-16 do nome de um perfil criado pelo app.
@@ -305,6 +314,55 @@ pub fn planejar<S: DriverStore>(
         reverter,
         ignorados,
     })
+}
+
+/// [`planejar`] num PC sem placa NVIDIA: as regras são avaliadas sem as
+/// capacidades do driver, e do plano só ficam os ajustes do Windows. Não há
+/// perfil, então o jogo é identificado pelo executável, e as dicas, que são de
+/// recursos da NVIDIA, saem.
+pub fn planejar_sem_driver(
+    hags: EstadoHags,
+    regras: &ConjuntoRegras,
+    base: &BaseJogos,
+    estado: &Estado,
+    entradas: &[JogoEntrada],
+) -> Diff {
+    let capacidades = Capabilities::sem_nvidia(hags);
+    let mut jogos: Vec<Jogo> = Vec::new();
+    let mut ignorados = Vec::new();
+    let mut vistos: HashSet<String> = HashSet::new();
+    for e in entradas {
+        if let Err(m) = validar_exe(&e.exe) {
+            ignorados.push(format!("{}: {m}", e.nome));
+            continue;
+        }
+        let perfil = e.exe.to_lowercase();
+        if !vistos.insert(perfil.clone()) {
+            continue;
+        }
+        let mut fatos = e.fatos(perfil.clone(), base);
+        fatos.orientacoes.clear();
+        jogos.push(Jogo {
+            nome: e.nome.clone(),
+            exe: e.exe.clone(),
+            perfil,
+            criar: false,
+            fatos,
+        });
+    }
+    let fatos: Vec<GameFacts> = jogos.iter().map(|j| j.fatos.clone()).collect();
+    let mut plano = crate::nucleo::avaliar(&capacidades, &fatos, &estado.preferencias, regras);
+    plano.global.clear();
+    plano.por_jogo.clear();
+    Diff {
+        capacidades,
+        jogos,
+        plano,
+        mudancas: Vec::new(),
+        // Os originais do driver ficam no estado até haver driver.
+        reverter: Vec::new(),
+        ignorados,
+    }
 }
 
 /// Grava o que o [`Diff`] pede e confere relendo o driver.

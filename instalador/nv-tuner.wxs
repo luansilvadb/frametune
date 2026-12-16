@@ -130,7 +130,7 @@
         <Shortcut Id="AtalhoMenuIniciar"
                   Directory="ProgramMenuFolder"
                   Name="FrameTune"
-                  Description="Otimize as configurações do driver NVIDIA por jogo"
+                  Description="Ajusta o Windows e o driver NVIDIA para jogar"
                   WorkingDirectory="INSTALLFOLDER"
                   Icon="nvtuner.ico"
                   Advertise="yes" />

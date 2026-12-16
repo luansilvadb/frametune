@@ -7,9 +7,31 @@
 
 O FrameTune é um pré-voo para jogar. Ele ajusta o driver NVIDIA, a tela e o Windows, para menor input lag com frametime estável. A configuração dos jogos fica como você deixou. O Desfazer tudo volta ao que era antes.
 
+Sem placa NVIDIA, o FrameTune também funciona: ajusta o Windows e não mexe no driver nem na tela.
+
+O FrameTune liga as Otimizações para jogos em janela do Windows. Isso reduz a latência nos jogos DirectX 10 e 11 em janela ou sem bordas. Vale quando você reabre o jogo.
+
 Se o agendamento de GPU acelerado por hardware (HAGS) do Windows estiver desligado e a placa suportar, o FrameTune também liga. Isso passa a valer quando você reiniciar o PC.
 
 Se você desligar o HAGS no Windows, o FrameTune liga de novo ao abrir ou no logon, e isso também vale só depois de reiniciar. Para ele parar, use o Desfazer tudo, que volta o HAGS ao que era antes do app.
+
+## Correções no Windows
+
+Alguns programas e guias mudam valores do Windows que fazem mal para jogo. O FrameTune só corrige o que estiver assim. Se o valor voltar a ficar ruim, ele corrige de novo. O Desfazer tudo volta cada um ao valor de antes.
+
+Sem reiniciar o PC:
+
+- Modo de Jogo desligado. Vale no próximo jogo aberto.
+- Trava de foco zerada, que deixa outro programa passar à frente do jogo. Vale no próximo logon.
+- Descanso da CPU (CPU ociosa) ou estacionamento de núcleos desligado. Vale na hora.
+- Nos Ryzen X3D de dois CCDs, como o 7950X3D, plano de energia diferente do Equilibrado, que a AMD recomenda. A troca vale na hora, também sobre planos do AtlasOS ou do fabricante do PC.
+
+Só depois de reiniciar o PC:
+
+- TRIM do SSD desligado.
+- Arquivo de paginação desligado.
+- Filas do mouse e do teclado reduzidas.
+- Opções de depuração: preempção da GPU, DPC, TDR (a recuperação quando a placa de vídeo trava), HPET forçado e dynamic tick desligado.
 
 ## Instalação
 

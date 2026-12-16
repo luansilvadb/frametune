@@ -180,11 +180,16 @@ impl DriverStore for DrsReal<'_> {
     }
 
     fn hags(&self) -> EstadoHags {
-        match deteccao::hags::ler() {
-            Ok(Some(true)) => EstadoHags::Ligado,
-            Ok(Some(false)) => EstadoHags::Desligado,
-            Ok(None) => EstadoHags::SemSuporte,
-            Err(_) => EstadoHags::Desconhecido,
-        }
+        estado_hags(deteccao::hags::ler())
+    }
+}
+
+/// A leitura do HAGS ([`deteccao::hags`]) como as regras a veem.
+pub(crate) fn estado_hags(lido: std::result::Result<Option<bool>, String>) -> EstadoHags {
+    match lido {
+        Ok(Some(true)) => EstadoHags::Ligado,
+        Ok(Some(false)) => EstadoHags::Desligado,
+        Ok(None) => EstadoHags::SemSuporte,
+        Err(_) => EstadoHags::Desconhecido,
     }
 }

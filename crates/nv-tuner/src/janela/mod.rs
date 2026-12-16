@@ -341,13 +341,13 @@ impl Janela {
         let v = t::veredito(self.painel.as_ref());
         let (c, fundo, caminho) = aparencia(&v);
         let ligado = self.painel.as_ref().is_some_and(|p| p.ligado);
+        let sem_nvidia = self.painel.as_ref().is_some_and(|p| p.sem_nvidia);
         let livre = !self.ocupado;
         let gpu = self
             .painel
             .as_ref()
-            .and_then(|p| p.gpu.as_deref())
             .filter(|_| !matches!(v, Veredito::SemDriver(_)))
-            .map(t::gpu);
+            .and_then(t::linha_gpu);
         let rotulo = |r: &'static str| if self.ocupado { t::BOTAO_OCUPADO } else { r };
 
         let texto = v_flex()
@@ -362,7 +362,7 @@ impl Janela {
                     .child(v.titulo()),
             )
             .map(|d| {
-                let detalhe = v.detalhe();
+                let detalhe = v.detalhe(sem_nvidia);
                 if detalhe.is_empty() {
                     d
                 } else {
@@ -572,7 +572,8 @@ impl Janela {
 
     fn ajustes(&self, cx: &mut Context<Self>) -> Option<Div> {
         let p = self.painel.as_ref()?;
-        if p.erro_driver.is_some() {
+        // São do driver o limite de FPS e, pela NVAPI, a tela.
+        if p.erro_driver.is_some() || p.sem_nvidia {
             return None;
         }
         let limite = cartao()
@@ -780,11 +781,14 @@ impl Janela {
                 .px(px(tema::ESP_4))
                 .py(px(tema::ESP_3))
                 .child(icone("icons/gamepad-2.svg", 20., tema::TEXTO_TERCIARIO))
-                .child(
-                    v_flex()
-                        .child(t::NENHUM_JOGO)
-                        .child(legenda(t::NENHUM_JOGO_DETALHE, tema::TEXTO_TERCIARIO)),
-                )
+                .child(v_flex().child(t::NENHUM_JOGO).child(legenda(
+                    if p.sem_nvidia {
+                        t::NENHUM_JOGO_DETALHE_SEM_NVIDIA
+                    } else {
+                        t::NENHUM_JOGO_DETALHE
+                    },
+                    tema::TEXTO_TERCIARIO,
+                )))
         });
         let busca = self.busca.read(cx).value().to_string();
         let linhas: Vec<Div> = p
@@ -848,6 +852,11 @@ impl Janela {
             return None;
         }
         let livre = !self.ocupado;
+        let aviso = if self.painel.as_ref().is_some_and(|p| p.sem_nvidia) {
+            t::CONFIRMAR_DESFAZER_SEM_NVIDIA
+        } else {
+            t::CONFIRMAR_DESFAZER
+        };
         Some(
             div()
                 .id("veu")
@@ -878,11 +887,7 @@ impl Janela {
                                         .font_semibold()
                                         .child(t::TITULO_CONFIRMAR),
                                 )
-                                .child(
-                                    div()
-                                        .text_color(cor(tema::TEXTO_SECUNDARIO))
-                                        .child(t::CONFIRMAR_DESFAZER),
-                                ),
+                                .child(div().text_color(cor(tema::TEXTO_SECUNDARIO)).child(aviso)),
                         )
                         .child(
                             h_flex()

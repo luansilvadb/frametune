@@ -45,6 +45,8 @@ estão, no detalhe, em [`README.md`](README.md#princípios).
    desligado. No `NvApiDriverSettings.h`, o padrão do driver para ele é ligado,
    então desligar não devolve o padrão (item 15).
 
+   Atualizado em 16/12/2026: refinada pela decisão 20.
+
 ## Como o app trabalha
 
 7. **Sem laboratório e sem medição pelo dono.** O laboratório saiu do
@@ -54,15 +56,23 @@ estão, no detalhe, em [`README.md`](README.md#princípios).
    janela e sem aviso, olhando a lista de processos, sem tocar no jogo. Liga o
    modo jogo quando qualquer jogo instalado abre e volta ao normal quando ele
    fecha.
+
+   Atualizado em 16/12/2026: o vigia fica adiado, sem versão marcada (decisão
+   21).
 9. **Sem NVIDIA** (0.15.0). O app aplica o que é do Windows e pula o driver. O
    driver da AMD é eixo futuro.
 10. **Checagem de pré-voo da BIOS** (0.17.0). Detecta poucas coisas com ganho
     comprovado pela régua. XMP/EXPO é o principal candidato. Mostra uma linha
     de guia só quando acha o problema.
+
+    Atualizado em 16/12/2026: passa para a 0.16.0 (decisão 21). Os candidatos
+    estão em [`candidatos-ambiente.md`](candidatos-ambiente.md).
 11. **AtlasOS.** O app cobre PCs com e sem Atlas. Os ajustes do Windows que
     importam para jogo entram pela régua mesmo que o Atlas também os faça. No
     PC com Atlas o app não grava nada, porque já está certo. Remoção de
     bloatware fica fora. Substitui "Nada que o AtlasOS já aplique".
+
+    Atualizado em 16/12/2026: refinada pelas decisões 20 e 22.
 12. **Dicas da janela.** Uma dica curta e informativa por jogo com Reflex: o On
     reduz a latência; em alguns jogos o 1% low cai um pouco; o Boost não
     mostrou ganho. Nenhuma outra.
@@ -107,3 +117,59 @@ estão, no detalhe, em [`README.md`](README.md#princípios).
     | 0.15.0 | Windows pela régua nova (retriagem dos 86 ajustes já pesquisados e pesquisa nova) e app sem NVIDIA |
     | 0.16.0 | Vigia e modo jogo |
     | 0.17.0 | Checagem de pré-voo |
+
+    Atualizado em 16/12/2026 (decisão 21): o vigia sai da ordem, e a checagem
+    de pré-voo passa a ser a 0.16.0:
+
+    | Versão | O que traz |
+    |---|---|
+    | 0.15.0 | Windows pela régua nova e app sem NVIDIA |
+    | 0.16.0 | Checagem de pré-voo da BIOS |
+
+## Versão 0.15.0
+
+A retriagem está em
+[`varredura-windows.md`](varredura-windows.md#retriagem-pela-régua-nova-16122026)
+e os ajustes fora do catálogo em
+[`candidatos-ambiente.md`](candidatos-ambiente.md). O Windows 11 atual já vem bem
+ajustado: dos 86 ajustes, só as otimizações para jogos em janela entram.
+
+Sobre a numeração: 18 e 19 foram decisões sobre G-SYNC e regras de padrão do
+fabricante. Elas não têm item próprio: estão registradas nas decisões 2, 6 e 15.
+
+20. **Devolver o padrão só onde o valor mudado faz mal** (16/12/2026): piora
+    medida ou risco documentado. Refina as decisões 6 e 11.
+    - **Devolve:** Modo de Jogo desligado; arquivo de paginação desligado; TRIM
+      desligado; CPU idle desligado; estacionamento de núcleos desligado, e
+      plano fora do Equilibrado em X3D de dois CCDs; opções de depuração (HPET
+      forçado, dynamic tick, preempção da GPU, `ThreadDpc`, TDR desligado);
+      `ForegroundLockTimeout` zerado; filas de mouse e teclado reduzidas;
+      economia de energia sempre ligada (**pendente**, ver abaixo).
+    - **Pendente** (16/12/2026): a economia de energia sempre ligada não foi
+      implementada. A documentação da Microsoft diz que o usuário pode deixá-la
+      sempre ligada nas Configurações, mas não diz onde isso é gravado nem como
+      ler ou desfazer. O limiar `ESBATTTHRESHOLD` é documentado como
+      porcentagem de bateria, sem dizer que 100 liga sempre na tomada; e a
+      política `EnableEnergySaver` é de administrador, não é o botão do usuário.
+    - **Neutros, o app não mexe**, para não brigar com o AtlasOS à toa:
+      `NetworkThrottlingIndex`, `Win32PrioritySeparation`, power throttling, FSO
+      global, IPv6, autotuning de TCP e limite de raw input.
+    - **Fica fora:** MPO (a NVIDIA publica a correção que o desliga para quem tem
+      cintilação) e gravação em segundo plano (função do usuário).
+21. **O vigia fica adiado** (16/12/2026) até aparecer um ajuste que passe na
+    régua e precise dele. A pesquisa derrubou os três que o pediriam: o plano
+    Alto desempenho, o timer resolution e o modo Melhor desempenho. A ordem
+    passa a ser 0.15.0 Windows e app sem NVIDIA, 0.16.0 checagem de pré-voo da
+    BIOS.
+22. **X3D de dois CCDs volta ao Equilibrado a partir de qualquer plano**
+    (16/12/2026), inclusive o do AtlasOS e os de fabricante. É uma aplicação da
+    decisão 20: a AMD recomenda o Equilibrado, e o risco é documentado, porque o
+    jogo pode cair no CCD sem o cache extra. No 7950X3D, o CCD com cache foi
+    cerca de 21% mais rápido
+    ([ComputerBase](https://www.computerbase.de/artikel/prozessoren/amd-ryzen-9-7950x3d-test.83096/seite-2)),
+    medido com o CCD forçado pela BIOS. Nenhuma fonte mede o que outro plano
+    custa. O Desfazer tudo volta o plano anterior.
+
+Um mito que a pesquisa barrou: o Windows atual ignora `SecondLevelDataCache` e
+`ThirdLevelDataCache`
+([detalhe](candidatos-ambiente.md#l2-e-l3-pelo-registro-mito)).

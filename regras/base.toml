@@ -120,8 +120,10 @@ gsync_global = "off"
 gsync_app_state = "forcar_off"
 
 # ── Windows ──────────────────────────────────────────────────────────────────
-# A condição é o suporte, não o estado: com o HAGS já ligado, o app não grava
-# nada.
+# No HAGS a condição é o suporte, não o estado: com ele já ligado, o app não
+# grava nada. As regras de ajuste com `ruim` no catálogo, e as de `[[ambiente]]`
+# (energia, boot e arquivo de paginação), só agem com o valor atual ruim;
+# ausente ou bom, fica como está.
 
 [[regra]]
 id = "hags-ligado"
@@ -149,3 +151,273 @@ hags_suportado = true
 
 [regra.aplicar]
 hags = "ligado"
+
+[[regra]]
+id = "otimizacoes-em-janela-ligadas"
+descricao = "Otimizações para jogos em janela ligadas no Windows"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "Nos jogos DirectX 10 e 11 em janela ou sem borda, troca a apresentação antiga pela flip, que tem menos latência. Sem piora medida; sem V-Sync pode haver tearing, que o ambiente já aceita. Vale ao reabrir o jogo; não precisa reiniciar o PC."
+evidencia = """\
+    Microsoft, ajuda do recurso: reduz a latência de quadro, e um programa pode ser desligado à parte \
+    (https://support.microsoft.com/en-us/windows/hardware/display-graphics/optimizations-for-windowed-games-in-windows-11). \
+    DirectX Blog (16/02/2022): melhora significativa de latência; pode haver tearing sem V-Sync; programas com problema \
+    conhecido ficam desligados por padrão \
+    (https://devblogs.microsoft.com/directx/updates-in-graphics-and-gaming/). \
+    Microsoft Learn: o modo flip dá mais desempenho, gasta menos energia e pode chegar a 1 quadro de latência em flip \
+    independente (https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/for-best-performance--use-dxgi-flip-model). \
+    Special K: o modo blt faz uma cópia a mais (https://wiki.special-k.info/en/SwapChain). \
+    jackdevs (14/12/2018, PresentMon): Overwatch em DX11 sem borda e em blt, 28 a 40 ms de latência de apresentação \
+    (https://jackmin.home.blog/2018/12/14/swapchains-present-and-present-latency/). \
+    NVIDIA: a composição em janela e sem borda aumenta a latência \
+    (https://www.nvidia.com/en-us/geforce/news/gfecnt/20211/nvidia-reflex-overwatch-rainbow-six-siege/). \
+    Limite da prova: nenhuma fonte mede o interruptor antes e depois; os 28 a 40 ms são o custo do modo blt, \
+    não o ganho do ajuste."""
+
+[regra.aplicar]
+otimizacoes_em_janela = "ligado"
+
+[[regra]]
+id = "modo-de-jogo-ligado"
+descricao = "Modo de Jogo do Windows de volta a ligado"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "Devolve o padrão da Microsoft (ligado) a quem o desligou; ligado, ou sem o valor, o app não mexe. Vale para o próximo jogo aberto; reiniciar o PC não é documentado como necessário."
+evidencia = """\
+    Microsoft Learn (28/10/2026): o Modo de Jogo realoca os recursos de processos de fundo, desliga as notificações deles \
+    e o Windows o ativa sozinho na maioria dos jogos \
+    (https://learn.microsoft.com/en-us/training/modules/optimize-windows-gaming/4-performance-gaming-features). \
+    A referência de configurações do Windows 11 lista AutoGameModeEnabled como a chave do botão \
+    (https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11). \
+    Padrão ligado: suporte do Xbox, lido só no resultado de busca porque a página exige script \
+    (https://support.xbox.com/en-US/help/games-apps/game-setup-and-play/use-game-mode-gaming-on-pc). \
+    MakeUseOf (12/07/2026; RTX 4060 Laptop, 25H2), FPS médio e 1% low, desligado para ligado: CS2 de 245,1/142,3 \
+    para 246,8/154,6; Cyberpunk 2077 de 82,4/61,7 para 82,9/62,1 \
+    (https://www.makeuseof.com/i-tested-windows-game-mode-for-month-what-benchmarks-actually-showed/). \
+    XDA (18/11/2025; RTX 4070 Ti Super): Fortnite de 165 para 170 FPS médio; 1% low de 2,6% a 3,6% maior \
+    (https://www.xda-developers.com/i-tested-multiple-pc-game-modes-heres-what-works-best/). \
+    Contra, lido em 15/12/2026: MakeUseOf (01/08/2026; RX 5600 XT) mediu perda com o modo ligado em dois jogos e, \
+    num terceiro, perda com ele desligado \
+    (https://www.makeuseof.com/disabled-game-mode-gained-back-cpu-performance-didnt-know-lost/)."""
+
+[regra.aplicar]
+modo_de_jogo = "ligado"
+
+[[regra]]
+id = "trim-ligado"
+descricao = "TRIM do SSD de volta a ligado"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "O TRIM avisa o SSD dos blocos liberados e vem ligado no NTFS. O app só age se ele foi desligado. O app grava o Registro, e a troca vale depois de reiniciar o PC; o comando fsutil aplicaria na hora, mas o app não o usa."
+evidencia = """\
+    Microsoft, fsutil behavior (21/10/2026): no NTFS o TRIM vem ligado, salvo se um administrador o desligar. \
+    Ressalva da mesma página: alguns dispositivos podem ficar mais lentos com a notificação ligada \
+    (https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/fsutil-behavior). \
+    A página diz que a troca pelo fsutil vale sem reiniciar. O app grava o valor do Registro, para o Desfazer \
+    devolver o original exato, e que ele valha antes do reinício não foi conferido."""
+
+[regra.aplicar]
+trim = "ligado"
+
+[[regra]]
+id = "preempcao-da-gpu-padrao"
+descricao = "Preempção da GPU de volta ao padrão do Windows (ligada)"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "EnablePreemption em 0 é uma chave de depuração de driver que desliga a preempção do agendador da GPU. O app só age com o valor em 0: apaga, e volta o padrão. Vale depois de reiniciar."
+evidencia = """\
+    Microsoft Learn, dicas de depuração de drivers WDDM (lida em 15/12/2026): o valor é documentado como ajuda de \
+    depuração, e o padrão é 1, preempção ligada \
+    (https://learn.microsoft.com/en-us/windows-hardware/drivers/display/debugging-tips-for-wddm-drivers)."""
+
+[regra.aplicar]
+preempcao_gpu = "padrao"
+
+[[regra]]
+id = "dpc-em-thread-padrao"
+descricao = "DPCs em thread do kernel de volta ao padrão do Windows (ligados)"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "Os DPCs em thread vêm ligados, e ThreadDpcEnable em 0 os desliga. O app só age com o valor em 0: apaga, e volta o padrão. Vale depois de reiniciar."
+evidencia = """\
+    Microsoft Learn, introdução aos DPCs em thread (lida em 15/12/2026): vêm ligados, e 0 desliga \
+    (https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/introduction-to-threaded-dpcs)."""
+
+[regra.aplicar]
+dpc_em_thread = "padrao"
+
+[[regra]]
+id = "tdr-padrao"
+descricao = "Recuperação da GPU travada (TDR) de volta ao padrão do Windows"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "O TDR reinicia o driver quando a GPU trava. O app só apaga o que o enfraquece: TdrLevel abaixo de 3 (0 desliga a recuperação), TdrDelay abaixo de 2 s e TdrDdiDelay abaixo de 5 s. Prazo maior que o padrão fica, porque a Adobe manda aumentar em cálculos longos. Vale depois de reiniciar."
+evidencia = """\
+    Microsoft Learn, chaves do TDR (lida em 15/12/2026): padrões TdrLevel 3, TdrDelay 2 s e TdrDdiDelay 5 s; \
+    "End users shouldn't manipulate these registry keys" \
+    (https://learn.microsoft.com/en-us/windows-hardware/drivers/display/tdr-registry-keys). \
+    Adobe (lida só em resumo de busca): aumentar o TdrDelay em cálculos longos no Substance 3D Painter \
+    (https://experienceleague.adobe.com/en/docs/substance-3d-painter/using/technical-support/technical-issues/gpu-issues/gpu-drivers-crash-with-long-computations-tdr-crash)."""
+
+[regra.aplicar]
+tdr_nivel = "padrao"
+tdr_prazo = "padrao"
+tdr_prazo_ddi = "padrao"
+
+[[regra]]
+id = "trava-do-primeiro-plano-padrao"
+descricao = "Outro programa não toma o foco durante o jogo (ForegroundLockTimeout no padrão)"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "Listas de ajustes gravam ForegroundLockTimeout em 0, e aí qualquer programa pode tomar o foco durante o jogo. O app só age com o valor em 0: grava 200000, o padrão. Vale no próximo logon."
+evidencia = """\
+    Microsoft Learn (arquivo): o padrão é 200000 ms \
+    (https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-2000-server/cc957208(v=technet.10)). \
+    Microsoft Learn, SystemParametersInfo: é o tempo, depois de uma entrada do usuário, em que o Windows não deixa \
+    os programas se forçarem para o primeiro plano \
+    (https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfoa)."""
+
+[regra.aplicar]
+trava_do_primeiro_plano = "padrao"
+
+[[regra]]
+id = "filas-de-entrada-padrao"
+descricao = "Filas de dados do mouse e do teclado de volta ao tamanho padrão"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "Reduzir as filas não corta latência: com leitura pendente o pacote vai direto para ela, e com a fila cheia o excedente é descartado. O app só age em valor menor que 100: grava 100, o padrão; fila maior fica. Vale depois de reiniciar."
+evidencia = """\
+    Microsoft KB Q102990, em cópia: padrão 100, e aumentar a fila é a correção sugerida pela própria Microsoft \
+    (https://techshelps.github.io/MSDN/KB/Source/winnt/q102990.htm). \
+    mouclass.c, exemplo do WinDDK 3790 (2003), em cópia de terceiro: lê o valor, usa o padrão se ele faltar e \
+    descarta o que não cabe na fila \
+    (https://github.com/0x25bit/Labs/blob/master/Labs/WinDDK/3790.1830/src/input/mouclass/mouclass.c). \
+    Microsoft Learn, IRP_MJ_READ do Mouclass \
+    (https://learn.microsoft.com/en-us/previous-versions/ff542215(v=vs.85)). \
+    Limite: o código lido é o de 2003, não o do driver atual."""
+
+[regra.aplicar]
+fila_do_mouse = "padrao"
+fila_do_teclado = "padrao"
+
+[[regra]]
+id = "cpu-ociosa-padrao"
+descricao = "Estados ociosos da CPU religados no plano de energia ativo"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "Com o CPU idle desligado, os núcleos giram em laço em vez de descansar: mais calor e consumo, e pode tirar boost. Não há ganho medido. O app só age com IDLEDISABLE em 1 no plano ativo: grava 0, o padrão. Vale na hora."
+evidencia = """\
+    Microsoft, IDLEDISABLE: 0 = estados ociosos ligados, 1 = desligados; a página se declara de pré-lançamento \
+    (https://learn.microsoft.com/en-us/previous-versions/mt422913(v=vs.85)). \
+    valleyofdoom, PC-Tuning: recomenda manter ligado, por calor, consumo, perda de boost e pior desempenho de \
+    thread única; sem números (https://github.com/valleyofdoom/PC-Tuning). \
+    HexHardware (17/11/2026, lida em 15/12; ajuste vizinho, C-states na BIOS, i5-12600K): sem ganho \
+    (142,6 para 143,1 FPS) e consumo ocioso de 5,8 para 9,6 W \
+    (https://hexhardware.com/i-tried-disabling-cpu-c-states-for-gaming-heres-what-happened/)."""
+
+[regra.aplicar]
+cpu_ocioso = "padrao"
+
+[[regra]]
+id = "estacionamento-de-nucleos-padrao"
+descricao = "Estacionamento de núcleos de volta ao padrão do plano de energia"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "Desligar o estacionamento de núcleos perdeu um pouco de FPS na única medição atual, sem ganho que compense. O app só age no plano ativo, com CPMINCORES em 100 onde o padrão do Windows para aquele plano é menor: grava esse padrão. Onde o padrão já é 100, como no Alto desempenho, não mexe. Vale na hora."
+evidencia = """\
+    Microsoft, CPMinCores: com 100% o algoritmo de estacionamento fica desligado \
+    (https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/options-for-core-parking-cpmincores). \
+    RigPolice (29/11/2026; i9-14900F, RX 7800 XT, Windows 11 26H2, CS2, PresentMon, 18 boots): desligar levou de \
+    723,8 para 719,6 FPS (-0,55%) e o frametime do 1% low de 3,95 para 3,96 ms; com teto de 144 FPS, sem diferença \
+    (https://rigpolice.com/system/articles/disable-cpu-core-parking/). \
+    O padrão vem da própria API de energia (PowerReadACDefaultIndex e PowerReadDCDefaultIndex) e varia por plano \
+    e máquina. "Allow Throttle States" ficou de fora: a pesquisa não traz base de que faça mal."""
+
+[regra.aplicar]
+estacionamento_de_nucleos = "padrao"
+
+[[regra]]
+id = "plano-equilibrado-em-x3d-de-dois-ccds"
+descricao = "Plano Equilibrado em processador AMD X3D de dois CCDs"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "Num X3D de dois CCDs, o jogo precisa ir para o CCD com cache, e a AMD recomenda o plano Equilibrado para o estacionamento de núcleos acertar. O app só age nesses processadores (AMD com X3D no nome e mais de 8 núcleos: 7900X3D, 7950X3D, 9900X3D, 9950X3D e parentes) e só com outro plano ativo. Vale na hora."
+evidencia = """\
+    Notebookcheck, Ryzen 9 9950X3D (lida em 15/12/2026): a AMD recomenda o Equilibrado; o esquema depende também \
+    da Game Bar e do driver de chipset \
+    (https://www.notebookcheck.net/AMD-Ryzen-9-9950X3D-Review-Ryzen-7-9800X3D-levels-of-gaming-performance-and-power-efficiency-for-50-markup-over-the-Ryzen-9-9950X.976049.0.html). \
+    Tamanho do risco: ComputerBase (27/02/2023, 7950X3D), o CCD com cache foi em média cerca de 21% mais rápido que \
+    o CCD de frequência, com o CCD forçado pela BIOS, não pelo plano \
+    (https://www.computerbase.de/artikel/prozessoren/amd-ryzen-9-7950x3d-test.83096/seite-2). \
+    Limite: nenhuma fonte mede o que outro plano custa."""
+
+[regra.aplicar]
+plano_x3d = "padrao"
+
+[[regra]]
+id = "relogio-e-tick-do-boot-padrao"
+descricao = "HPET forçado e opções de tick do boot de volta ao padrão do Windows"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "useplatformclock, useplatformtick e disabledynamictick são opções de depuração, e forçar o HPET já custou FPS. O app só age com uma delas em Yes: apaga, e volta o padrão. Não mexe se o BitLocker usar um perfil próprio de validação do boot. Vale depois de reiniciar."
+evidencia = """\
+    Microsoft Learn, BCDEdit /set: as três trazem "This option should only be used for debugging" \
+    (https://learn.microsoft.com/en-us/windows-hardware/drivers/devtest/bcdedit--set). \
+    AnandTech (2018, hardware antigo, lida só em resumo de busca): forçar o HPET derrubou o desempenho em jogos em \
+    CPUs Intel \
+    (https://www.anandtech.com/show/12678/a-timely-discovery-examining-amd-2nd-gen-ryzen-results/4). \
+    RigPolice, timer-resolution-utility: chama o useplatformtick de contestado e trata o HPET forçado como \
+    conselho ultrapassado (https://github.com/vadyaravadim/timer-resolution-utility). \
+    Microsoft, BCD e BitLocker: as três estão na lista ignorada pelo perfil de validação padrão \
+    (https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/bcd-settings-and-bitlocker)."""
+
+[regra.aplicar]
+relogio_de_plataforma = "padrao"
+tick_de_plataforma = "padrao"
+tick_dinamico = "padrao"
+
+[[regra]]
+id = "arquivo-de-paginacao-ligado"
+descricao = "Arquivo de paginação de volta ao gerenciado pelo sistema"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "Sem arquivo de paginação, o limite de memória confirmada fica abaixo da RAM, e há jogo que fecha. O app só age se não houver nenhum arquivo configurado: volta ao gerenciado pelo sistema. Um arquivo de tamanho fixo fica como está. Ocupa disco. Vale depois de reiniciar."
+evidencia = """\
+    Microsoft, tamanho do arquivo de paginação: o padrão é gerenciado pelo sistema, e sem o arquivo o limite de \
+    memória confirmada fica um pouco abaixo da RAM instalada \
+    (https://learn.microsoft.com/en-us/troubleshoot/windows-client/performance/how-to-determine-the-appropriate-page-file-size-for-64-bit-versions-of-windows). \
+    Intel: manter a memória virtual ligada, porque o Hogwarts Legacy é encerrado sem ela em placas Arc \
+    (https://www.intel.com/content/www/us/en/support/articles/000093917/graphics.html). \
+    Windows Latest (23/10/2026; um PC de 32 GB): 39,2 GB confirmados com 24,7 GB em uso \
+    (https://www.windowslatest.com/2026/10/23/should-you-turn-off-the-page-file-on-a-32gb-pc-heres-what-microsoft-actually-recommends-k4l9/). \
+    KB 974028 da Microsoft, em cópia: com o gerenciamento automático (AutomaticManagedPagefile) o PagingFiles vale \
+    "?:\\pagefile.sys" (https://mskb.pkisolutions.com/kb/974028)."""
+
+[regra.aplicar]
+arquivo_de_paginacao = "padrao"

@@ -780,9 +780,14 @@ fn validar(
             continue;
         };
         // Ajuste do Windows: por jogo só em regra por jogo, global só em
-        // regra global.
-        if let Some(reg) = &def.registro {
-            let esperado = if reg.por_jogo {
+        // regra global. Os de `[[ambiente]]` são sempre da máquina.
+        let por_jogo = def
+            .registro
+            .as_ref()
+            .map(|r| r.por_jogo)
+            .or(def.ambiente.map(|_| false));
+        if let Some(por_jogo) = por_jogo {
+            let esperado = if por_jogo {
                 Escopo::PorJogo
             } else {
                 Escopo::Global
@@ -791,7 +796,7 @@ fn validar(
                 erros.push(ErroRegra::EscopoInvalido {
                     regra: id.clone(),
                     setting: setting.clone(),
-                    esperado: if reg.por_jogo { "por_jogo" } else { "global" },
+                    esperado: if por_jogo { "por_jogo" } else { "global" },
                 });
             }
         }

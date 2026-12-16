@@ -9,6 +9,8 @@
 //!   principal, API gráfica, DLSS,
 //!   Reflex e anticheat ([`GameTraits`]), cada fato com [`Confianca`].
 //! - HAGS: [`hags::ler`] diz se a placa suporta e se está ligado neste boot.
+//! - Placa NVIDIA: [`placas::nvidia_presente`], com ou sem driver instalado.
+//! - Processador: [`processador::ler`], nome e núcleos físicos.
 //!
 //! Os tipos aqui são independentes de [`crate::nucleo`] e do `nvt-drs`; a
 //! conversão fica em [`crate::motor::varredura`].
@@ -19,6 +21,8 @@ pub mod hags;
 pub mod lacunas;
 pub mod launchers;
 pub mod model;
+pub mod placas;
+pub mod processador;
 pub mod processos;
 pub mod registro;
 pub mod vdf;

@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use nv_tuner::app::{App, Painel, Recusa};
 use nv_tuner::atualizacao;
+use nv_tuner::motor::Resultado;
 use nv_tuner::nucleo::Preferences;
 use nvt_atualizacao::Manifesto;
 
@@ -46,20 +47,24 @@ pub fn iniciar() -> (Sender<Comando>, Receiver<Evento>) {
                 return;
             }
         };
-        let painel = |app: &App| Evento::Painel(Box::new(app.painel()));
-        if app.estado.ligado {
-            match app.aplicar() {
-                Ok(r) if r.confirmadas > 0 || !r.falhas.is_empty() => {
-                    let _ = tx.send(Evento::Mensagem(textos::resultado(&Ok(r))));
-                }
-                Err(e @ (Recusa::Outro(_) | Recusa::Driver(_))) => {
-                    let _ = tx.send(Evento::Mensagem(textos::resultado(&Err(e))));
-                }
-                _ => {}
+        // O painel é lido antes da mensagem: o texto dela depende dele.
+        let enviar = |app: &App, r: Option<Result<Resultado, Recusa>>| {
+            let p = app.painel();
+            if let Some(r) = r {
+                let _ = tx.send(Evento::Mensagem(textos::resultado(&r, p.sem_nvidia)));
             }
-        }
-        let _ = tx.send(painel(&app));
-        let _ = tx.send(Evento::Livre);
+            let _ = tx.send(Evento::Painel(Box::new(p)));
+            let _ = tx.send(Evento::Livre);
+        };
+        let inicial = app
+            .estado
+            .ligado
+            .then(|| app.aplicar())
+            .filter(|r| match r {
+                Ok(r) => r.confirmadas > 0 || !r.falhas.is_empty(),
+                Err(e) => matches!(e, Recusa::Outro(_) | Recusa::Driver(_)),
+            });
+        enviar(&app, inicial);
         match atualizacao::verificar() {
             Ok(Some(m)) => {
                 let _ = tx.send(Evento::Atualizacao(m));
@@ -81,9 +86,7 @@ pub fn iniciar() -> (Sender<Comando>, Receiver<Evento>) {
                     Err(e) => Err(Recusa::Outro(format!("atualização: {e}"))),
                 },
             };
-            let _ = tx.send(Evento::Mensagem(textos::resultado(&r)));
-            let _ = tx.send(painel(&app));
-            let _ = tx.send(Evento::Livre);
+            enviar(&app, Some(r));
         }
     });
     (tx_cmd, rx)
