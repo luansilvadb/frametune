@@ -239,3 +239,20 @@ que guias e otimizadores estragam.
       corrige.
     - O Smooth Motion é escolha de imagem e fica com o jogador, como o modelo
       de DLSS (decisão 5).
+
+## Ferramenta do driver
+
+26. **O app continua falando direto com a NVAPI da NVIDIA** (16/12/2026), na
+    parte de perfis do driver (DRS), pelo crate `nvt-drs`. É o mesmo motor que o
+    NVIDIA Profile Inspector usa por baixo. O app já lê e grava qualquer
+    setting, inclusive as ocultas e as de 64 bits, então tem o mesmo alcance do
+    Inspector.
+
+    - A lista de nomes de settings ocultas que a comunidade mantém no Profile
+      Inspector (`CustomSettingNames.xml` / `Reference.xml`) serve só como fonte
+      para a pesquisa. O app não depende dela.
+    - O limite no driver não é o acesso, é a evidência: a régua (item 3).
+    - Outros SDKs da NVIDIA ficam fora. Reflex e Streamline são integrados pelo
+      jogo. O NVML (limite de energia, clocks, overclock e undervolt) seria
+      outro tipo de ajuste, com risco de instabilidade e régua própria, e fica
+      fora por enquanto.
