@@ -15,12 +15,16 @@
 //!
 //! Energia, boot e arquivo de paginação ([`motor::ambiente`]) são da máquina: a
 //! janela e a tarefa do logon os aplicam, com ou sem placa NVIDIA.
+//!
+//! O XMP/EXPO desligado ([`crate::deteccao::xmp`]) é da BIOS: o painel só o
+//! informa. Não é ajuste pendente, porque o app não o aplica.
 
 #[cfg(test)]
 mod testes;
 
 use std::path::PathBuf;
 
+use crate::deteccao::xmp::{self, XmpDesligado};
 use crate::motor::ambiente::{self, AjusteAmbiente, OriginalAmbiente};
 use crate::motor::sistema::{self, AjusteSistema, Sistema, SistemaReal};
 use crate::motor::tela::{self, Tela};
@@ -91,6 +95,9 @@ pub struct Painel {
     pub erro_driver: Option<String>,
     /// Avisos de detecção e do estado.
     pub avisos: Vec<String>,
+    /// XMP/EXPO desligado na BIOS: só informado, com ou sem placa NVIDIA,
+    /// ligado ou desligado.
+    pub xmp: Option<XmpDesligado>,
 }
 
 /// Estado carregado e regras embutidas.
@@ -137,6 +144,7 @@ impl App {
             preferencias: self.estado.preferencias.clone(),
             abertos: v.abertos.clone(),
             avisos: v.avisos.clone(),
+            xmp: m.smbios().as_ref().and_then(xmp::verificar),
             ..Painel::default()
         };
         p.avisos.extend(self.aviso_estado.clone());
@@ -490,6 +498,10 @@ pub fn mostrar_plano() -> i32 {
     println!("nv-tuner {}", env!("CARGO_PKG_VERSION"));
     println!("ligado: {}", if p.ligado { "sim" } else { "não" });
     println!("preferências: {:?}", p.preferencias);
+    // Antes do driver: vale mesmo que ele falhe.
+    if let Some(x) = &p.xmp {
+        println!("- BIOS: {}", x.aviso());
+    }
     if let Some(e) = &p.erro_driver {
         println!("driver: {e}");
         return 1;

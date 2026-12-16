@@ -5,6 +5,13 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.16.0] - 2026-12-16
+
+- O app avisa quando a memória roda abaixo da velocidade do kit.
+- O aviso pede para ligar o XMP ou o EXPO na BIOS.
+- O app não mexe na BIOS.
+- Em notebook ou na dúvida, o aviso não aparece.
+
 ## [0.15.0] - 2026-12-16
 
 - O app funciona sem placa NVIDIA e ajusta só o Windows.
@@ -223,7 +230,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.15.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.16.0
 [0.15.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.15.0
 [0.14.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.14.0
 [0.13.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.13.0

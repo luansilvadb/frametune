@@ -33,6 +33,16 @@ Só depois de reiniciar o PC:
 - Filas do mouse e do teclado reduzidas.
 - Opções de depuração: preempção da GPU, DPC, TDR (a recuperação quando a placa de vídeo trava), HPET forçado e dynamic tick desligado.
 
+## Checagem de pré-voo
+
+Muita memória só chega à velocidade vendida com o XMP ou o EXPO ligado na BIOS. Com a opção desligada, ela roda mais devagar.
+
+O FrameTune confere isso. Ele mostra uma linha na janela só quando a memória está claramente abaixo da velocidade do kit. Quando não dá para ter certeza, como em notebook ou com memória que ele não reconhece, não mostra nada.
+
+Hoje ele reconhece memórias de computador de mesa da Corsair, Kingston (FURY e HyperX), TeamGroup (T-Force), Patriot (Viper), G.Skill, Crucial (só a linha Pro DDR5) e ADATA (XPG).
+
+O FrameTune só avisa e não mexe na BIOS. Quem liga a opção é você, e o Desfazer tudo não a desliga. O ganho costuma ser de alguns por cento de FPS. Se o PC ficar instável com o XMP ou o EXPO, é só desligar de novo.
+
 ## Instalação
 
 1. Baixe o MSI em [Releases](../../releases).

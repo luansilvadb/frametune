@@ -1,7 +1,7 @@
 //! O que o app lê da máquina para decidir o que ajustar ([`Maquina`]): jogos,
-//! placa, processador, driver e tela, e os acessos à energia e ao boot. O
-//! registro tem o trait dele ([`super::sistema`]). Nos testes do app, a máquina
-//! é falsa.
+//! placa, processador, driver e tela, o SMBIOS e os acessos à energia e ao
+//! boot. O registro tem o trait dele ([`super::sistema`]). Nos testes do app, a
+//! máquina é falsa.
 
 use std::cell::OnceCell;
 
@@ -12,7 +12,7 @@ use super::driver::{DriverStore, DrsReal, estado_hags};
 use super::energia::{Energia, EnergiaReal};
 use super::tela::{Tela, TelaReal};
 use super::varredura::{self, JogoEntrada, Varredura};
-use crate::deteccao::{self, processador::Processador};
+use crate::deteccao::{self, processador::Processador, smbios::Smbios};
 use crate::nucleo::{BaseJogos, EstadoHags};
 
 pub trait Maquina {
@@ -41,6 +41,8 @@ pub trait Maquina {
     fn hags_sem_nvidia(&self) -> EstadoHags;
     /// `None` = não deu para saber.
     fn processador(&self) -> Option<Processador>;
+    /// Chassi, placa-mãe e memória pelo SMBIOS; `None` = não deu para saber.
+    fn smbios(&self) -> Option<Smbios>;
     fn energia(&self) -> Self::Energia;
     fn boot(&self) -> Self::Boot;
 }
@@ -97,6 +99,10 @@ impl Maquina for MaquinaReal {
 
     fn processador(&self) -> Option<Processador> {
         deteccao::processador::ler()
+    }
+
+    fn smbios(&self) -> Option<Smbios> {
+        deteccao::smbios::ler()
     }
 
     fn energia(&self) -> EnergiaReal {

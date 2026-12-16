@@ -67,6 +67,14 @@ estão, no detalhe, em [`README.md`](README.md#princípios).
 
     Atualizado em 16/12/2026: passa para a 0.16.0 (decisão 21). Os candidatos
     estão em [`candidatos-ambiente.md`](candidatos-ambiente.md).
+
+    Atualizado em 16/12/2026: na 0.16.0 entrou só o XMP/EXPO
+    ([detalhe](candidatos-ambiente.md#xmpexpo)). O resto ficou fora pela régua:
+
+    - Resizable BAR nas Intel Arc: só a própria Intel recomenda, e não há método
+      de detecção validado.
+    - Um pente só e CPPC em X3D de dois CCDs: sem as 2 fontes.
+    - SMT: resultado misto, sem linha de guia.
 11. **AtlasOS.** O app cobre PCs com e sem Atlas. Os ajustes do Windows que
     importam para jogo entram pela régua mesmo que o Atlas também os faça. No
     PC com Atlas o app não grava nada, porque já está certo. Remoção de
@@ -124,7 +132,9 @@ estão, no detalhe, em [`README.md`](README.md#princípios).
     | Versão | O que traz |
     |---|---|
     | 0.15.0 | Windows pela régua nova e app sem NVIDIA |
-    | 0.16.0 | Checagem de pré-voo da BIOS |
+    | 0.16.0 | Checagem de pré-voo da BIOS (feita) |
+
+    A próxima versão ainda não está definida.
 
 ## Versão 0.15.0
 

@@ -1,5 +1,6 @@
 //! Janela única no estilo Windows 11: status no topo, ajustes do driver,
-//! jogos e o Desfazer tudo (com confirmação).
+//! jogos e o Desfazer tudo (com confirmação). Sob o status, só quando há o que
+//! fazer na BIOS, uma linha de guia.
 //!
 //! A janela ajusta a altura ao conteúdo, sem espaço vazio no rodapé.
 
@@ -492,6 +493,25 @@ impl Janela {
                     ),
                 )
             })
+            .children(self.guia_bios())
+    }
+
+    /// Linha discreta de guia da BIOS: o que o app não pode aplicar. Sem
+    /// botão, e não muda o status acima.
+    fn guia_bios(&self) -> Option<Div> {
+        let x = self.painel.as_ref()?.xmp?;
+        Some(
+            h_flex()
+                .items_start()
+                .gap(px(tema::ESP_2))
+                .px(px(2.))
+                .child(icone("icons/memory-stick.svg", 14., tema::TEXTO_TERCIARIO))
+                .child(
+                    legenda(x.aviso(), tema::TEXTO_SECUNDARIO)
+                        .flex_1()
+                        .min_w_0(),
+                ),
+        )
     }
 
     /// Esqueleto enquanto o painel não chega.
