@@ -8,9 +8,13 @@
 //! (`regras/settings.toml`) são gravados. Os ajustes do Windows do catálogo
 //! ficam em [`sistema`], com o mesmo contrato. Sem placa NVIDIA, só eles entram
 //! no plano ([`planejar_sem_driver`]).
+//!
+//! Além do plano, as correções ([`correcao`]) tiram o valor que alguém gravou e
+//! faz mal, no perfil global e nos perfis que os jogos já têm.
 
 pub mod ambiente;
 pub mod boot;
+pub mod correcao;
 pub mod driver;
 pub mod energia;
 pub mod estado;
@@ -22,7 +26,11 @@ pub mod tela;
 #[cfg(test)]
 mod testes;
 #[cfg(test)]
+mod testes_correcao;
+#[cfg(test)]
 mod testes_reais;
+#[cfg(test)]
+mod testes_reais_drs;
 pub mod varredura;
 
 use std::collections::HashSet;
@@ -34,6 +42,7 @@ use crate::nucleo::{
     SettingChange,
 };
 
+pub use correcao::CorrecaoPendente;
 pub use driver::{DriverStore, DrsReal};
 pub use estado::{Estado, Original};
 pub use maquina::{Maquina, MaquinaReal};
@@ -75,21 +84,25 @@ pub struct Diff {
     pub plano: Plan,
     /// Mudanças necessárias (o resto do plano o driver já tem).
     pub mudancas: Vec<Mudanca>,
+    /// Valores gravados que fazem mal, a remover ou trocar.
+    pub correcoes: Vec<CorrecaoPendente>,
     /// Ajustes que o app gravou e que saíram do plano: voltam ao original.
     pub reverter: Vec<Original>,
-    /// Jogos deixados de fora por erro só deles.
+    /// Jogos deixados de fora por erro só deles, e correções que não puderam
+    /// ser lidas.
     pub ignorados: Vec<String>,
 }
 
 impl Diff {
     /// Nada a gravar.
     pub fn vazio(&self) -> bool {
-        self.mudancas.is_empty() && self.reverter.is_empty()
+        self.mudancas.is_empty() && self.correcoes.is_empty() && self.reverter.is_empty()
     }
 
-    /// Mudanças pendentes de um alvo.
+    /// Mudanças e correções pendentes de um alvo.
     pub fn pendentes(&self, alvo: &Alvo) -> usize {
         self.mudancas.iter().filter(|m| &m.alvo == alvo).count()
+            + self.correcoes.iter().filter(|c| &c.alvo == alvo).count()
     }
 }
 
@@ -249,6 +262,11 @@ pub fn planejar<S: DriverStore>(
             });
         }
     }
+    let mut correcoes = correcao::no_perfil(driver, regras, &ProfileRef::Base, &Alvo::Global)
+        .unwrap_or_else(|e| {
+            ignorados.push(format!("perfil global: correções não lidas: {e}"));
+            Vec::new()
+        });
     let mut jogos = Vec::with_capacity(resolvidos.len());
     for j in resolvidos {
         let alvo = Alvo::Jogo(j.perfil.clone());
@@ -274,6 +292,13 @@ pub fn planejar<S: DriverStore>(
         match lido {
             Ok(m) => {
                 mudancas.extend(m);
+                // Sem perfil, não há valor gravado.
+                if !j.criar {
+                    match correcao::no_perfil(driver, regras, &perfil, &alvo) {
+                        Ok(c) => correcoes.extend(c),
+                        Err(e) => ignorados.push(format!("{}: correções não lidas: {e}", j.nome)),
+                    }
+                }
                 jogos.push(j);
             }
             Err(e) => ignorados.push(format!("{}: leitura do perfil falhou: {e}", j.nome)),
@@ -302,7 +327,7 @@ pub fn planejar<S: DriverStore>(
             ProfileRef::Base => true,
             ProfileRef::Named(n) => perfis.contains(&n.to_lowercase()),
         })
-        .filter(|o| !no_plano(o))
+        .filter(|o| !no_plano(o) && !correcao::cuida(regras, o))
         .cloned()
         .collect();
 
@@ -311,6 +336,7 @@ pub fn planejar<S: DriverStore>(
         jogos,
         plano,
         mudancas,
+        correcoes,
         reverter,
         ignorados,
     })
@@ -359,6 +385,7 @@ pub fn planejar_sem_driver(
         jogos,
         plano,
         mudancas: Vec::new(),
+        correcoes: Vec::new(),
         // Os originais do driver ficam no estado até haver driver.
         reverter: Vec::new(),
         ignorados,
@@ -405,6 +432,19 @@ pub fn aplicar<S: DriverStore>(
             valor,
         });
     }
+    for c in &diff.correcoes {
+        if estado.original(&c.perfil, c.id).is_some() {
+            continue;
+        }
+        let lido = driver.ler_setting(&c.perfil, c.id).map_err(txt)?;
+        if let Some(s) = proprio(lido.as_ref()) {
+            estado.originais.push(Original {
+                perfil: c.perfil.clone(),
+                id: c.id,
+                valor: Some(s.value.clone()),
+            });
+        }
+    }
     for j in &criar {
         if !estado.criado_pelo_app(&j.perfil) {
             estado.perfis_criados.push(j.perfil.clone());
@@ -446,7 +486,17 @@ pub fn aplicar<S: DriverStore>(
         }
     }
 
-    // 4. Ajustes que saíram do plano voltam ao original.
+    // 4. Correções dos valores gravados que fazem mal.
+    let mut corrigidas: Vec<&CorrecaoPendente> = Vec::new();
+    for c in &diff.correcoes {
+        match correcao::corrigir(driver, catalogo, c) {
+            Ok(true) => corrigidas.push(c),
+            Ok(false) => {}
+            Err(e) => r.falhas.push(e),
+        }
+    }
+
+    // 5. Ajustes que saíram do plano voltam ao original.
     let mut revertidos: Vec<&Original> = Vec::new();
     for o in &diff.reverter {
         match voltar(driver, catalogo, o) {
@@ -455,8 +505,9 @@ pub fn aplicar<S: DriverStore>(
         }
     }
 
-    // 5. Salva e confere relendo.
-    if !gravadas.is_empty() || !revertidos.is_empty() || !criar.is_empty() {
+    // 6. Salva e confere relendo.
+    if !gravadas.is_empty() || !corrigidas.is_empty() || !revertidos.is_empty() || !criar.is_empty()
+    {
         driver.salvar().map_err(txt)?;
         driver.recarregar().map_err(txt)?;
     }
@@ -472,6 +523,17 @@ pub fn aplicar<S: DriverStore>(
             r.falhas.push(format!(
                 "0x{id:08X} em {}: lido {lido:?} depois de gravar {valor}",
                 nome_perfil(perfil)
+            ));
+        }
+    }
+    for c in corrigidas {
+        if correcao::confere(driver, c) {
+            r.confirmadas += 1;
+        } else {
+            r.falhas.push(format!(
+                "{} em {} não foi corrigido",
+                c.setting,
+                nome_perfil(&c.perfil)
             ));
         }
     }

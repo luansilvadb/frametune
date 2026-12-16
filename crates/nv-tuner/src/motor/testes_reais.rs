@@ -2,7 +2,7 @@
 //! `bcdedit`, a API de energia e o registro de verdade, sempre em alvos
 //! temporários. Só rodam de propósito:
 //!
-//! `cargo test -p nv-tuner --lib -- --ignored testes_reais --nocapture`
+//! `cargo test -p nv-tuner --lib -- --ignored testes_reais:: --nocapture`
 //!
 //! Regras de segurança:
 //! - o `bcdedit` sempre com `/store <arquivo temporário>`, nunca o do sistema;
@@ -30,7 +30,7 @@ use crate::nucleo::{Capabilities, ConjuntoRegras, EstadoHags, Plan, avaliar};
 
 /// Sem administrador o teste não faz nada, e avisa (direto no `stderr`, que o
 /// `cargo test` não esconde).
-fn elevado() -> bool {
+pub(super) fn elevado() -> bool {
     // SAFETY: sem argumentos; só consulta o token do processo atual.
     let sim = unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 };
     if !sim {
@@ -59,12 +59,13 @@ fn ok(_: &Estado) -> Result<(), String> {
 /// Entrada criada no store temporário.
 const ENTRADA_DE_TESTE: &str = "{f7a3e700-0000-4000-8000-00000000bcd0}";
 
-/// Pasta nova no TEMP, apagada com o conteúdo (o store e os logs dele).
-struct PastaTemporaria(PathBuf);
+/// Pasta nova no TEMP, apagada com o conteúdo (o store do BCD e os logs dele,
+/// ou o estado do app).
+pub(super) struct PastaTemporaria(pub(super) PathBuf);
 
 impl PastaTemporaria {
-    fn nova() -> Self {
-        let p = std::env::temp_dir().join(format!("frametune-teste-bcd-{}", std::process::id()));
+    pub(super) fn nova(para: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("frametune-teste-{para}-{}", std::process::id()));
         std::fs::create_dir(&p).unwrap();
         Self(p)
     }
@@ -84,7 +85,7 @@ fn bcd_num_store_temporario() {
     if !elevado() {
         return;
     }
-    let pasta = PastaTemporaria::nova();
+    let pasta = PastaTemporaria::nova("bcd");
     let store = pasta.0.join("store-de-teste");
     // Sem caminho, o `bcdedit` mexeria no BCD do sistema.
     assert!(
@@ -459,6 +460,9 @@ impl Sistema for NaChaveTemporaria {
     fn gravar_multi(&mut self, _: Raiz, chave: &str, valor: &str, d: &[u16]) -> Result<(), String> {
         let chave = self.desvio(chave);
         self.real.gravar_multi(Raiz::Hkcu, &chave, valor, d)
+    }
+    fn subchaves(&self, _: Raiz, chave: &str) -> Result<Vec<String>, String> {
+        self.real.subchaves(Raiz::Hkcu, &self.desvio(chave))
     }
     fn apagar_valor(&mut self, _: Raiz, chave: &str, valor: &str) -> Result<(), String> {
         let chave = self.desvio(chave);

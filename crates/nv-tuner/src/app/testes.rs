@@ -274,6 +274,33 @@ fn com_nvidia_e_driver_ok_aplica_tudo() {
     assert_eq!(hags(&s), Some(2));
 }
 
+/// Um valor gravado no perfil de um jogo aparece como pendente, é removido e o
+/// Desfazer o devolve.
+#[test]
+fn correcao_do_driver_conta_como_pendente_e_o_desfazer_devolve() {
+    let mut app = app("correcao");
+    let m = MaquinaFalsa::com_nvidia();
+    let d = m.driver_falso();
+    d.adicionar_perfil_predefinido("Counter-Strike 2", &["cs2.exe"], &[]);
+    let perfil = ProfileRef::Named("Counter-Strike 2".into());
+    let silk = app.regras.catalogo.get("silk_suavizacao").unwrap().id;
+    let mut s = SistemaFalso::default();
+    let antes = app.painel_em(&m, &s);
+    d.mudar_pelo_usuario(&perfil, silk, 3);
+
+    let p = app.painel_em(&m, &s);
+    assert_eq!(p.pendentes, antes.pendentes + 1);
+    assert_eq!((p.jogos[0].ajustes, p.jogos[0].pendentes), (0, 1));
+
+    let r = app.aplicar_em(&m, &mut s).unwrap();
+    assert!(r.falhas.is_empty(), "{:?}", r.falhas);
+    assert!(!d.proprias(&perfil).contains_key(&silk));
+    assert_eq!(app.painel_em(&m, &s).pendentes, 0);
+
+    app.desfazer_em(&m, &mut s).unwrap();
+    assert_eq!(d.proprias(&perfil).get(&silk), Some(&3));
+}
+
 #[test]
 fn com_nvidia_e_driver_falhando_recusa() {
     // Sem saber se há placa, vale o mesmo que com ela.

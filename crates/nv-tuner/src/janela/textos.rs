@@ -131,11 +131,12 @@ pub fn ajuste_tela(descricao: &str) -> String {
 /// Situação de um jogo na lista: (texto, otimizado?).
 ///
 /// Um jogo sem ajustes próprios roda com o perfil global: está otimizado
-/// quando o global está em dia.
+/// quando o global está em dia. Um valor gravado a corrigir no perfil dele
+/// conta como pendente, mesmo sem ajuste no plano.
 pub fn status_jogo(ajustes: usize, pendentes: usize, pendentes_globais: usize) -> (String, bool) {
     match (ajustes, pendentes) {
-        (0, _) if pendentes_globais == 0 => ("Otimizado".into(), true),
-        (0, _) => ("Ajustes gerais para aplicar".into(), false),
+        (0, 0) if pendentes_globais == 0 => ("Otimizado".into(), true),
+        (0, 0) => ("Ajustes gerais para aplicar".into(), false),
         (_, 0) => ("Otimizado".into(), true),
         (_, 1) => ("1 ajuste para aplicar".into(), false),
         (_, n) => (format!("{n} ajustes para aplicar"), false),
@@ -338,6 +339,20 @@ mod testes {
     use nv_tuner::deteccao::xmp::XmpDesligado;
 
     use super::*;
+
+    #[test]
+    fn jogo_sem_ajuste_no_plano_mostra_a_correcao_pendente() {
+        assert_eq!(
+            status_jogo(0, 2, 0),
+            ("2 ajustes para aplicar".into(), false)
+        );
+        assert_eq!(
+            status_jogo(0, 1, 3),
+            ("1 ajuste para aplicar".into(), false)
+        );
+        assert_eq!(status_jogo(0, 0, 0), ("Otimizado".into(), true));
+        assert!(!status_jogo(0, 0, 1).1);
+    }
 
     #[test]
     fn sem_nvidia_e_o_estado_normal_sem_falar_em_driver() {

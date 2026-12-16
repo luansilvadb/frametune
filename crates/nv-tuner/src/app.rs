@@ -62,7 +62,7 @@ pub struct JogoPainel {
     pub nome: String,
     /// Ajustes do plano no perfil do jogo.
     pub ajustes: usize,
-    /// Desses, quantos o driver ainda não tem.
+    /// Quantos o driver ainda não tem, mais os valores gravados a corrigir.
     pub pendentes: usize,
     pub orientacoes: Vec<Orientacao>,
     /// Ícone oficial (`.ico`, `.jpg` ou `.png`); `None` = a tela mostra a sigla.
@@ -80,9 +80,10 @@ pub struct Painel {
     pub gpu: Option<String>,
     /// Ajustes do plano no perfil global.
     pub ajustes_globais: usize,
-    /// Desses, quantos o driver ainda não tem.
+    /// Quantos o driver ainda não tem, mais os valores gravados a corrigir.
     pub pendentes_globais: usize,
-    /// Ajustes que o driver ainda não tem (global + jogos + reversões + tela).
+    /// Ajustes que o driver ainda não tem (global + jogos + correções +
+    /// reversões + tela).
     pub pendentes: usize,
     /// Ajustes de tela pendentes, já descritos.
     pub tela: Vec<String>,
@@ -430,7 +431,7 @@ fn preencher(p: &mut Painel, diff: &Diff) {
     });
     p.ajustes_globais = diff.plano.global.len();
     p.pendentes_globais = diff.pendentes(&crate::nucleo::Alvo::Global);
-    p.pendentes = diff.mudancas.len() + diff.reverter.len();
+    p.pendentes = diff.mudancas.len() + diff.correcoes.len() + diff.reverter.len();
     p.avisos.extend(diff.ignorados.iter().cloned());
     p.jogos = diff
         .jogos

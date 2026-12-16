@@ -8,6 +8,7 @@
 pub mod capabilities;
 mod carga;
 pub mod catalogo;
+pub mod correcoes;
 pub mod evaluator;
 pub mod explicacao;
 pub mod facts;
@@ -19,6 +20,7 @@ pub mod versao;
 
 pub use capabilities::{Arquitetura, Capabilities, EstadoHags, EstadoVrr};
 pub use catalogo::{AlvoAmbiente, Catalogo, DefSetting, Faixa, PreferenciaGovernante};
+pub use correcoes::{CorrecaoDriver, PerfilAlvo, RuimDriver};
 pub use evaluator::{avaliar, limite_vrr};
 pub use explicacao::{
     Falha, MotivoDeclarado, MotivoNaoAplicada, RegraAplicada, RegraNaoAplicada, ResumoJogo,

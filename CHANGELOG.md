@@ -5,6 +5,17 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.17.0] - 2026-12-16
+
+- O app corrige opções do driver NVIDIA deixadas ruins por guias e programas.
+- O Resizable BAR volta ao que a NVIDIA definiu para cada jogo.
+- Shader cache desligado num jogo ou muito pequeno volta ao padrão.
+- Antialiasing e supersampling de transparência forçados voltam ao padrão.
+- FXAA forçado em tudo e suavização SILK alta são desfeitos.
+- No notebook, o jogo forçado na GPU integrada volta ao padrão.
+- A correção do P-State 0 forçado vale depois de reiniciar o PC.
+- O Desfazer tudo volta essas correções.
+
 ## [0.16.0] - 2026-12-16
 
 - O app avisa quando a memória roda abaixo da velocidade do kit.
@@ -230,7 +241,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.16.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.17.0
 [0.16.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.16.0
 [0.15.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.15.0
 [0.14.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.14.0

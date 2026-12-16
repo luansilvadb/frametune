@@ -200,12 +200,25 @@ nome de cada setting no driver antes de gravar.
 | `af-otimizacoes-on` | Anisotropic filter e sample optimization (0x0084CD70, 0x00E73211) | On (hoje Off pela `baseline-filtragem-pela-aplicacao`) | Menos amostras anisotrópicas; com a filtragem em alto desempenho, pode não mudar nada | **barrada** (frágil): piora no laboratório; nada publicado |
 | `ansel-off` | NVIDIA Predefined Ansel Usage (0x1035DB89) | Desligado | Sem o hook do Ansel no jogo | não passa: nenhuma medição achada |
 
+**Nota de 16/12/2026.** A
+[retriagem pela régua nova](varredura-inspector.md#retriagem-pela-régua-nova-16122026)
+muda dois pontos da tabela acima. O `lod-bias-clamp` parte de uma premissa que
+não vale: o Clamp não é suportado em DirectX, segundo as notas dos drivers
+391.24 e 399.07. E o `af-otimizacoes-on` passa de barrada (frágil) a não entra
+([detalhe](varredura-inspector.md#correções-de-registros-antigos)).
+
 Fora por enquanto:
 
 - **Resizable BAR por perfil:** a GPU de medição (Turing) não tem rBAR. Pela
   [pesquisa de 15/12/2026](varredura-inspector.md#retriagem-pela-régua-de-pesquisa-15122026),
   forçar o rBAR fora da lista da NVIDIA está **barrado** como regra geral (piora
   publicada em 0,1% low), e nenhum jogo passa sozinho.
+
+  **Nota de 16/12/2026:** forçar segue barrado, e o rBAR forçado por alguém
+  passa a ser corrigido no perfil global e nos jogos instalados, voltando ao
+  valor de fábrica. No driver 621.40, a NVIDIA liga o rBAR em 58 perfis e o
+  desliga de propósito em 16
+  ([correções aprovadas](varredura-inspector.md#correções-aprovadas-pelo-dono)).
 - **P-State 0:** é um ajuste de registro, fora do escopo desta rodada (só
   DRS). Continua no kit (`nvt-medir auto pstate0`), fora de `auto todos`.
 
@@ -534,7 +547,9 @@ Mesmas execuções da fase D dos ajustes do Windows
   trava do medidor recusa a sessão sem `SyncInterval 0` e tearing permitido.
 - **`gsync_app_mode`**: a regra `sync-desligado` desliga o G-SYNC global e a
   tela de medição não tem VRR ativo; não há o que o modo de aplicação mude.
-- **Resizable BAR por perfil**: a GPU de medição (Turing) não tem rBAR.
+- **Resizable BAR por perfil**: a GPU de medição (Turing) não tem rBAR. (Nota
+  de 16/12/2026: julgado pela pesquisa na
+  [retriagem pela régua nova](varredura-inspector.md#retriagem-pela-régua-nova-16122026).)
 
 Os cinco inalcançáveis do ciclo: estes três aqui e, do Windows,
 `game-mode-off` e `owg-on` (motivo em `candidatos-sistema.md`).
@@ -562,6 +577,10 @@ tratadas como as documentadas.
   oscilação e latência cerca de 70 % piores no DX11). O External Quiet Mode
   (`0x10115C8D`, no perfil do jogo) prende o jogo perto de 50 FPS; o `decidir`
   deu Consultar e ele não foi promovido.
+
+  **Corrigido em 16/12/2026:** o `0x002ECAF2 = 1` medido **desliga** a
+  otimização trilinear. A piora acima é da trilinear desligada, não ligada
+  ([detalhe](varredura-inspector.md#correções-de-registros-antigos)).
 - **Sem medir:** o lote r2 (valores da retriagem do `Reference.xml`) e o DX11
   do lote 6 (sessões insuficientes) não foram medidos neste ciclo. Desde
   15/12/2026 não são mais pendência; veja
@@ -605,6 +624,13 @@ do OpenGL no Linux. O detalhe, as fontes e as contagens estão em
 - **Medição antiga:** as execuções de 04/12 não se juntam com medição de hoje,
   porque o sha de `base.toml` e `settings.toml` mudou em 12/12 (regra
   `hags-ligado`); decidir qualquer um no laboratório pede medição nova.
+
+**Nota de 16/12/2026.** A
+[retriagem pela régua nova](varredura-inspector.md#retriagem-pela-régua-nova-16122026)
+revê dois pontos desta seção: o Clamp do `lod-bias-clamp` não é suportado em
+DirectX ([detalhe](varredura-inspector.md#correções-de-registros-antigos)), e o
+rBAR forçado passa a ser corrigido
+([detalhe](varredura-inspector.md#correções-aprovadas-pelo-dono)).
 
 ## Regras atuais: piora publicada (15/12/2026)
 
