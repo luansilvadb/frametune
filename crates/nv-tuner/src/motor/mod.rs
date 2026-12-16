@@ -29,6 +29,8 @@ mod testes;
 mod testes_correcao;
 #[cfg(test)]
 mod testes_reais;
+#[cfg(test)]
+mod testes_reais_drs;
 pub mod varredura;
 
 use std::collections::HashSet;
