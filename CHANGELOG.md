@@ -5,6 +5,18 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.14.0] - 2026-12-16
+
+- O app deixa de forçar o modelo do DLSS.
+- O app deixa de pôr a GPU em desempenho máximo nos jogos competitivos.
+- A energia da GPU nesses jogos volta ao valor de antes do app.
+- A filtragem de textura volta ao valor de antes do app.
+- O app deixa de forçar os indicadores de VRR, MFAA e triple buffering.
+- O app deixa de criar perfis de jogo no driver.
+- A dica do Reflex agora explica a troca, em vez de mandar ligar.
+- As outras dicas por jogo saem da janela.
+- O catálogo de jogos foi corrigido, e o Dota 2 aparece com Reflex.
+
 ## [0.13.0] - 2026-12-12
 
 - O app liga o agendamento de GPU acelerado por hardware do Windows, se estiver desligado.
@@ -199,7 +211,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.13.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.14.0
 [0.13.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.13.0
 [0.12.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.12.1
 [0.12.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.12.0

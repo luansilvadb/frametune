@@ -13,7 +13,7 @@ pub const DESCRICAO_LIMITE: &str = "Vale para todos os jogos.";
 pub const ROTULO_JOGOS: &str = "Jogos";
 pub const ROTULO_TELA: &str = "Tela";
 pub const AVISO_TELA: &str = "Ao aplicar, a tela pode piscar uma vez.";
-pub const FACA_NO_JOGO: &str = "Faça no jogo";
+pub const FACA_NO_JOGO: &str = "No jogo";
 pub const TITULO_ATUALIZACAO: &str = "Atualização disponível";
 pub const TITULO_CONFIRMAR: &str = "Desfazer tudo?";
 
@@ -228,9 +228,9 @@ pub fn sigla(nome: &str) -> String {
 /// Linha de apoio sob o nome do jogo.
 pub fn dicas_jogo(n: usize) -> String {
     match n {
-        0 => "Nada a fazer no jogo".into(),
-        1 => "1 dica para fazer no jogo".into(),
-        n => format!("{n} dicas para fazer no jogo"),
+        0 => "Sem dicas".into(),
+        1 => "1 dica".into(),
+        n => format!("{n} dicas"),
     }
 }
 
@@ -295,44 +295,12 @@ pub fn detalhe_erro(e: &str) -> String {
     format!("Detalhe: {e}")
 }
 
-/// Orientação “faça no jogo”.
+/// Dica sobre o jogo: informa a troca, sem dar ordem.
 pub fn orientacao(o: Orientacao) -> &'static str {
     match o {
-        Orientacao::ReflexOn => "Ligue o NVIDIA Reflex em On (Ativado) nas opções de vídeo.",
-        Orientacao::ReflexOnBoost => "Ligue o NVIDIA Reflex em On + Boost (Ativado + Turbo).",
-        Orientacao::ReduceBuffering => {
-            "Se preferir não usar o Reflex, ative “Reduzir buffer” (Reduce Buffering)."
-        }
-        Orientacao::LimitadorDoJogo => {
-            "Limite o FPS no próprio jogo, num valor que a máquina mantenha estável."
-        }
-        Orientacao::SemLimiteComReflex => {
-            "Com o Reflex ligado, deixe o FPS sem limite no jogo: o Reflex já segura a fila."
-        }
-        Orientacao::TelaCheia => "Use tela cheia (não janela nem janela sem bordas).",
-        Orientacao::VsyncJogoOff => "Desligue o V-Sync nas opções do jogo.",
-        Orientacao::FpsMaxLaunchEa => {
-            "No EA app, em Propriedades > Opções de inicialização avançadas, use +fps_max 0 \
-             com o Reflex ligado (ou um teto estável, ex.: +fps_max 200)."
-        }
-        Orientacao::FpsMaxPadraoBaixo => {
-            "O limite padrão é de 120 FPS: aumente-o no menu de vídeo ou use +fps_max nas \
-             opções de inicialização da Steam."
-        }
-        Orientacao::OneFrameThreadLagOff => {
-            "Desligue “One Frame Thread Lag” no menu de vídeo (menos latência, um pouco menos \
-             de FPS)."
-        }
-        Orientacao::ResolucaoAdaptativaOff => {
-            "Desligue a resolução adaptativa (Adaptive Resolution FPS Target = 0)."
-        }
-        Orientacao::ModoPerformanceOpcional => {
-            "Opcional: o modo de renderização Performance tem menos latência, mas reduz a \
-             qualidade visual."
-        }
-        Orientacao::FpsLimitCpu100 => {
-            "Se a CPU fica em 100%, ative o limite de FPS do jogo (FPSLimit), como orienta a \
-             Ubisoft."
+        Orientacao::ReflexOn => {
+            "NVIDIA Reflex em On reduz a latência; em alguns jogos, o 1% low cai um pouco. \
+             On + Boost não mostrou ganho consistente."
         }
     }
 }

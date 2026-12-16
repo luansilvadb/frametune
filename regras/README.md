@@ -1,116 +1,143 @@
 # Regras
 
 Regras declarativas que o nv-tuner usa para decidir como configurar o perfil
-do driver NVIDIA (global e por jogo). Lidas e validadas pelo módulo `nucleo`
-do crate `nv-tuner` e embutidas no binário.
+do driver NVIDIA (global e por jogo) e o Windows. Lidas e validadas pelo módulo
+`nucleo` do crate `nv-tuner` e embutidas no binário.
 
 | Arquivo | Conteúdo |
 |---|---|
+| `direcao.md` | Direção do produto: as decisões do dono. Comece por aqui |
 | `settings.toml` | Catálogo de settings: nome simbólico → ID DRS e valores aceitos, e os ajustes do Windows (`[[sistema]]`) numa lista permitida de lugares do registro (também é a lista permitida de gravação) |
-| `base.toml` | Regras: baseline global, V-Sync e G-SYNC sempre desligados, HAGS ligado no Windows e override de DLSS |
-| `jogos.toml` | Base de jogos competitivos: executáveis, anticheat e o que ajustar dentro de cada jogo |
-| `candidatos-atlas.md` | Itens do guia do AtlasOS medidos, com o protocolo da captura manual em jogo |
-| `candidatos-drs.md` | Settings DRS fora do guia do Atlas, rejulgamento das regras, os simuladores e o critério (estabilidade > latência > FPS) |
-| `candidatos-sistema.md` | Ajustes do Windows medidos no simulador e os que ficaram de fora |
-| `varredura-inspector.md` | Registro da varredura do driver: cada setting da NVAPI e do NVIDIA Profile Inspector, ocultas inclusive, com o desfecho |
-| `varredura-windows.md` | Registro da busca aberta por ajustes do Windows: cada ajuste considerado, com o desfecho |
+| `base.toml` | Regras: baseline global, V-Sync e G-SYNC desligados e HAGS ligado no Windows |
+| `jogos.toml` | Base de jogos competitivos: executáveis, anticheat e a dica dentro do jogo |
+| `candidatos-jogo.md` | Registro histórico: pesquisa das dicas e da gravação em arquivos de jogo, que foi abandonada |
+| `candidatos-atlas.md` | Registro histórico: itens do guia do AtlasOS medidos no laboratório |
+| `candidatos-drs.md` | Registro histórico: settings DRS fora do guia do Atlas, rejulgamento das regras, simuladores e critério |
+| `candidatos-sistema.md` | Registro histórico: ajustes do Windows medidos no simulador e os que ficaram de fora |
+| `varredura-inspector.md` | Registro histórico: cada setting da NVAPI e do NVIDIA Profile Inspector, ocultas inclusive, com o desfecho |
+| `varredura-windows.md` | Registro histórico: cada ajuste do Windows considerado, com o desfecho |
 
 ## Princípios
 
+A direção do produto está em [`direcao.md`](direcao.md).
+
 - Regras são dados, não código: revisáveis em PR e testáveis isoladamente.
+- Toda regra tem motivo e evidência, sem dados pessoais. A `evidencia` traz as
+  fontes, com links e números.
+- Só regras `estavel` entram no app. A regra é escrita à mão em `regras/`.
 - A preferência do usuário (limite de FPS) manda na setting que governa.
-- Não há teto de qualidade: `impacto_visual` é informativo e toda regra
-  estável entra, qualquer que seja o impacto, leve ou forte. A exceção são
-  os ajustes que reduzem a segurança do PC (VBS, HVCI e mitigações de CPU),
-  que seguem o último item desta lista.
 - Regra que gasta mais energia ou esquenta mais vale só com o jogo aberto,
   no perfil do jogo. Energia ou clock fora do jogo (perfil global ou ajuste
   do Windows sempre ativo) vai para decisão humana.
-- Toda regra tem motivo e evidência, sem dados pessoais.
-- Só regras `estavel` entram no app, por um de dois caminhos
-  ([critério](candidatos-drs.md#fonte-oficial-e-sem-piora)):
-  1. **Fonte oficial mais sem piora.** Microsoft, NVIDIA ou o fabricante do
-     hardware diz que o ajuste ajuda em jogo (desempenho, frametime ou
-     latência), e a medição no simulador dá `sem piora: sim`, sem rodada de
-     confirmação. A regra é escrita à mão em `regras/`, com a fonte e a
-     medição na `evidencia`: o `decidir --aplicar` não grava este caminho.
-  2. **Ganho medido e confirmado**, o caminho de sempre. É o único que o
-     `decidir --aplicar` grava.
-
-  Não contam como fonte oficial: documentação que só descreve o ajuste;
-  comunidade (fóruns, Blur Busters, AtlasOS, NVIDIA Profile Inspector,
-  imprensa); fonte retirada pelo próprio autor. "Não alcançado" pelo
-  simulador não é "sem piora". A régua vale para trás: a retriagem de
-  15/12/2026 não achou candidato novo
-  ([resultado](candidatos-drs.md#retriagem-pela-régua-de-15122026)).
-  Exceção: `hags-ligado` entrou por decisão do dono, com uma rodada só e sem
-  a confirmação que o critério pede
-  ([resultado](candidatos-sistema.md#resultado-do-hags-1-12122026)).
-- Regra só sai com piora medida: tirá-la melhora a medição, com
-  confirmação, e nenhuma API piora. Sem ganho no simulador ela fica, e o `motivo` anota
-  "sem evidência de ganho". Higiene (shader cache, indicadores, filtragem
-  pela aplicação) e DLSS ficam por política.
 - Ajustes do Windows seguem o contrato do driver: original guardado antes,
   Desfazer tudo volta. HKLM a tarefa do logon grava; HKCU só a janela, na
-  sessão do usuário. Nada que o AtlasOS já aplique.
-- Ajuste que exige reiniciar o PC só entra medido com reinício, pela mesma
-  régua ([Com reinício](candidatos-drs.md#com-reinício)). A trava de anticheat
-  do laboratório bloqueia só a proteção que uma fonte oficial diz ser
-  exigida por um anticheat instalado (hoje: Riot Vanguard, VBS e HVCI;
-  FACEIT, VBS). Nos demais, a fonte não diz, a entrada não tem fonte ou o
-  anticheat está fora da tabela: a medição só avisa. Se a varredura falhar,
-  todo candidato que desliga proteção fica bloqueado. O app só grava o
-  registro; quem reinicia o PC é o usuário.
-- Ajuste que reduz a segurança do PC (VBS, HVCI, mitigações de CPU) nunca
-  entra automático. Se algum passar na régua, entra só como opção na janela,
-  desligada por padrão, com o texto do que se perde. Um interruptor serve a
-  VBS e a HVCI; as mitigações de CPU, se passarem, têm interruptor próprio.
-  Com a opção ligada: se a proteção for religada fora do app, ele não a
-  regrava, desliga o interruptor e avisa na janela; se um jogo que exige a
-  proteção for instalado, a tarefa do logon devolve a proteção ao original
-  (vale no próximo reinício) e a janela diz qual jogo pediu. O app ainda não
-  tem essa opção: ela só será feita se algum candidato passar.
+  sessão do usuário.
+- O projeto não mede em laboratório nem coleta telemetria
+  ([Medição](#medição)).
+
+### Ambiente e jogo
+
+- **O ambiente é do app.** O que é do driver e do Windows o app decide. G-SYNC
+  e V-Sync ficam desligados: quem se incomoda com tearing usa um monitor de Hz
+  alto.
+- **O jogo é do jogador.** O app não mexe em arquivos de configuração, no
+  Reflex dentro do jogo, em gráficos nem em presets.
+
+### Régua
+
+Um ajuste só entra, ou fica, se cumprir os quatro pontos:
+
+- **(a) Efeito comprovado** no Windows 11 ou no driver atual. Documentação
+  oficial ou análise técnica mostra que a opção é lida e o que ela muda. Isso
+  barra mitos, como chaves que o Windows ignora.
+- **(b) Benefício** com pelo menos 2 fontes técnicas sérias e independentes:
+  benchmarks com números ou análises técnicas. Fórum, Reddit e listas de
+  otimizadores só servem de pista.
+- **(c) Nenhuma piora** medida e conhecida em hardware atual.
+- **(d) Volta com o Desfazer** e respeita o que o [anticheat](#anticheat)
+  exige.
+
+Esta régua substituiu, em 16/12/2026, a de "2 medições publicadas" e a de
+laboratório.
+
+### Equilíbrio
+
+Nem só input lag, nem só FPS. Se um ajuste melhora um lado e piora o outro, só
+entra com ganho claro e perda de até 3% (FPS médio ou 1% low). Entre níveis
+(Off, On, Ultra), fica o de melhor equilíbrio.
+
+### Imagem
+
+Perda visual quase imperceptível pode entrar, se o ganho passar pela régua.
+Mudança grande de visual, como modelo de DLSS ou qualidade gráfica, fica com o
+jogador. O campo `impacto_visual` é informativo: o app aplica toda regra
+estável.
+
+### Padrão do fabricante
+
+Devolver o padrão não precisa provar benefício: shader cache ligado, filtragem
+e antialiasing pela aplicação, por exemplo. A régua vale para tirar do padrão.
+
+Corrigido em 16/12/2026: o indicador de VRR desligado saiu desta lista e das
+regras. O padrão do driver é ligado, então desligar não devolve o padrão. Sem
+ganho de desempenho, não passa na régua; e, com o G-SYNC desligado (regra
+`sync-desligado`), o indicador nem aparece.
+
+### AtlasOS
+
+O AtlasOS não é limite. O app cobre PCs com e sem Atlas. Um ajuste do Windows
+que importa para jogo entra pela régua, mesmo que o Atlas também o faça: no PC
+com Atlas o app não grava nada, porque já está certo. Remoção de bloatware fica
+fora.
+
+### Anticheat
+
+Quando um anticheat conhecido exige um estado (ligado ou desligado), o app
+segue o anticheat. Vale para todos os anticheats conhecidos, instalados ou não.
+Nos demais casos, a régua decide.
+
+Por isso **o app nunca desliga a VBS nem a HVCI** e não mexe no Control Flow
+Guard (CFG). As mitigações de CPU, que nenhum anticheat da tabela exige, passam
+pela régua como qualquer ajuste.
+
+Fontes oficiais lidas em 12/12/2026; a do CFG, em 15/12/2026. Só há exigência
+quando a fonte diz que o anticheat exige.
+
+| Anticheat | O que exige | Fonte |
+|---|---|---|
+| Riot Vanguard | VBS, HVCI e CFG | [requisitos de segurança](https://support.riotgames.com/en-us/riot/performance/vanguard-security-requirements) e, do CFG, [erro VAN9002](https://support.riotgames.com/en-us/riot/client/error-van-9002) |
+| FACEIT | VBS | [suporte FACEIT](https://support.faceit.com/hc/en-us/articles/23117181142556) |
+| Easy Anti-Cheat | Nada registrado: os requisitos extras são ligados por jogo, e a fonte não diz quais | [requisitos extras](https://easy.ac/support/articles/additional-security-requirements) |
+| EA Javelin | Nada registrado: a fonte pede VBS e HVCI disponíveis (“capable”), sem dizer que precisam estar ligadas | [Battlefield 6](https://www.ea.com/games/battlefield/battlefield-6/news/get-ready-for-battlefield-6) |
+| Ricochet | Nada sobre VBS, HVCI ou mitigações de CPU | [TPM e Secure Boot](https://support.activision.com/articles/trusted-platform-module-and-secure-boot) |
+| NetEase Game Security | Nada sobre VBS, HVCI ou mitigações de CPU | [Marvel Rivals na Steam](https://store.steampowered.com/app/2767030/Marvel_Rivals/) |
+| BattlEye, Elytra, ACE (Tencent), nProtect GameGuard, XIGNCODE3, VAC, Blizzard e anticheat próprio do jogo | Nada registrado | nenhuma fonte oficial encontrada |
+
+Anticheat fora da tabela, como o Denuvo Anti-Cheat, não tem exigência
+registrada. A tabela vinha do código do laboratório
+([`trava.rs` no histórico](https://github.com/luansilvadb/frametune/blob/62adbf8/crates/nvt-ambiente/src/trava.rs)).
+Uma exigência nova só entra com a frase da fonte oficial.
+
+### Padrão de ajuste novo
+
+O ajuste novo segue o padrão do HAGS (regra `hags-ligado`):
+
+- vem ligado por padrão, sem interruptor e sem aviso na janela;
+- o [README da raiz](../README.md) explica o que muda e se só vale depois de
+  reiniciar;
+- o Desfazer tudo volta ao original.
+
+Vale também para ajuste que reduz a segurança ou que exige reiniciar o PC. O
+app só grava; quem reinicia o PC é o usuário.
 
 ## Medição
 
-- **Simuladores.** O `nvt-sim` decide o DirectX 11 e o `nvt-bevy` (Bevy,
-  cidade procedural) decide DirectX 12 e Vulkan. Os dois marcam quando leem a
-  entrada, e o PresentMon diz quando o quadro chega à tela (entrada→tela).
-  Detalhes em [`candidatos-drs.md`](candidatos-drs.md#simulador-bevy).
-- **Base.** As regras deste diretório (`settings.toml` e `base.toml` da
-  árvore), aplicadas pelo próprio `nvt-medir` com o motor do app e desfeitas
-  no fim. O FrameTune instalado fica desligado (Desfazer tudo) e fechado; o
-  medidor confere antes de cada sessão e recusa medir com ele ligado.
-- **Trava.** A sessão só vale sem V-Sync e com tearing (`SyncInterval 0` e
-  `AllowsTearing 1` em 98 % das linhas ou mais), com o simulador em primeiro
-  plano e o Hz constante. Sessão recusada sai da conta.
-- **Protocolo.** Sessões de 12 s medidos, 4 de base e 4 do candidato por
-  API, e a melhora confirmada em 4 + 4 sessões novas; critério em
-  [`candidatos-drs.md`](candidatos-drs.md#critério). Tendência de 1 a 2 %,
-  com todas as sessões do mesmo lado e sem piora de estabilidade ou latência,
-  ganha a **rodada limítrofe**: 8 + 8 sessões, promove com ganho de 1 % ou
-  mais e p ≤ 1/70, confirmado em outras 8 + 8 com p ≤ 1/20.
-- **Com reinício.** VBS, HVCI, mitigações de CPU e HAGS só valem depois de
-  reiniciar e são medidos pelo `nvt-medir reinicio`, que conta boots no lugar
-  de sessões, sem rodada limítrofe. Ele só reinicia o PC com `--sozinho` e
-  não propõe regra. O relatório da campanha diz, de cada candidato,
-  `sem piora: sim`, `não (…)` ou `indeterminado (…)` e grava o veredito no
-  `campanha.json`. A regra `hags-ligado` não entra na base do `auto`: o
-  efeito dela só viria no boot seguinte.
-- **Protocolo antigo.** As 3 sessões de 60 s de
-  [`candidatos-atlas.md`](candidatos-atlas.md) valem para a captura manual em
-  jogo e explicam as execuções automáticas até 02/12. A "Medição automática"
-  daquele arquivo descreve o fluxo anterior (app instalado ligado como base,
-  `auto` gravando em `regras/`); onde ele diverge deste, vale este.
-- **Decisão.** O `auto` só mede e propõe. Só o `nvt-medir decidir … --aplicar`
-  grava em `regras/`, com `regras/` limpo no git; ajuste do Windows que exige
-  chave nova na lista permitida sai dele como proposta e entra à mão. O
-  `decidir` também imprime, de cada candidato, `sem piora: sim`, `não (…)` ou
-  `indeterminado (…)` e guarda o veredito no `decisoes-conjuntas.json`, sem
-  mudar a decisão nem o que o `--aplicar` grava. A regra do caminho de fonte
-  oficial mais sem piora entra à mão.
-- **Registros.** Cada setting do driver considerada fica em
-  [`varredura-inspector.md`](varredura-inspector.md) e cada ajuste do Windows
-  em [`varredura-windows.md`](varredura-windows.md), com o desfecho.
+O laboratório (`nvt-medir`, `nvt-sim`, `nvt-bevy` e os crates de apoio) saiu do
+repositório em 16/12/2026. Nada precisa ser medido para propor uma regra. O
+código está no histórico do git.
 
-Comandos em [`CONTRIBUTING.md`](../CONTRIBUTING.md#medir).
+Os documentos `candidatos-*.md` e `varredura-*.md` guardam o que foi medido e
+pesquisado antes. São registro histórico: onde divergem desta página, vale
+esta.
+
+Como propor uma regra: [`CONTRIBUTING.md`](../CONTRIBUTING.md#propor-uma-regra).

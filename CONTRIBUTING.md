@@ -5,33 +5,32 @@ focados são bem-vindos.
 
 ## Propor uma regra
 
-As regras ficam em [`regras/`](regras/). Leia antes o
-[`regras/README.md`](regras/README.md) e os arquivos `regras/*.toml`.
+Leia antes a [direção do produto](regras/direcao.md), o
+[`regras/README.md`](regras/README.md) e os arquivos `regras/*.toml`. As regras
+ficam em [`regras/`](regras/).
 
-1. **Formato.** Siga as regras existentes (os campos estão nos comentários do
+1. **Ambiente, não jogo.** Vale ajuste do driver ou do Windows. Nada que mexa
+   na configuração de um jogo.
+2. **Formato.** Siga as regras existentes (os campos estão nos comentários do
    topo de `regras/jogos.toml` e `regras/settings.toml`). Setting nova entra em
    `regras/settings.toml` com ID e valores de fonte verificável (NVAPI
    `NvApiDriverSettings.h` ou NVIDIA Profile Inspector).
-2. **Evidência medida.** `motivo` e `evidencia` são obrigatórios: medição
-   (PresentMon ou os simuladores, veja [Medir](#medir)) com GPU, driver e jogo
-   ou cena. Fonte oficial entra na `evidencia` só junto com a medição, nunca
-   no lugar dela. O critério está em
-   [`regras/candidatos-drs.md`](regras/candidatos-drs.md#critério). Opinião ou
-   “dica de fórum” não basta.
-3. **Só regra que passa na régua entra.** O app aplica só regras `estavel`,
-   com medição em pelo menos uma GPU da arquitetura alvo e sem regressão de
-   estabilidade (estabilidade > latência > FPS), por um de dois caminhos:
-   ganho medido e confirmado
-   ([critério](regras/candidatos-drs.md#critério)); ou fonte oficial
-   (Microsoft, NVIDIA ou o fabricante do hardware) dizendo que o ajuste ajuda
-   em jogo, mais medição no simulador com `sem piora: sim`, sem rodada de
-   confirmação ([detalhes](regras/candidatos-drs.md#fonte-oficial-e-sem-piora)).
-   Documentação que só descreve o ajuste e fonte da comunidade (fóruns, Blur
-   Busters, AtlasOS, NVIDIA Profile Inspector, imprensa) não valem como fonte.
-   Pelo segundo caminho, a regra é escrita à mão, com a fonte e a medição na
-   `evidencia`. Proposta sem medição fica na issue ou no PR.
-4. **Impacto visual honesto** e condições explícitas, como descrito no guia.
-5. **Sem dados pessoais** em regras, evidências, logs ou capturas.
+3. **Régua.** A regra só entra se cumprir os quatro pontos
+   ([detalhes](regras/README.md#régua)):
+   - efeito comprovado no Windows 11 ou no driver atual;
+   - benefício com pelo menos 2 fontes técnicas sérias e independentes;
+   - nenhuma piora medida e conhecida em hardware atual;
+   - volta com o Desfazer e respeita o que o anticheat exige.
+
+   Fórum, Reddit e listas de otimizadores só servem de pista. Devolver o padrão
+   do fabricante não precisa provar benefício. Valem também o
+   [equilíbrio](regras/README.md#equilíbrio) e a
+   [imagem](regras/README.md#imagem). Não é preciso medir nada. Proposta que
+   não passa na régua fica na issue ou no PR.
+4. **Evidência.** `motivo` e `evidencia` são obrigatórios. A `evidencia` traz
+   as fontes, com links e números. Opinião ou “dica de fórum” não basta.
+5. **Impacto visual honesto** e condições explícitas, como descrito no guia.
+6. **Sem dados pessoais** em regras, evidências, logs ou capturas.
 
 ## Código
 
@@ -61,9 +60,9 @@ no app ou no lançamento:
 Antes de abrir o PR, rode (o CI roda o mesmo):
 
 ```powershell
-cargo fmt -p nv-tuner -p nvt-drs -p nvt-atualizacao -p nvt-assinar -- --check
-cargo clippy -p nv-tuner -p nvt-drs -p nvt-atualizacao -p nvt-assinar --all-targets --locked -- -D warnings
-cargo test -p nv-tuner -p nvt-drs -p nvt-atualizacao -p nvt-assinar --locked
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 Os testes cobrem só o que protege o PC de quem usa: gravação no driver, na
@@ -76,168 +75,6 @@ não ignorado.
 
 Textos voltados ao usuário, documentação e mensagens de commit são em
 português do Brasil, com acentuação correta.
-
-### Laboratório
-
-Os crates de medição não entram no MSI nem no CI. Rode os comandos desta
-seção quando mexer neles e também quando mudar a API do `nv-tuner` ou do
-`nvt-drs`: o laboratório usa os dois, e o CI não acusa a quebra.
-
-| Crate | Papel |
-|---|---|
-| `nvt-medir` | Kit de medição: aplica a base, roda os simuladores com o PresentMon e decide (veja [Medir](#medir)) |
-| `nvt-sim` | Simulador em Direct3D 11, Direct3D 12 e Vulkan; decide o DX11 |
-| `nvt-bevy` | Simulador Bevy, uma cidade procedural em DX12 e Vulkan; decide essas duas APIs. Fica fora do workspace, com `Cargo.lock` e MSRV (1.97.1) próprios |
-| `nvt-cena` | Lógica pura da cena dos simuladores, sem Bevy: fases de carga, câmera, texturas, opções e o contrato de saída que o `nvt-medir` lê |
-| `nvt-ambiente` | Aplica e desfaz as regras do repositório com o motor do app, sem a janela (usa a biblioteca `nv_tuner` sem a feature `janela`), e confere que o FrameTune instalado está desligado |
-
-```powershell
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy -p nvt-ambiente --all-targets --locked -- -D warnings   # a biblioteca sem a janela
-cargo test --workspace --locked
-```
-
-O `nvt-bevy` tem workflow próprio, [`bevy.yml`](.github/workflows/bevy.yml),
-que só roda à mão (`gh workflow run bevy.yml --ref <branch>`). Localmente, com
-Rust 1.97.1 ou mais novo:
-
-```powershell
-cargo fmt --manifest-path crates/nvt-bevy/Cargo.toml -- --check
-cargo clippy --manifest-path crates/nvt-bevy/Cargo.toml --all-targets --locked --target-dir target/nvt-bevy -- -D warnings
-cargo test --manifest-path crates/nvt-bevy/Cargo.toml --locked --target-dir target/nvt-bevy
-cargo build --manifest-path crates/nvt-bevy/Cargo.toml --locked --target-dir target/nvt-bevy
-```
-
-O DirectX 12 do `nvt-bevy` compila os shaders com o DXC do Windows SDK
-(`dxcompiler.dll` da versão mais nova em `Windows Kits\10\bin`, ou o caminho
-na variável `NVT_DXC`); o Vulkan não precisa. Mudou o
-`crates/nvt-bevy/Cargo.lock`? Refaça
-[`crates/nvt-bevy/LICENCAS.md`](crates/nvt-bevy/LICENCAS.md) com o comando
-que está nele: só entram licenças compatíveis com a MIT.
-
-## Medir
-
-O `nvt-medir` mede candidatos a regra nos simuladores e decide pelo critério
-de [`regras/candidatos-drs.md`](regras/candidatos-drs.md#critério); a política
-está em [`regras/README.md`](regras/README.md#medição). Antes de medir:
-
-- terminal de **administrador** na raiz do repositório (gravar no driver e no
-  registro exige);
-- o PresentMon (`PresentMon-*.exe`) em `local/presentmon/`;
-- o FrameTune instalado **desligado** (Desfazer tudo) e **fechado**: a base
-  são as regras de `regras/`, aplicadas pelo próprio medidor, que recusa
-  medir com o app ligado;
-- o PC sem uso durante a execução (perder o primeiro plano recusa a sessão)
-  e o monitor no Hz máximo.
-
-```powershell
-cargo run --release -p nvt-medir -- estado                               # tem de dizer "nada aplicado"
-cargo run --release -p nvt-medir -- checar <candidato> --sim bevy        # sessão curta: o ajuste pegou? a trava passa?
-cargo run --release -p nvt-medir -- auto <candidato> --sim bevy --plano  # agenda e tempo, sem medir
-cargo run --release -p nvt-medir -- auto <candidato> --sim bevy          # DX12 e Vulkan no nvt-bevy
-cargo run --release -p nvt-medir -- auto <candidato> --apis dx11         # DX11 no nvt-sim
-cargo run --release -p nvt-medir -- decidir <execução bevy>:dx12,vulkan <execução nvt-sim>:dx11
-```
-
-O `auto` nunca grava em `regras/`: deixa a proposta na pasta da execução, em
-`local/medicao/` (fora do git). O `decidir` junta as execuções e mostra a
-decisão; com `--aplicar` e `regras/` limpo no git, grava o que passou em
-`regras/base.toml` (e em `regras/settings.toml`, se a setting for nova), com
-a evidência.
-
-O `decidir` também imprime, logo abaixo da decisão de cada candidato, a linha
-`sem piora: sim`, `sem piora: não (…)` ou `sem piora: indeterminado (…)`, pela
-regra de piora do critério e sem rodada de confirmação, e guarda o veredito em
-`decisoes-conjuntas.json`. Ele não muda a decisão nem o que o `--aplicar`
-grava, e o `indeterminado` aparece quando faltam sessões ou APIs medidas.
-
-VBS, HVCI, mitigações de CPU e HAGS só valem depois de reiniciar o PC. Num
-terminal de administrador, com a conta que entra no Windows:
-
-```powershell
-cargo run --release -p nvt-medir -- reinicio plano                           # só lê: o que dá para medir, boots e tempo
-cargo run --release -p nvt-medir -- reinicio iniciar <candidato> --sozinho   # um comando só: reinicia e mede até o fim
-cargo run --release -p nvt-medir -- reinicio confirmar <campanha> --sozinho  # o original foi melhor que o candidato: isso se repete?
-```
-
-O `confirmar` recebe o nome da pasta da campanha em `local\medicao\reinicio\` e
-repete a comparação dela em boots novos (o critério está em
-[`candidatos-drs.md`](regras/candidatos-drs.md#com-reinício)).
-
-O `plano` mostra, de cada candidato, o que impede a medição neste PC (`FORA:`,
-inclusive o que a trava de anticheat bloqueia) e o que a trava só avisa
-(`AVISO:`). Ela bloqueia só a proteção que uma fonte oficial diz ser exigida
-por um anticheat instalado, e também bloqueia, se a varredura falhar, todo
-candidato que desliga proteção. O `iniciar` e o `confirmar` repetem os avisos
-antes de gravar qualquer coisa (com `--sozinho`, antes da contagem de 30 s do
-primeiro reinício). No fim, o relatório da campanha traz `sem piora: sim`,
-`não (…)` ou `indeterminado (…)` de cada candidato, e o `campanha.json` guarda
-o veredito.
-
-Antes, pause o Windows Update, salve tudo e feche os programas; até o fim,
-não mexa no repositório.
-
-Com `--sozinho`, a campanha reinicia o PC e continua a cada logon até o fim, e
-deixa o relatório aberto na tela. Você só entra no Windows (senha ou PIN, se
-ele pedir) em até 15 minutos e não usa o PC: o kit não guarda senha nem liga
-login automático.
-
-- **Parar:** Ctrl+C na janela da campanha (há 30 s de contagem antes de cada
-  reinício) ou `nvt-medir voltar` em outro terminal de administrador.
-- **Se algo falhar ou mudar fora do kit** (queda de energia, Windows Update,
-  driver, registro, reinício que ele não pediu ou que demorou mais de 5 min),
-  ela para, devolve o registro e não reinicia mais. Falta você reiniciar para o
-  original valer.
-- **A tarefa de logon** `nvt-medir-reinicio` existe só durante a campanha. A
-  esquecida sai no logon seguinte ou vence em 7 dias.
-
-**Risco aceito: administrador sem o Windows perguntar.** A tarefa roda o kit
-elevado a cada logon, sem o aviso do UAC. Enquanto ela existir (1 a 2 h com um
-candidato, até 7 dias se a campanha for abandonada), um programa malicioso que
-já rode na sua conta, ou em outra que grave na pasta do repositório, pode virar
-administrador: basta trocar algo que o kit usa e esperar o reinício, ou
-disparar a tarefa antes. O kit não protege nada disto:
-
-- **`target\`:** o `nvt-medir.exe` e os simuladores `nvt-sim.exe` e
-  `nvt-bevy.exe`.
-- **A compilação:** a cada boot medido, o kit roda `cargo build` elevado. Ele
-  usa o Rust e as dependências de `%USERPROFILE%`, executa os `build.rs` e as
-  macros delas e do repositório, e obedece a todo `.cargo\config.toml`: o do
-  repositório, os das pastas acima e o da sua conta.
-- **`cargo` e `git` chamados só pelo nome:** um `cargo.exe` ou `git.exe` ao
-  lado do `nvt-medir.exe` roda no lugar do verdadeiro. O `git` também obedece
-  ao `.git\config` e ao `%USERPROFILE%\.gitconfig`, que podem mandar rodar
-  outro programa.
-- **As variáveis de ambiente da sua conta:** a tarefa elevada as herda. O `PATH`
-  diz onde achar o `cargo` e o `git`, o `RUSTC_WRAPPER` põe outro programa no
-  lugar do compilador e o `CARGO_HOME` aponta para outra pasta do `cargo`.
-- **`local\presentmon\`:** o `PresentMon-*.exe`, sem conferir a assinatura.
-- **`local\medicao\`:** o `reinicio\estado.json` e os outros arquivos de
-  estado dizem o que a volta grava no registro e no driver, sem uma lista do
-  que é permitido.
-- **`tarefa.xml`:** fica em `local\medicao\reinicio\` entre o kit gravar e o
-  Agendador ler. Trocado nesse instante, a tarefa criada é outra.
-
-Por isso, use `--sozinho` só num PC de desenvolvimento, sem programa em que
-você não confie, e não deixe a campanha parada no meio: `nvt-medir voltar` tira
-a tarefa.
-
-Sem `--sozinho`, nada reinicia sozinho: o `iniciar` grava o primeiro lado, e
-depois de cada reinício você roda o `continuar`.
-
-Se algo falhar ou a execução for interrompida, volte tudo ao original e
-confira:
-
-```powershell
-cargo run --release -p nvt-medir -- voltar   # candidato, regras e preparo, comparando com o retrato de antes
-cargo run --release -p nvt-medir -- estado
-```
-
-Numa campanha com reinício, o original só volta a valer no boot seguinte: rode
-o `voltar`, reinicie e rode o `voltar` de novo para conferir. Se o kit não
-rodar, importe o `voltar.reg` da pasta da campanha
-(`local/medicao/reinicio/<carimbo>/`; serve no modo de segurança) e reinicie.
 
 ## Chave de assinatura
 

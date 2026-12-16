@@ -46,6 +46,10 @@ pub enum Anticheat {
     Eac,
     Battleye,
     EacBattleye,
+    /// Easy Anti-Cheat mais Denuvo Anti-Cheat.
+    EacDenuvo,
+    /// EA Javelin.
+    Javelin,
     Ricochet,
     Blizzard,
     Netease,
@@ -54,29 +58,18 @@ pub enum Anticheat {
 
 enum_nomeado! {
     /// Código de orientação por jogo (texto em `textos.rs`, fora do núcleo).
+    /// Só entra código de dica que passou na régua de pesquisa
+    /// (`regras/README.md`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     pub enum Orientacao {
         ReflexOn => "reflex_on",
-        ReflexOnBoost => "reflex_on_boost",
-        ReduceBuffering => "reduce_buffering",
-        LimitadorDoJogo => "limitador_do_jogo",
-        SemLimiteComReflex => "sem_limite_com_reflex",
-        TelaCheia => "tela_cheia",
-        VsyncJogoOff => "vsync_jogo_off",
-        FpsMaxLaunchEa => "fps_max_launch_ea",
-        FpsMaxPadraoBaixo => "fps_max_padrao_baixo",
-        OneFrameThreadLagOff => "one_frame_thread_lag_off",
-        ResolucaoAdaptativaOff => "resolucao_adaptativa_off",
-        ModoPerformanceOpcional => "modo_performance_opcional",
-        #[serde(rename = "fps_limit_cpu_100")]
-        FpsLimitCpu100 => "fps_limit_cpu_100",
     }
 }
 
 impl Orientacao {
     /// Todos os códigos conhecidos.
-    pub const TODAS: [Self; 13] = Self::VARIANTES;
+    pub const TODAS: [Self; 1] = Self::VARIANTES;
 
     /// Código usado no TOML e no IPC.
     pub const fn codigo(self) -> &'static str {
@@ -471,5 +464,37 @@ evidencia = "teste"
         assert!(real.contains("cs2.exe"));
         assert!(real.contains("league of legends.exe"));
         assert!(!real.contains("vgc.exe"));
+    }
+
+    #[test]
+    fn dica_reflex_on_so_e_sempre_em_jogo_com_reflex() {
+        for j in base().jogos() {
+            let esperado: &[Orientacao] = if j.reflex {
+                &[Orientacao::ReflexOn]
+            } else {
+                &[]
+            };
+            assert_eq!(j.orientacoes, esperado, "{}", j.id);
+        }
+    }
+
+    #[test]
+    fn fatos_conferidos_nos_relatorios() {
+        let b = base();
+        let jogo = |id| b.jogo(id).unwrap_or_else(|| panic!("{id}"));
+        assert!(jogo("dota2").reflex);
+        assert!(!jogo("pubg").reflex);
+        for (id, anticheat, kernel) in [
+            ("apex", Anticheat::Javelin, true),
+            ("the-finals", Anticheat::EacDenuvo, true),
+            ("deadlock", Anticheat::Proprio, false),
+        ] {
+            let j = jogo(id);
+            assert_eq!(
+                (j.anticheat, j.anticheat_kernel),
+                (anticheat, kernel),
+                "{id}"
+            );
+        }
     }
 }

@@ -125,7 +125,11 @@ id = 0x107EFC5B
 descricao = "Antialiasing (MSAA) - Mode"
 valores = { aplicacao = 0, sobrescrever = 1, melhorar = 2 }
 
-# ── Indicadores (overlays de depuração) ──────────────────────────────────────
+# ── Indicadores ──────────────────────────────────────────────────────────────
+# Sem regra desde a 0.14.0: ficam no catálogo para o Desfazer devolver o
+# original. Só o de VRR é um texto na tela; o motivo da saída dele está em
+# direcao.md (decisão 15). Os de MFAA e triple buffering dizem ao Painel da
+# NVIDIA se ele mostra a opção normal ou acinzentada.
 
 [[setting]]
 nome = "indicador_vrr"
@@ -174,7 +178,8 @@ valores = { na = 0, a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, j = 0xA, k = 0xB, 
 #             permitida (`CHAVES_PERMITIDAS` no catálogo)
 #   item      opcional: item `nome=valor;` dentro de um REG_SZ (os outros itens ficam)
 #   por_jogo  vale por executável de jogo, em regras com escopo = "por_jogo"
-# Só ajustes que o AtlasOS não aplica e que valem sem reiniciar, fora o HAGS.
+# A régua decide (README.md): um ajuste que importa para jogo entra mesmo que
+# o AtlasOS também o aplique (direcao.md, decisão 11).
 
 [[sistema]]
 nome = "prioridade_cpu"
@@ -187,7 +192,7 @@ valores = { normal = 2, acima_do_normal = 6, alta = 3 }
 
 # Vale no próximo reinício, e o app não reinicia o PC. Só se grava com ele
 # desligado neste boot; já ligado, o registro fica como está. Sem `desligado`:
-# desligar piorou o DX11 (candidatos-sistema.md).
+# o app só liga o HAGS (regra `hags-ligado`, em base.toml).
 [[sistema]]
 nome = "hags"
 descricao = "Agendamento de GPU acelerado por hardware (HAGS) do Windows, pedido para o próximo reinício"

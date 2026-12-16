@@ -6,10 +6,66 @@ use nvt_drs::ProfileRef;
 
 use super::falso::DriverFalso;
 use super::*;
-use crate::nucleo::{Api, Versao};
+use crate::nucleo::{Api, BASE_TOML, SETTINGS_TOML, Versao};
 
+/// Regras por jogo que a 0.14.0 tirou (energia e DLSS). A base atual não tem
+/// regra por jogo, mas o motor continua suportando: os testes dos perfis de
+/// jogo usam estas.
+const POR_JOGO_REMOVIDAS: &str = r#"
+versao_schema = 1
+
+[[regra]]
+id = "energia-do-teste"
+descricao = "teste"
+status = "estavel"
+escopo = "por_jogo"
+impacto_visual = "nenhum"
+motivo = "m"
+evidencia = "e"
+[regra.quando]
+jogo_competitivo = true
+[regra.aplicar]
+energia = "desempenho_maximo"
+
+[[regra]]
+id = "dlss-do-teste"
+descricao = "teste"
+status = "estavel"
+escopo = "por_jogo"
+impacto_visual = "leve"
+motivo = "m"
+evidencia = "e"
+[regra.quando]
+jogo_dlss = true
+[regra.aplicar]
+dlss_override = "on"
+dlss_perfil_preset = "personalizado"
+dlss_preset = "e"
+"#;
+
+/// Ajustes do perfil global que a 0.14.0 tirou.
+const GLOBAIS_REMOVIDAS: &str = r#"
+versao_schema = 1
+
+[[regra]]
+id = "globais-do-teste"
+descricao = "teste"
+status = "estavel"
+escopo = "global"
+impacto_visual = "leve"
+motivo = "m"
+evidencia = "e"
+[regra.aplicar]
+filtragem_qualidade = "alto_desempenho"
+indicador_vrr = "off"
+indicador_mfaa = "off"
+indicador_triple_buffering = "off"
+"#;
+
+/// Regras embutidas mais as por jogo do teste.
 fn regras() -> ConjuntoRegras {
-    ConjuntoRegras::embutido().unwrap()
+    let arquivos = [("base.toml", BASE_TOML), ("jogo.toml", POR_JOGO_REMOVIDAS)];
+    ConjuntoRegras::from_toml(SETTINGS_TOML, &arquivos).unwrap()
 }
 
 fn base() -> BaseJogos {
@@ -20,7 +76,7 @@ fn id(nome: &str) -> u32 {
     regras().catalogo.get(nome).unwrap().id
 }
 
-/// Jogo com DLSS (casa a regra de preset E em Turing com Equilibrado).
+/// Jogo com DLSS (casa a regra de DLSS do teste).
 fn jogo_dlss() -> JogoEntrada {
     let mut j = JogoEntrada::new("WARDOGS", "wardogs.exe");
     j.api = Api::Dx12;
@@ -146,6 +202,60 @@ fn ajuste_que_sai_do_plano_volta_ao_original() {
     assert!(r.falhas.is_empty(), "{:?}", r.falhas);
     assert!(!d.proprias(&perfil).contains_key(&id("dlss_preset")));
     assert!(e.original(&perfil, id("dlss_preset")).is_none());
+}
+
+/// Quem vem da 0.13.0 tem gravados ajustes de regras que saíram. Eles voltam
+/// ao original no perfil global e nos perfis de jogo; para isso as settings
+/// continuam no catálogo.
+#[test]
+fn ajustes_de_regras_removidas_voltam_ao_original() {
+    let antigas = ConjuntoRegras::from_toml(
+        SETTINGS_TOML,
+        &[
+            ("base.toml", BASE_TOML),
+            ("jogo.toml", POR_JOGO_REMOVIDAS),
+            ("global.toml", GLOBAIS_REMOVIDAS),
+        ],
+    )
+    .unwrap();
+    let atuais = ConjuntoRegras::embutido().unwrap();
+    let mut d = DriverFalso::turing();
+    let energia = id("energia");
+    d.adicionar_perfil_predefinido("Counter-Strike 2", &["cs2.exe"], &[(energia, 0)]);
+    let cs2 = ProfileRef::Named("Counter-Strike 2".into());
+    let wardogs = ProfileRef::Named("WARDOGS".into());
+    // Um valor que a pessoa já tinha antes do app.
+    d.mudar_pelo_usuario(&ProfileRef::Base, id("indicador_mfaa"), 1);
+    let jogos = [JogoEntrada::new("Counter-Strike 2", "cs2.exe"), jogo_dlss()];
+    let mut e = Estado::default();
+    let diff = planejar(&d, &antigas, &base(), &e, &jogos).unwrap();
+    aplicar(&mut d, &antigas.catalogo, &mut e, &diff, |_| Ok(())).unwrap();
+    assert_eq!(d.valor(&cs2, energia), Some(1));
+    assert!(d.proprias(&wardogs).contains_key(&id("dlss_preset")));
+    assert_eq!(d.valor(&ProfileRef::Base, id("indicador_mfaa")), Some(0));
+
+    // Atualizou o app: nada muda nos jogos, só há o que devolver.
+    let diff = planejar(&d, &atuais, &base(), &e, &jogos).unwrap();
+    assert!(diff.mudancas.is_empty(), "{:?}", diff.mudancas);
+    assert!(!diff.vazio());
+    let r = aplicar(&mut d, &atuais.catalogo, &mut e, &diff, |_| Ok(())).unwrap();
+    assert!(r.falhas.is_empty(), "{:?}", r.falhas);
+
+    assert_eq!(d.valor(&ProfileRef::Base, id("indicador_mfaa")), Some(1));
+    for nome in [
+        "filtragem_qualidade",
+        "indicador_vrr",
+        "indicador_triple_buffering",
+    ] {
+        let global = d.proprias(&ProfileRef::Base);
+        assert!(!global.contains_key(&id(nome)), "{nome}");
+        assert!(e.original(&ProfileRef::Base, id(nome)).is_none(), "{nome}");
+    }
+    // Perfil da NVIDIA volta ao predefinido; o criado pelo app fica vazio.
+    assert_eq!(d.valor(&cs2, energia), Some(0));
+    assert!(d.proprias(&wardogs).is_empty());
+    assert!(e.originais.iter().all(|o| o.perfil == ProfileRef::Base));
+    assert!(planejar(&d, &atuais, &base(), &e, &jogos).unwrap().vazio());
 }
 
 #[test]

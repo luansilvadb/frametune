@@ -1,16 +1,23 @@
 # Ajustes do Windows
 
+> **Registro histórico.** O laboratório que gerava este documento foi removido
+> em 16/12/2026. A régua vigente está em [`README.md`](README.md#princípios) e
+> em [`direcao.md`](direcao.md).
+
 O FrameTune pode gravar ajustes do Windows como grava as settings do
 driver: cada um é uma entrada `[[sistema]]` em [`settings.toml`](settings.toml),
 numa lista permitida de chaves do registro, e só entra no app como regra
-`estavel` com ganho medido. O original vai para o estado antes da gravação, e
-o **Desfazer tudo** volta cada ajuste (e apaga as chaves que o app criou).
-HKLM a tarefa do logon grava; HKCU só a janela, na sessão do usuário.
+`estavel` pela [régua](README.md#princípios). O original vai para o estado
+antes da gravação, e o **Desfazer tudo** volta cada ajuste (e apaga as chaves
+que o app criou). HKLM a tarefa do logon grava; HKCU só a janela, na sessão do
+usuário.
 
-Ficam de fora:
+Ajustes que exigem reiniciar o PC ou o driver (timer resolution global, MPO)
+não foram medidos no simulador, fora os da seção [Com reinício](#com-reinício).
+Exigir reinício não os barra no app: decide a régua.
 
-- ajustes que exigem reiniciar o PC ou o driver (timer resolution global,
-  MPO), fora os da seção [Com reinício](#com-reinício);
+Fica de fora:
+
 - o que o AtlasOS já aplica por padrão: MMCSS (`SystemResponsiveness =
   10`), aceleração do mouse desligada, `Win32PrioritySeparation = 0x26` (o
   próprio padrão do Windows; os outros valores não) e, nas opções da
@@ -28,6 +35,8 @@ Medidos pelo `nvt-medir reinicio`, com o critério de
 [`candidatos-drs.md`](candidatos-drs.md#com-reinício). Só o `hags-1` foi
 medido ([resultado](#resultado-do-hags-1-12122026)), sem promoção. Dessa
 medição, lida ao contrário, saiu a regra `hags-ligado`, por decisão do dono.
+A campanha de `hvci-0`, `vbs-0` e `mitigacoes-cpu-0` foi cancelada em
+15/12/2026; o laboratório de reinício segue disponível.
 
 | Candidato | Ajuste |
 |---|---|
@@ -36,23 +45,25 @@ medição, lida ao contrário, saiu a regra `hags-ligado`, por decisão do dono.
 | `mitigacoes-cpu-0` | mitigações de Spectre v2 e Meltdown desligadas (`FeatureSettingsOverride` e `FeatureSettingsOverrideMask` = 3) |
 | `hags-1`, `hags-2` | HAGS desligado ou ligado (`HwSchMode` = 1 ou 2); mede-se o contrário do estado do PC |
 
-**Caminho para entrar (régua de 15/12/2026).** Ordem de medição desta
-rodada. Proteções do Windows só entram no app como opção desligada por padrão.
-Os três entram só por ganho medido e confirmado: cada candidato tem a
-descoberta (`reinicio iniciar <candidato> --sozinho`) e a confirmação em boots
-novos, que o kit marca sozinho quando o candidato melhora sem piora (o
-`reinicio confirmar <campanha> --sozinho` cobre a descoberta em que o original
-foi melhor).
+**Caminho para entrar (15/12/2026).** Substitui o caminho anterior, do mesmo
+dia: ganho medido e confirmado, como opção desligada por padrão. Aquele
+registro está na
+[retriagem](varredura-windows.md#retriagem-pela-régua-de-15122026), linhas 32,
+33 e 35.
 
-| Ordem | Candidato | Caminho | Fonte |
-|---|---|---|---|
-| 1 | `hvci-0` | ganho medido e confirmado (sem fonte oficial a favor: o artigo [M19] da Microsoft, que não abre mais, não conta, por decisão do dono) | [retriagem](varredura-windows.md#a-fonte-da-microsoft-sobre-integridade-de-memória-e-vmp), linha 33 |
-| 2 | `vbs-0` | ganho medido e confirmado (sem fonte oficial a favor) | [retriagem](varredura-windows.md#retriagem-pela-régua-de-15122026), linha 32 |
-| 3 | `mitigacoes-cpu-0` | ganho medido e confirmado (sem fonte oficial a favor) | [retriagem](varredura-windows.md#retriagem-pela-régua-de-15122026), linha 35 |
+| Candidato | Caminho | Por quê |
+|---|---|---|
+| `hvci-0` | fora de vez | o Riot Vanguard exige a HVCI, e o app segue o anticheat ([princípios](README.md#princípios)) |
+| `vbs-0` | fora de vez | o Riot Vanguard e o FACEIT exigem a VBS |
+| `mitigacoes-cpu-0` | não passa na régua de pesquisa ([15/12/2026](varredura-windows.md#retriagem-pela-régua-de-pesquisa-15122026), linha 35) | nenhuma medição em jogo no Windows 11 com CPU recente |
 
-Desligar proteção depende da trava de anticheat, e trava de UEFI impede a
-troca. Com a VBS desligada, o que usa o hipervisor (Hyper-V, WSL, Sandbox)
-precisa ser conferido: o `reinicio plano` lista o que está ligado no PC.
+Nenhum anticheat da tabela exige as mitigações: se um dia o `mitigacoes-cpu-0`
+passar, o app as desliga por padrão, como qualquer ajuste novo.
+
+No laboratório, desligar proteção depende da trava de anticheat dele, e trava
+de UEFI impede a troca. Com a VBS desligada, o que usa o hipervisor (Hyper-V,
+WSL, Sandbox) precisa ser conferido: o `reinicio plano` lista o que está ligado
+no PC.
 
 ### Resultado do `hags-1` (12/12/2026)
 
@@ -215,14 +226,24 @@ em [`varredura-windows.md`](varredura-windows.md).
 | Desfecho | Ajustes |
 |---|---|
 | já medido (fase D: `prioridade-alta-jogo`, `prioridade-acima-normal-jogo`) | 2 |
-| pendente (lote W1: `win32ps-16`, `win32ps-28`) | 2 |
-| reaberto (W1) para o `nvt-medir reinicio`: 3 a medir, 1 já medido (`hags-1`) | 4 |
-| não alcançado (W3) | 16 |
-| descartado (W0 21, W1 8, W2 8, W4 25, W6 1, W7 2) | 65 |
+| já medido com reinício (`hags-1`) | 1 |
+| barrada por piora medida na pesquisa de 15/12 (desligar o Modo de Jogo; plano de energia e estacionamento de núcleos) | 2 |
+| não passa na pesquisa de 15/12 (`mitigacoes-cpu-0`, `win32ps-16`, `win32ps-28`) | 3 |
+| fora de vez, por anticheat (`vbs-0`, `hvci-0`) | 2 |
+| não alcançado (W3) | 15 |
+| descartado (W0 21, W1 8, W2 8, W4 24, W6 1, W7 2) | 64 |
 | consultar | 0 |
+
+Em 15/12/2026 todas as linhas menos a 16 (HAGS), a 32 (VBS) e a 33 (HVCI)
+passaram pela
+[régua de pesquisa](varredura-windows.md#retriagem-pela-régua-de-pesquisa-15122026):
+nenhuma passa. Nas linhas que já estavam fora pelos filtros, a tabela acima
+guarda o desfecho do ciclo.
 
 A segunda passada achou o único ajuste novo alcançável:
 `Win32PrioritySeparation` com valores diferentes do padrão 0x26 (0x16 e
 0x28), que a primeira tinha descartado como "o AtlasOS já aplica" (o Atlas
 grava só o padrão). A varredura converge quando o lote W1 estiver decidido e
-uma passada nova não achar ajuste alcançável.
+uma passada nova não achar ajuste alcançável. O lote W1 foi decidido pela
+pesquisa (não passa) e não precisa ser medido. A passada nova falta: a
+pesquisa não procurou ajustes novos.
