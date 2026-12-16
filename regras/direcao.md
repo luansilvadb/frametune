@@ -136,6 +136,14 @@ estão, no detalhe, em [`README.md`](README.md#princípios).
 
     A próxima versão ainda não está definida.
 
+    Atualizado em 16/12/2026 (decisão 23): a 0.17.0 é o driver profundo.
+
+    | Versão | O que traz |
+    |---|---|
+    | 0.15.0 | Windows pela régua nova e app sem NVIDIA (feita) |
+    | 0.16.0 | Checagem de pré-voo da BIOS (feita) |
+    | 0.17.0 | Driver NVIDIA profundo pela régua nova |
+
 ## Versão 0.15.0
 
 A retriagem está em
@@ -183,3 +191,51 @@ fabricante. Elas não têm item próprio: estão registradas nas decisões 2, 6 
 Um mito que a pesquisa barrou: o Windows atual ignora `SecondLevelDataCache` e
 `ThirdLevelDataCache`
 ([detalhe](candidatos-ambiente.md#l2-e-l3-pelo-registro-mito)).
+
+## Versão 0.17.0
+
+A retriagem está em
+[`varredura-inspector.md`](varredura-inspector.md#retriagem-pela-régua-nova-16122026).
+O resultado em uma frase: nenhuma setting nova passa; o valor está em corrigir o
+que guias e otimizadores estragam.
+
+23. **O eixo é o driver NVIDIA "profundo" pela régua nova** (16/12/2026). A
+    pesquisa cobre o que guias e otimizadores costumam mexer, mais os
+    candidatos já pesquisados. Não cobre o catálogo inteiro de 744 settings.
+24. **Alcance das correções do driver** (16/12/2026). Valem no perfil global e
+    nos perfis dos jogos instalados. Só no valor que alguém gravou, nunca no de
+    fábrica da NVIDIA. Devolvem o valor de fábrica, e o Desfazer volta o que
+    estava. É a decisão 20 aplicada ao driver. Cada correção diz em quais
+    perfis vale.
+25. **Resultado da rodada** (16/12/2026). Nenhuma setting nova entra. Entram
+    estas [correções](varredura-inspector.md#correções-aprovadas-pelo-dono):
+
+    - rBAR diferente do de fábrica. No driver 621.40, a NVIDIA o liga em 58
+      perfis e o desliga de propósito em 16;
+    - shader cache desligado num perfil de jogo;
+    - shader cache minúsculo;
+    - antialiasing forçado num perfil de jogo;
+    - supersampling de transparência forçado;
+    - FXAA forçado no perfil global;
+    - SILK Smoothness em High ou Ultra;
+    - P-State 0 forçado;
+    - GPU integrada forçada em notebook, só nos perfis de jogo. No global,
+      forçar a integrada pode ser escolha de bateria.
+
+    O PhysX de 32 bits desligado nas RTX 50 fica **fora: ID sem documentação
+    oficial**. Ele e a GPU integrada dependiam do cabeçalho da NVAPI. No R620,
+    os IDs do Optimus estão. O do PhysX (`0x5067ECC4`) não está, só no XML do
+    Profile Inspector
+    ([detalhe](varredura-inspector.md#correções-aprovadas-pelo-dono)).
+
+    **rBAR nos dois sentidos** (escolha do dono, 16/12/2026). A correção também
+    religa o rBAR que alguém desligou onde a NVIDIA o liga. A NVIDIA só o liga
+    onde validou o ganho
+    ([detalhe](varredura-inspector.md#correções-aprovadas-pelo-dono)).
+
+    E mais duas escolhas:
+
+    - "Prefer maximum performance" no perfil global é **neutro**: o app não
+      corrige.
+    - O Smooth Motion é escolha de imagem e fica com o jogador, como o modelo
+      de DLSS (decisão 5).

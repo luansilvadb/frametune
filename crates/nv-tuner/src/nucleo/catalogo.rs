@@ -65,6 +65,15 @@ pub enum Raiz {
 /// Marcador do executável do jogo na chave de um ajuste por jogo.
 pub const MARCADOR_EXE: &str = "{exe}";
 
+/// Classe de vídeo do Windows: cada adaptador tem a sua subchave (`0000`,
+/// `0001`…), que muda de máquina para máquina.
+pub const CHAVE_CLASSE_VIDEO: &str =
+    r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+
+/// Marcador, na chave, da subchave de um adaptador NVIDIA em
+/// [`CHAVE_CLASSE_VIDEO`]: o ajuste vale em cada um deles.
+pub const MARCADOR_GPU_NVIDIA: &str = "{gpu_nvidia}";
+
 /// Chave do HAGS. Guarda outros valores do sistema de vídeo (VRR, por
 /// exemplo): além de [`VALOR_HAGS`], só os do TDR são permitidos.
 pub const CHAVE_HAGS: &str = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
@@ -134,6 +143,12 @@ pub const CHAVES_PERMITIDAS: &[(Raiz, &str, &str)] = &[
         r"Control Panel\Desktop",
         "ForegroundLockTimeout",
     ),
+    // P-States dinâmicos, no adaptador NVIDIA.
+    (
+        Raiz::Hklm,
+        r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\{gpu_nvidia}",
+        "DisableDynamicPstate",
+    ),
 ];
 
 /// Valor atual que faz mal (`ruim` no catálogo).
@@ -168,7 +183,8 @@ pub struct Correcao {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefRegistro {
     pub raiz: Raiz,
-    /// Chave; com [`MARCADOR_EXE`] nos ajustes por jogo.
+    /// Chave; com [`MARCADOR_EXE`] nos ajustes por jogo, e
+    /// [`MARCADOR_GPU_NVIDIA`] nos do adaptador de vídeo.
     pub chave: String,
     /// Nome do valor.
     pub valor: String,

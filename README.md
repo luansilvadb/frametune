@@ -33,6 +33,18 @@ Só depois de reiniciar o PC:
 - Filas do mouse e do teclado reduzidas.
 - Opções de depuração: preempção da GPU, DPC, TDR (a recuperação quando a placa de vídeo trava), HPET forçado e dynamic tick desligado.
 
+## Correções no driver NVIDIA
+
+Guias e programas também costumam deixar opções ruins no driver NVIDIA. O FrameTune corrige no perfil global e nos perfis dos jogos, só quando estão assim, e devolve o valor de fábrica da NVIDIA. O Desfazer tudo volta cada uma.
+
+- Resizable BAR fora do que a NVIDIA definiu para o jogo.
+- Shader cache desligado num jogo, ou com limite muito pequeno.
+- Antialiasing forçado num jogo, ou supersampling de transparência forçado.
+- FXAA forçado em tudo.
+- Suavização SILK alta.
+- GPU integrada forçada num jogo, no notebook.
+- P-State 0 forçado, que prende a placa no desempenho máximo. Este vale depois de reiniciar o PC.
+
 ## Checagem de pré-voo
 
 Muita memória só chega à velocidade vendida com o XMP ou o EXPO ligado na BIOS. Com a opção desligada, ela roda mais devagar.

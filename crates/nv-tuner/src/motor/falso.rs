@@ -238,16 +238,29 @@ impl DriverFalso {
 
     /// Simula uma mudança manual (painel da NVIDIA, NPI, outro app).
     pub fn mudar_pelo_usuario(&self, perfil: &ProfileRef, id: u32, valor: u32) {
+        self.mudar_pelo_usuario_valor(perfil, id, SettingValue::Dword(valor));
+    }
+
+    /// [`DriverFalso::mudar_pelo_usuario`] com um valor de outro tipo (QWORD).
+    pub fn mudar_pelo_usuario_valor(&self, perfil: &ProfileRef, id: u32, valor: SettingValue) {
         let mut i = self.0.borrow_mut();
         let p = i.perfil_mut(perfil).expect("perfil inexistente no falso");
         let predefinido = p.settings.get(&id).and_then(|v| v.predefinido.clone());
-        p.settings.insert(
-            id,
-            ValorFalso {
-                valor: SettingValue::Dword(valor),
-                predefinido,
-            },
-        );
+        p.settings.insert(id, ValorFalso { valor, predefinido });
+    }
+
+    /// Valor gravado no próprio perfil, de qualquer tipo, sem herança.
+    pub fn valor_proprio(&self, perfil: &ProfileRef, id: u32) -> Option<SettingValue> {
+        self.0
+            .borrow()
+            .perfil(perfil)
+            .ok()
+            .and_then(|p| p.settings.get(&id).map(|v| v.valor.clone()))
+    }
+
+    /// Ler ou gravar settings deste perfil passa a falhar.
+    pub fn falhar_leitura_de(&self, perfil: &str) {
+        self.0.borrow_mut().perfil_com_erro = Some(perfil.to_owned());
     }
 
     /// Settings gravadas no próprio perfil (id → valor DWORD), sem herança.

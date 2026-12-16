@@ -13,6 +13,21 @@
 #
 # Settings de regras que saíram continuam no catálogo (`settings.toml`): sem
 # elas, o app não devolve o original a quem já as tinha gravadas.
+#
+# `[[regra]]` grava um valor. `[[correcao]]` só age num valor do driver que
+# alguém gravou no perfil e que faz mal: no perfil global e nos perfis que os
+# jogos instalados já têm (o app não cria perfil para corrigir). Valor de fábrica
+# da NVIDIA, neutro ou ausente fica como está, e o Desfazer grava de volta o que
+# estava. Uma regra e uma correção não mandam na mesma setting no mesmo tipo de
+# perfil: a carga recusa. Campos da correção:
+#   perfis   ["global"], ["jogos"] ou os dois
+#   setting  nome no catálogo do valor que decide
+#   ruim     { igual = [..] }, { menor_que = n }, { diferente_de = n } ou
+#            { diferente_da_fabrica = padrão do driver sem predefinido }
+#   mascara  opcional: os bits do valor que `ruim` olha
+#   gravar   opcional: nome do valor a gravar; sem ele, remove o gravado
+#   junto    opcional: settings do mesmo conjunto; o gravado nelas, no mesmo
+#            perfil, sai junto
 
 versao_schema = 1
 
@@ -118,6 +133,161 @@ evidencia = """\
 vsync = "force_off"
 gsync_global = "off"
 gsync_app_state = "forcar_off"
+
+# ── Correções do driver ──────────────────────────────────────────────────────
+# Só com placa NVIDIA. Valem ao reabrir o jogo; nenhuma pede reinício.
+
+[[correcao]]
+id = "rbar-de-fabrica"
+descricao = "Resizable BAR de volta ao que a NVIDIA definiu para cada jogo"
+perfis = ["global", "jogos"]
+setting = "rbar"
+ruim = { diferente_da_fabrica = 0 }
+junto = ["rbar_opcoes", "rbar_limite"]
+motivo = "A NVIDIA liga o Resizable BAR jogo a jogo, onde ganha, e o desliga de propósito em outros. O app só age num valor gravado diferente do de fábrica daquele perfil (o predefinido da NVIDIA ou, sem ele, desligado): remove, junto com as opções e o limite de tamanho gravados no mesmo perfil."
+evidencia = """\
+    NVIDIA (2021): há jogos que perdem desempenho, por isso ela liga por perfil, só onde o efeito é positivo \
+    (https://www.nvidia.com/en-us/geforce/news/geforce-rtx-30-series-resizable-bar-support/). \
+    DRS do driver 621.40 lido por NVAPI, sem gravar: 58 perfis predefinidos com ele ligado e 16 com ele desligado. \
+    Forçado, piora medida: Wccftech (19/12/2025; RTX 4090, Windows 11 25H2, 0,1% low), Spider-Man 2 de 117,7 para 103,9 \
+    e Assassin's Creed Shadows de 122,9 para 114,9 \
+    (https://wccftech.com/how-to-enable-resizable-bar-for-better-gaming-performance-on-nvidia-gpus/); \
+    YSTech (20/06/2024; RTX 3070), GTA V com -6,4% de FPS médio e -13% de 1% low \
+    (https://ystech.org/you-need-to-turn-resizable-bar-on); Digital Trends (30/11/2023; RTX 4060 Ti), queda grande no \
+    The Last of Us Part I (https://digitaltrends.com/?p=3479927). Desligado onde a NVIDIA liga, perde-se o ganho: \
+    TechPowerUp mediu de 2% a 4% em média nos jogos suportados e cerca de 20% no Gears 5 \
+    (https://www.techpowerup.com/review/nvidia-pci-express-resizable-bar-performance-test/27.html). \
+    Limites: em jogo sem predefinido, forçar às vezes ajuda (Dying Light: The Beast, no Wccftech); quem desligou num \
+    jogo da lista para contornar um defeito o terá religado; desfaz a escolha feita no NVIDIA App, e não foi conferido \
+    se o App grava este ID. Options e Size Limit não têm medição própria e só saem junto."""
+
+[[correcao]]
+id = "shader-cache-ligado-nos-jogos"
+descricao = "Shader cache religado no perfil do jogo"
+perfis = ["jogos"]
+setting = "shader_cache"
+ruim = { igual = [0] }
+motivo = "O perfil do jogo vence o global: com o cache desligado ali, o jogo recompila os shaders e engasga, mesmo com o global ligado. O app só age com 0 gravado no perfil de um jogo: remove."
+evidencia = """\
+    Padrão do driver: ligado, PS_SHADERDISKCACHE_DEFAULT \
+    (https://raw.githubusercontent.com/NVIDIA/nvapi/main/NvApiDriverSettings.h). \
+    A ajuda da NVIDIA aponta a compilação de shaders durante o jogo como causa comum de engasgo \
+    (https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/nv3d/Manage_3D_Settings_(reference).htm). \
+    TechonRamen (10/12/2026): na primeira rodada sem cache, cerca de 5% menos FPS médio e 1% low cerca de 12% menor \
+    (https://techonramen.com/best-nvidia-app-settings/)."""
+
+[[correcao]]
+id = "shader-cache-sem-limite-pequeno"
+descricao = "Tamanho do shader cache de volta ao padrão quando limitado a 1 GB ou menos"
+perfis = ["global", "jogos"]
+setting = "shader_cache_tamanho"
+ruim = { menor_que = 0x401 }
+motivo = "Um limite pequeno faz o driver apagar shaders que o jogo ainda usa, e ele engasga. O app só age com um tamanho gravado de 0 a 1 GB: remove, e volta o padrão (16 GB). De 4 GB para cima fica como está. Pode ocupar disco de quem limitou o cache por falta de espaço."
+evidencia = """\
+    Ajuda da NVIDIA: um limite pequeno demais pode fazer o driver remover shaders ainda em uso e causar engasgos \
+    (https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/nv3d/Manage_3D_Settings_(reference).htm). \
+    Padrão: 16 GB, PS_SHADERDISKCACHE_MAX_SIZE_DEFAULT \
+    (https://raw.githubusercontent.com/NVIDIA/nvapi/main/NvApiDriverSettings.h). \
+    O corte em 1 GB é julgamento do projeto: a NVIDIA não dá um número."""
+
+[[correcao]]
+id = "aa-pela-aplicacao-nos-jogos"
+descricao = "Antialiasing forçado no perfil do jogo de volta ao controle da aplicação"
+perfis = ["jogos"]
+setting = "aa_modo"
+mascara = 3
+ruim = { igual = [1, 2] }
+junto = ["aa_amostras"]
+motivo = "Forçar (Override) ou reforçar (Enhance) o MSAA no driver custa FPS quando age, e em muito jogo atual não faz nada. O global já volta à aplicação pela regra de filtragem; o app só age com um desses modos gravado no perfil de um jogo: remove o modo e o número de amostras."
+evidencia = """\
+    bit-tech (15/03/2013; GTX 680, Crysis 3): o MSAA 8x do jogo levou o FPS mínimo de 45 para 26 \
+    (https://bit-tech.net/reviews/tech/crysis-3-performance-analysis/4/). \
+    A ajuda da NVIDIA avisa que valores maiores dão imagem mais suave com possível perda de desempenho \
+    (https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/nv3d/Manage_3D_Settings_(reference).htm). \
+    A NVIDIA trata essas opções como legado \
+    (https://www.nvidia.com/en-us/geforce/news/nvidia-app-global-dlss-overrides-rtx-40-series-smooth-motion/). \
+    Modos pela máscara AA_MODE_SELECTOR_MASK \
+    (https://raw.githubusercontent.com/NVIDIA/nvapi/main/NvApiDriverSettings.h). \
+    A medição é antiga e é do MSAA do jogo, não do forçado no driver."""
+
+[[correcao]]
+id = "transparencia-sem-supersampling"
+descricao = "Supersampling de transparência desligado"
+perfis = ["global", "jogos"]
+setting = "aa_transparencia_ss"
+mascara = 0x7F
+ruim = { diferente_de = 0 }
+motivo = "O supersampling de transparência sombreia cada amostra e pesa em jogo com MSAA; o padrão é desligado. O app só age com um modo de supersampling gravado: remove. O bit 0x100, com que a NVIDIA o proíbe em alguns jogos, sozinho fica."
+evidencia = """\
+    GameCritics (03/06/2007; 8800 GTX, Oblivion com 4x AA): 43 FPS, perda maior que a de 16x AA \
+    (https://gamecritics.com/mike-doolittle/demystifying-anti-aliasing-on-nvidia-8-series-video-cards/). \
+    O NVIDIA App descreve o multisampling como o de desempenho superior e o supersampling como o de qualidade superior \
+    (texto do App 11.0.9, sem link público); a NVIDIA trata essas opções como legado \
+    (https://www.nvidia.com/en-us/geforce/news/nvidia-app-global-dlss-overrides-rtx-40-series-smooth-motion/). \
+    Padrão 0 e máscaras de amostras e de modo: \
+    https://raw.githubusercontent.com/NVIDIA/nvapi/main/NvApiDriverSettings.h. \
+    Prova antiga; o custo vem da própria técnica."""
+
+[[correcao]]
+id = "fxaa-desligado-no-global"
+descricao = "FXAA forçado no perfil global desligado"
+perfis = ["global"]
+setting = "fxaa"
+ruim = { igual = [1] }
+motivo = "No perfil global, o FXAA passa sobre tudo o que a GPU desenha, inclusive vídeo e área de trabalho, e borra texto. O padrão é desligado. O app só age com ele gravado ligado no global; num jogo, é escolha visual e fica."
+evidencia = """\
+    O NVIDIA App avisa que ligar no global pode afetar todo programa na GPU, inclusive vídeo e área de trabalho \
+    (texto do App 11.0.9, sem link público). \
+    Custo pequeno: a própria NVIDIA cita 0,88 ms por quadro numa GTX 460 em 1080p \
+    (https://docs.nvidia.com/gameworks/content/gameworkslibrary/graphicssamples/d3d_samples/fxaa311sample.htm). \
+    Padrão desligado, FXAA_ENABLE_DEFAULT \
+    (https://raw.githubusercontent.com/NVIDIA/nvapi/main/NvApiDriverSettings.h)."""
+
+[[correcao]]
+id = "silk-suavizacao-alta-desligada"
+descricao = "SILK Smoothness High ou Ultra de volta ao padrão (Low)"
+perfis = ["global", "jogos"]
+setting = "silk_suavizacao"
+ruim = { igual = [2, 3] }
+motivo = "A NVIDIA avisa que High pode criar atraso de entrada perceptível, e Ultra, atraso inaceitável em alguns jogos. O app só age com um dos dois gravado: remove. Off e Medium ficam."
+evidencia = """\
+    Ajuda da NVIDIA: High "may result in observable input lag"; Ultra "may result in unacceptable lag in some games" \
+    (https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/nv3d/Manage_3D_Settings_(reference).htm). \
+    Valores (Low = 0, padrão; High = 2; Ultra = 3) do NVIDIA Profile Inspector \
+    (https://github.com/Orbmu2k/nvidiaProfileInspector). \
+    Limites: a página é de 2023, não há medição do atraso e não foi confirmado que o driver atual ainda aplique o SILK; \
+    se não aplicar, remover não muda nada."""
+
+[[correcao]]
+id = "gpu-dedicada-nos-jogos"
+descricao = "GPU integrada gravada no perfil do jogo de volta à escolha da NVIDIA"
+perfis = ["jogos"]
+setting = "optimus_modo"
+ruim = { igual = [0] }
+junto = ["optimus_flags", "optimus_opcoes"]
+motivo = "Num notebook com Optimus, a integrada gravada no perfil faz o jogo rodar na GPU de economia. O app só age com a integrada gravada no perfil de um jogo: remove, com as duas settings do mesmo conjunto. A preferência de GPU do Windows, se houver, vence o driver."
+evidencia = """\
+    Ajuda da NVIDIA: a integrada é para a bateria durar mais, e a dedicada, para o máximo desempenho \
+    (https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/nv3d/Setting_the_Preferred_Graphics_Processor.htm). \
+    SHIM_RENDERING_MODE_ID (0x10F9DC81), com SHIM_RENDERING_MODE_INTEGRATED = 0 \
+    (https://raw.githubusercontent.com/NVIDIA/nvapi/main/NvApiDriverSettings.h). \
+    Limite: não foi conferido num notebook o que o Painel e o App gravam; valor com outros bits fica como está."""
+
+# A outra setting que diz "integrada": o Painel pode gravar só ela.
+[[correcao]]
+id = "gpu-dedicada-nos-jogos-flags"
+descricao = "Marca de GPU integrada do Optimus removida do perfil do jogo"
+perfis = ["jogos"]
+setting = "optimus_flags"
+ruim = { igual = [0] }
+junto = ["optimus_opcoes"]
+motivo = "A mesma escolha da GPU integrada, na outra setting do Optimus. O app só age com a integrada gravada no perfil de um jogo: remove, com as opções gravadas junto."
+evidencia = """\
+    Ajuda da NVIDIA: a integrada é para a bateria durar mais, e a dedicada, para o máximo desempenho \
+    (https://www.nvidia.com/content/Control-Panel-Help/vLatest/en-us/mergedProjects/nv3d/Setting_the_Preferred_Graphics_Processor.htm). \
+    SHIM_MCCOMPAT_ID (0x10F9DC80), com SHIM_MCCOMPAT_INTEGRATED = 0 \
+    (https://raw.githubusercontent.com/NVIDIA/nvapi/main/NvApiDriverSettings.h). \
+    Limite: não foi conferido num notebook o que o Painel e o App gravam; valor com outros bits fica como está."""
 
 # ── Windows ──────────────────────────────────────────────────────────────────
 # No HAGS a condição é o suporte, não o estado: com ele já ligado, o app não
@@ -315,6 +485,27 @@ evidencia = """\
 [regra.aplicar]
 fila_do_mouse = "padrao"
 fila_do_teclado = "padrao"
+
+[[regra]]
+id = "pstate-dinamico-padrao"
+descricao = "Estados de energia (P-States) da GPU NVIDIA de volta a dinâmicos"
+status = "estavel"
+escopo = "global"
+impacto_visual = "nenhum"
+prioridade = 50
+motivo = "DisableDynamicPstate em 1 prende a placa no estado de desempenho máximo (P0) o tempo todo: mais calor e consumo, sem ganho medido em jogo. O app só age com o valor em 1 no adaptador NVIDIA: apaga, e volta o padrão. Vale depois de reiniciar."
+evidencia = """\
+    PC-Tuning: menos atraso ao sair da economia, ao custo de temperatura e consumo maiores em repouso \
+    (https://github.com/valleyofdoom/PC-Tuning/blob/main/docs/configure-nvidia.md). \
+    AtlasOS: força o P0 o tempo todo; não recomendado para PC ocioso por muito tempo, refrigeração ruim ou notebook \
+    (https://raw.githubusercontent.com/Atlas-OS/docs/7f5ba1bdde2baebf79eaf6c361c8c97d4e0795b7/docs/post-install/drivers/nvidia.md). \
+    djdallmann: o valor mantém a placa em P0 \
+    (https://djdallmann.github.io/GamingPCSetup/CONTENT/RESEARCH/WINDRIVERS/). \
+    Limites: guias técnicos, não a NVIDIA; nenhuma medição externa em jogo nem em watts; não há fonte de 2026 \
+    confirmando que o driver atual ainda leia o valor (se não ler, apagar não muda nada)."""
+
+[regra.aplicar]
+pstate_dinamico = "padrao"
 
 [[regra]]
 id = "cpu-ociosa-padrao"

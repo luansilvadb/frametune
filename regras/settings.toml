@@ -10,7 +10,8 @@
 #
 # Campos: nome (snake_case), id, descricao, valores (nome = valor),
 # faixa opcional { min, max } para números livres e governada_por opcional
-# (preferências do usuário que mandam nesta setting).
+# (preferências do usuário que mandam nesta setting). Uma setting só de
+# correção também entra aqui: sem ela, o Desfazer não devolveria o original.
 versao_schema = 1
 
 # ── Sincronismo ──────────────────────────────────────────────────────────────
@@ -93,6 +94,12 @@ id = 0x00198FFF
 descricao = "Shader Cache - Enabled"
 valores = { off = 0, on = 1 }
 
+[[setting]]
+nome = "shader_cache_tamanho"
+id = 0x00AC8497
+descricao = "Shader Cache - Cache Size (PS_SHADERDISKCACHE_MAX_SIZE); unidade: MB; fábrica 16 GB"
+valores = { off = 0, mb_128 = 0x80, mb_256 = 0x100, mb_512 = 0x200, gb_1 = 0x400, gb_4 = 0x1000, gb_5 = 0x1400, gb_8 = 0x2000, gb_10 = 0x2800, gb_16 = 0x4000, gb_100 = 0x19000, ilimitado = 0xFFFFFFFF }
+
 # ── Filtragem e antialiasing ─────────────────────────────────────────────────
 
 [[setting]]
@@ -104,13 +111,13 @@ valores = { aplicacao = 0, usuario = 1 }
 [[setting]]
 nome = "af_otimizacao"
 id = 0x0084CD70
-descricao = "Anisotropic Filter - Optimization (só atua quando o driver controla o AF)"
+descricao = "Anisotropic Filter - Optimization (segundo a NVIDIA, só afeta DirectX)"
 valores = { off = 0, on = 1 }
 
 [[setting]]
 nome = "af_otimizacao_amostras"
 id = 0x00E73211
-descricao = "Anisotropic Filter - Sample Optimization (só atua quando o driver controla o AF)"
+descricao = "Anisotropic Filter - Sample Optimization (segundo a NVIDIA, só afeta DirectX)"
 valores = { off = 0, on = 1 }
 
 [[setting]]
@@ -124,6 +131,72 @@ nome = "aa_modo"
 id = 0x107EFC5B
 descricao = "Antialiasing (MSAA) - Mode"
 valores = { aplicacao = 0, sobrescrever = 1, melhorar = 2 }
+
+[[setting]]
+nome = "aa_amostras"
+id = 0x10D773D2
+descricao = "Antialiasing (MSAA) - Setting (AA_MODE_METHOD); só vale com o modo sobrescrever ou melhorar"
+valores = { aplicacao = 0, ms_2x = 0xE, ms_4x = 0x10, ms_8x = 0x25 }
+
+[[setting]]
+nome = "aa_transparencia_ss"
+id = 0x10D48A85
+descricao = "Antialiasing - Transparency Supersampling (AA_MODE_REPLAY); 0x100 = bit da NVIDIA que o proíbe"
+valores = { off = 0, ss = 0x23, ss_2x = 0x14, ss_4x = 0x24, ss_8x = 0x34, esparso_2x = 0x18, esparso_4x = 0x28, esparso_8x = 0x38 }
+
+[[setting]]
+nome = "fxaa"
+id = 0x1074C972
+descricao = "Antialiasing - FXAA Enabled"
+valores = { off = 0, on = 1 }
+
+# ── Só para as correções ─────────────────────────────────────────────────────
+# Nenhuma regra grava estas: as `[[correcao]]` de base.toml removem o que alguém
+# gravou nelas, e o Desfazer devolve.
+
+[[setting]]
+nome = "silk_suavizacao"
+id = 0x00987251
+descricao = "Silk Smoothness Strength (oculta da NVAPI pública); fábrica: baixa"
+valores = { baixa = 0, media = 1, alta = 2, ultra = 3, off = 4 }
+
+[[setting]]
+nome = "rbar"
+id = 0x000F00BA
+descricao = "rBAR - Enable (oculta da NVAPI pública); a NVIDIA liga ou desliga por perfil de jogo"
+valores = { off = 0, on = 1 }
+
+[[setting]]
+nome = "rbar_opcoes"
+id = 0x000F00BB
+descricao = "rBAR - Options (oculta da NVAPI pública)"
+valores = { off = 0, on = 1 }
+
+# Gravada como QWORD pelo driver e pelo Profile Inspector; o app não grava
+# nenhum destes, só remove e devolve o original como estava.
+[[setting]]
+nome = "rbar_limite"
+id = 0x000F00FF
+descricao = "rBAR - Size Limit (oculta da NVAPI pública); em bytes"
+valores = { mb_200 = 0x0C800000, mb_300 = 0x12C00000, gb_1 = 0x40000000, gb_1_5 = 0x60000000 }
+
+[[setting]]
+nome = "optimus_flags"
+id = 0x10F9DC80
+descricao = "Optimus flags for enabled applications (SHIM_MCCOMPAT)"
+valores = { integrada = 0, dedicada = 1, escolha_do_usuario = 2, automatico = 0x10 }
+
+[[setting]]
+nome = "optimus_modo"
+id = 0x10F9DC81
+descricao = "Enable application for Optimus (SHIM_RENDERING_MODE)"
+valores = { integrada = 0, dedicada = 1, escolha_do_usuario = 2, automatico = 0x10 }
+
+[[setting]]
+nome = "optimus_opcoes"
+id = 0x10F9DC84
+descricao = "Shim Rendering Mode Options per application for Optimus (SHIM_RENDERING_OPTIONS)"
+valores = { padrao = 0 }
 
 # ── Indicadores ──────────────────────────────────────────────────────────────
 # Sem regra desde a 0.14.0: ficam no catálogo para o Desfazer devolver o
@@ -313,6 +386,18 @@ chave = 'SYSTEM\CurrentControlSet\Services\kbdclass\Parameters'
 valor = "KeyboardDataQueueSize"
 valores = { padrao = 100 }
 ruim = { menor_que = 100 }
+
+# `{gpu_nvidia}` na chave: a subchave de cada adaptador NVIDIA na classe de
+# vídeo (`0000`, `0001`…). Sem placa NVIDIA, não há nenhuma.
+[[sistema]]
+nome = "pstate_dinamico"
+descricao = "P-States dinâmicos da GPU NVIDIA (DisableDynamicPstate no adaptador); ruim: 1 (placa presa em P0)"
+raiz = "hklm"
+chave = 'SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\{gpu_nvidia}'
+valor = "DisableDynamicPstate"
+valores = { padrao = 0 }
+ruim = { igual = [1] }
+apagar = true
 
 # ── Ajustes do Windows fora do formato de um valor do registro ───────────────
 # `[[ambiente]]`: energia, boot (BCD) e arquivo de paginação, com o mesmo

@@ -4,6 +4,10 @@
 //! Alguns só corrigem um valor que faz mal (`ruim` no catálogo): ausente ou
 //! bom, o app não mexe; a correção grava o valor da regra ou apaga o valor.
 //!
+//! Os do adaptador de vídeo valem em cada subchave NVIDIA da classe de vídeo
+//! ([`adaptadores_nvidia`]). O app nunca cria uma: se ela sumiu ou hoje é de
+//! outra placa, não há o que devolver.
+//!
 //! Mesmo contrato do driver e da tela: o valor original vai para o
 //! [`Estado`] antes de qualquer gravação, a gravação é conferida relendo, um
 //! ajuste que saiu do plano volta ao original, e o **Desfazer tudo** volta
@@ -18,7 +22,9 @@ use serde::{Deserialize, Serialize};
 
 use super::estado::Estado;
 use super::{Jogo, Resultado};
-use crate::nucleo::catalogo::{CHAVE_HAGS, Correcao, MARCADOR_EXE, Raiz, VALOR_HAGS};
+use crate::nucleo::catalogo::{
+    CHAVE_CLASSE_VIDEO, CHAVE_HAGS, Correcao, MARCADOR_EXE, MARCADOR_GPU_NVIDIA, Raiz, VALOR_HAGS,
+};
 use crate::nucleo::{Catalogo, EstadoHags, Plan};
 
 /// Onde fica um ajuste no registro.
@@ -48,6 +54,15 @@ impl Local {
         self.raiz == Raiz::Hklm
             && self.chave.eq_ignore_ascii_case(CHAVE_HAGS)
             && self.valor.eq_ignore_ascii_case(VALOR_HAGS)
+    }
+
+    /// Fica na subchave de um adaptador de vídeo.
+    fn eh_adaptador(&self) -> bool {
+        self.raiz == Raiz::Hklm
+            && self
+                .chave
+                .get(..CHAVE_CLASSE_VIDEO.len())
+                .is_some_and(|c| c.eq_ignore_ascii_case(CHAVE_CLASSE_VIDEO))
     }
 
     pub fn descricao(&self) -> String {
@@ -130,6 +145,8 @@ pub trait Sistema {
         valor: &str,
         dado: &[u16],
     ) -> Result<(), String>;
+    /// Nomes das subchaves; chave que não existe não tem nenhuma.
+    fn subchaves(&self, raiz: Raiz, chave: &str) -> Result<Vec<String>, String>;
     /// Apaga o valor; não existir não é erro.
     fn apagar_valor(&mut self, raiz: Raiz, chave: &str, valor: &str) -> Result<(), String>;
     fn chave_existe(&self, raiz: Raiz, chave: &str) -> bool;
@@ -137,6 +154,34 @@ pub trait Sistema {
     fn apagar_chave_vazia(&mut self, raiz: Raiz, chave: &str) -> Result<(), String>;
     /// O HKCU é o do usuário da sessão? (Falso na tarefa do logon.)
     fn hkcu_do_usuario(&self) -> bool;
+}
+
+/// A subchave é de um adaptador NVIDIA: o ID do dispositivo tem o fornecedor
+/// PCI 10DE, ou o driver dele é da NVIDIA.
+fn adaptador_nvidia<S: Sistema>(s: &S, chave: &str) -> Result<bool, String> {
+    let dispositivo = s.ler_texto(Raiz::Hklm, chave, "MatchingDeviceId")?;
+    if dispositivo.is_some_and(|d| d.to_ascii_lowercase().contains("ven_10de")) {
+        return Ok(true);
+    }
+    Ok(s.ler_texto(Raiz::Hklm, chave, "ProviderName")?
+        .is_some_and(|p| p.eq_ignore_ascii_case("NVIDIA")))
+}
+
+/// Subchaves (`0000`, `0001`…) dos adaptadores NVIDIA na classe de vídeo. A
+/// classe tem outras (`Configuration`, `Properties`), que ficam de fora, e um
+/// adaptador que não dá para ler também.
+pub fn adaptadores_nvidia<S: Sistema>(s: &S) -> Result<Vec<String>, String> {
+    Ok(s.subchaves(Raiz::Hklm, CHAVE_CLASSE_VIDEO)?
+        .into_iter()
+        .filter(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|n| adaptador_nvidia(s, &format!(r"{CHAVE_CLASSE_VIDEO}\{n}")) == Ok(true))
+        .collect())
+}
+
+/// O lugar é de um adaptador que sumiu ou hoje é de outra placa (driver
+/// reinstalado, placa trocada): não há o que devolver.
+fn sem_o_adaptador<S: Sistema>(s: &S, l: &Local) -> Result<bool, String> {
+    Ok(l.eh_adaptador() && !adaptador_nvidia(s, &l.chave)?)
 }
 
 /// Os textos não vazios de um REG_MULTI_SZ.
@@ -266,6 +311,9 @@ pub fn ausentes<S: Sistema>(s: &S, raiz: Raiz, chave: &str) -> Vec<String> {
 
 fn restaurar<S: Sistema>(s: &mut S, o: &OriginalSistema) -> Result<(), String> {
     let l = &o.local;
+    if sem_o_adaptador(s, l)? {
+        return Ok(());
+    }
     match &o.anterior {
         Anterior::Dword(Some(v)) => s.gravar_dword(l.raiz, &l.chave, &l.valor, *v)?,
         Anterior::Dword(None) => apagar_se_houver(s, l)?,
@@ -299,6 +347,9 @@ fn apagar_se_houver<S: Sistema>(s: &mut S, l: &Local) -> Result<(), String> {
 /// O original voltou? Num REG_SZ com item, só o item é do app.
 fn restaurado<S: Sistema>(s: &S, o: &OriginalSistema) -> Result<bool, String> {
     let l = &o.local;
+    if sem_o_adaptador(s, l)? {
+        return Ok(true);
+    }
     Ok(match &o.anterior {
         Anterior::Dword(v) => s.ler_dword(l.raiz, &l.chave, &l.valor)? == *v,
         Anterior::Texto(t) => {
@@ -390,7 +441,25 @@ pub fn planejar<S: Sistema>(
 ) -> Result<(Vec<AjusteSistema>, Vec<OriginalSistema>), String> {
     let usuario = s.hkcu_do_usuario();
     let alcanca = |l: &Local| l.raiz == Raiz::Hklm || usuario;
-    let desejados = desejados(plano, cat, jogos);
+    let adaptadores = adaptadores_nvidia(s);
+    // O do adaptador vira um por placa NVIDIA.
+    let desejados: Vec<Desejado> = desejados(plano, cat, jogos)
+        .into_iter()
+        .flat_map(|d| {
+            if !d.local.chave.contains(MARCADOR_GPU_NVIDIA) {
+                return vec![d];
+            }
+            adaptadores
+                .iter()
+                .flatten()
+                .map(|n| {
+                    let mut d = d.clone();
+                    d.local.chave = d.local.chave.replace(MARCADOR_GPU_NVIDIA, n);
+                    d
+                })
+                .collect()
+        })
+        .collect();
     let mut ajustes = Vec::new();
     for d in &desejados {
         if !alcanca(&d.local) || (d.local.eh_hags() && hags != EstadoHags::Desligado) {
@@ -423,6 +492,8 @@ pub fn planejar<S: Sistema>(
         .iter()
         .filter(|o| alcanca(&o.local))
         .filter(|o| !o.local.eh_hags() || hags != EstadoHags::Desconhecido)
+        // Sem saber quais são os adaptadores, nada deles volta.
+        .filter(|o| !o.local.eh_adaptador() || adaptadores.is_ok())
         .filter(|o| !desejados.iter().any(|d| d.local.mesmo(&o.local)))
         .cloned()
         .collect();
@@ -639,6 +710,17 @@ impl Sistema for SistemaReal {
             .map_err(|e| format!(r"{chave}\{valor}: {e}"))
     }
 
+    fn subchaves(&self, raiz: Raiz, chave: &str) -> Result<Vec<String>, String> {
+        let k = match raiz_real(raiz).open_subkey_with_flags(chave, winreg::enums::KEY_READ) {
+            Ok(k) => k,
+            Err(e) if nao_existe(&e) => return Ok(Vec::new()),
+            Err(e) => return Err(format!("{chave}: {e}")),
+        };
+        k.enum_keys()
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("{chave}: {e}"))
+    }
+
     fn apagar_valor(&mut self, raiz: Raiz, chave: &str, valor: &str) -> Result<(), String> {
         let k = match raiz_real(raiz).open_subkey_with_flags(chave, winreg::enums::KEY_SET_VALUE) {
             Ok(k) => k,
@@ -693,6 +775,8 @@ pub(crate) mod testes {
         pub(crate) chaves: BTreeMap<(Raiz, String), BTreeMap<String, Dado>>,
         sistema: bool,
         pub(crate) gravacoes: usize,
+        /// Enumerar subchaves falha.
+        sem_enumerar: bool,
     }
 
     #[derive(Debug, Clone, PartialEq)]
@@ -807,6 +891,21 @@ pub(crate) mod testes {
                 .unwrap()
                 .insert(valor.to_lowercase(), Dado::Multi(dado.to_vec()));
             Ok(())
+        }
+        fn subchaves(&self, raiz: Raiz, chave: &str) -> Result<Vec<String>, String> {
+            if self.sem_enumerar {
+                return Err(format!("{chave}: acesso negado"));
+            }
+            let prefixo = format!("{}\\", chave.to_lowercase());
+            let mut v: Vec<String> = self
+                .chaves
+                .keys()
+                .filter(|(r, _)| *r == raiz)
+                .filter_map(|(_, c)| c.strip_prefix(&prefixo)?.split('\\').next())
+                .map(str::to_owned)
+                .collect();
+            v.dedup();
+            Ok(v)
         }
         fn apagar_valor(&mut self, raiz: Raiz, chave: &str, valor: &str) -> Result<(), String> {
             if let Some(m) = self.chaves.get_mut(&Self::chave(raiz, chave)) {
@@ -1408,6 +1507,128 @@ valores = { normal = 2, alta = 3 }
         }
     }
 
+    const PSTATE: &str = "DisableDynamicPstate";
+
+    fn subchave(n: &str) -> String {
+        format!(r"{CHAVE_CLASSE_VIDEO}\{n}")
+    }
+
+    /// Classe de vídeo com uma Intel, duas NVIDIA (uma só pelo fornecedor do
+    /// driver) e as subchaves que não são adaptador; todas com o valor ruim.
+    fn classe_de_video() -> SistemaFalso {
+        let mut s = com_owg_ligado();
+        for (sub, dispositivo, fornecedor) in [
+            ("0000", Some(r"PCI\VEN_8086&DEV_A780"), "Intel Corporation"),
+            ("0001", Some(r"pci\ven_10de&dev_1f06"), "NVIDIA"),
+            ("0002", None, "NVIDIA"),
+            ("Configuration", None, "NVIDIA"),
+            ("Properties", Some(r"pci\ven_10de&dev_1f06"), "NVIDIA"),
+        ] {
+            let chave = subchave(sub);
+            if let Some(d) = dispositivo {
+                s.gravar_texto(Raiz::Hklm, &chave, "MatchingDeviceId", d)
+                    .unwrap();
+            }
+            s.gravar_texto(Raiz::Hklm, &chave, "ProviderName", fornecedor)
+                .unwrap();
+            s.gravar_dword(Raiz::Hklm, &chave, PSTATE, 1).unwrap();
+        }
+        s.gravacoes = 0;
+        s
+    }
+
+    fn pstate(s: &SistemaFalso, sub: &str) -> Option<u32> {
+        s.ler_dword(Raiz::Hklm, &subchave(sub), PSTATE).unwrap()
+    }
+
+    #[test]
+    fn acha_so_as_subchaves_dos_adaptadores_nvidia() {
+        assert_eq!(
+            adaptadores_nvidia(&classe_de_video()).unwrap(),
+            ["0001", "0002"]
+        );
+        assert_eq!(
+            adaptadores_nvidia(&SistemaFalso::default()).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn pstate_0_forcado_e_apagado_so_no_adaptador_nvidia() {
+        let mut s = classe_de_video();
+        let original = s.clone();
+        let mut e = Estado::default();
+        let (aj, rev) = planejar_embutidas(&s, &e);
+        let pedidos: Vec<_> = aj
+            .iter()
+            .map(|a| (a.local.chave.clone(), a.de, a.para))
+            .collect();
+        assert_eq!(
+            pedidos,
+            [
+                (subchave("0001"), Some(1), None),
+                (subchave("0002"), Some(1), None)
+            ]
+        );
+        let r = aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        assert_eq!((r.confirmadas, r.falhas.len()), (2, 0));
+        assert_eq!(
+            ["0000", "0001", "0002"].map(|n| pstate(&s, n)),
+            [Some(1), None, None]
+        );
+        assert_eq!(planejar_embutidas(&s, &e), (vec![], vec![]));
+        let r = desfazer(&mut s, &mut e, ok).unwrap();
+        assert_eq!((r.confirmadas, r.falhas.len()), (2, 0));
+        assert!(e.sistema.is_empty());
+        assert_eq!(s.chaves, original.chaves);
+    }
+
+    #[test]
+    fn pstate_desligado_ou_ausente_fica_como_esta() {
+        let mut s = classe_de_video();
+        s.gravar_dword(Raiz::Hklm, &subchave("0001"), PSTATE, 0)
+            .unwrap();
+        s.apagar_valor(Raiz::Hklm, &subchave("0002"), PSTATE)
+            .unwrap();
+        assert_eq!(planejar_embutidas(&s, &Estado::default()), (vec![], vec![]));
+    }
+
+    #[test]
+    fn subchave_que_sumiu_ou_mudou_de_placa_nao_e_recriada() {
+        let mut s = classe_de_video();
+        let mut e = Estado::default();
+        let (aj, rev) = planejar_embutidas(&s, &e);
+        aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        // Driver reinstalado: a 0001 é de outra placa e a 0002 sumiu.
+        s.gravar_texto(
+            Raiz::Hklm,
+            &subchave("0001"),
+            "MatchingDeviceId",
+            r"PCI\VEN_8086&DEV_A780",
+        )
+        .unwrap();
+        s.gravar_texto(Raiz::Hklm, &subchave("0001"), "ProviderName", "Intel")
+            .unwrap();
+        s.chaves
+            .remove(&SistemaFalso::chave(Raiz::Hklm, &subchave("0002")));
+        s.gravacoes = 0;
+        let r = desfazer(&mut s, &mut e, ok).unwrap();
+        assert!(r.falhas.is_empty(), "{:?}", r.falhas);
+        assert!(e.sistema.is_empty());
+        assert_eq!(s.gravacoes, 0);
+        assert!(!s.chave_existe(Raiz::Hklm, &subchave("0002")));
+    }
+
+    #[test]
+    fn sem_conseguir_enumerar_nada_do_adaptador_volta() {
+        let mut s = classe_de_video();
+        let mut e = Estado::default();
+        let (aj, rev) = planejar_embutidas(&s, &e);
+        aplicar(&mut s, &mut e, &aj, &rev, ok).unwrap();
+        s.sem_enumerar = true;
+        assert_eq!(planejar_embutidas(&s, &e), (vec![], vec![]));
+    }
+
     #[test]
     fn registro_real_numa_chave_temporaria() {
         let chave = format!(r"Software\nv-tuner-teste\{}", std::process::id());
@@ -1433,6 +1654,15 @@ valores = { normal = 2, alta = 3 }
         s.apagar_valor(Raiz::Hkcu, &chave, "M").unwrap();
         s.apagar_valor(Raiz::Hkcu, &chave, "X").unwrap();
         s.apagar_valor(Raiz::Hkcu, &chave, "T").unwrap();
+        assert_eq!(
+            s.subchaves(Raiz::Hkcu, &chave).unwrap(),
+            Vec::<String>::new()
+        );
+        let filha = format!(r"{chave}\0000");
+        s.gravar_dword(Raiz::Hkcu, &filha, "X", 1).unwrap();
+        assert_eq!(s.subchaves(Raiz::Hkcu, &chave).unwrap(), ["0000"]);
+        s.apagar_valor(Raiz::Hkcu, &filha, "X").unwrap();
+        s.apagar_chave_vazia(Raiz::Hkcu, &filha).unwrap();
         s.apagar_chave_vazia(Raiz::Hkcu, &chave).unwrap();
         assert!(!s.chave_existe(Raiz::Hkcu, &chave));
         s.apagar_chave_vazia(Raiz::Hkcu, r"Software\nv-tuner-teste")

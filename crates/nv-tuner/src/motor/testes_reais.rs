@@ -460,6 +460,9 @@ impl Sistema for NaChaveTemporaria {
         let chave = self.desvio(chave);
         self.real.gravar_multi(Raiz::Hkcu, &chave, valor, d)
     }
+    fn subchaves(&self, _: Raiz, chave: &str) -> Result<Vec<String>, String> {
+        self.real.subchaves(Raiz::Hkcu, &self.desvio(chave))
+    }
     fn apagar_valor(&mut self, _: Raiz, chave: &str, valor: &str) -> Result<(), String> {
         let chave = self.desvio(chave);
         self.real.apagar_valor(Raiz::Hkcu, &chave, valor)

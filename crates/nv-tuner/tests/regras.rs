@@ -90,6 +90,7 @@ fn ajustes_do_windows_valem_sem_placa_nvidia() {
             "otimizacoes_em_janela",
             "plano_x3d",
             "preempcao_gpu",
+            "pstate_dinamico",
             "relogio_de_plataforma",
             "tdr_nivel",
             "tdr_prazo",
@@ -321,4 +322,118 @@ alvo = "{b}"
         ),
         "{e:?}"
     );
+}
+
+/// Correção mínima válida com o corpo extra anexado.
+fn correcao(id: &str, extra: &str) -> String {
+    format!(
+        r#"
+[[correcao]]
+id = "{id}"
+descricao = "teste"
+motivo = "m"
+evidencia = "e"
+{extra}
+"#
+    )
+}
+
+#[test]
+fn correcoes_embutidas() {
+    let r = ConjuntoRegras::embutido().unwrap();
+    let ids: Vec<&str> = r.correcoes.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "rbar-de-fabrica",
+            "shader-cache-ligado-nos-jogos",
+            "shader-cache-sem-limite-pequeno",
+            "aa-pela-aplicacao-nos-jogos",
+            "transparencia-sem-supersampling",
+            "fxaa-desligado-no-global",
+            "silk-suavizacao-alta-desligada",
+            "gpu-dedicada-nos-jogos",
+            "gpu-dedicada-nos-jogos-flags",
+        ]
+    );
+}
+
+#[test]
+fn correcao_nao_disputa_setting_com_regra_que_grava() {
+    let cache = |perfis: &str| {
+        arquivo(&[
+            regra(
+                "grava",
+                "global",
+                "[regra.aplicar]\nshader_cache = \"on\"\n",
+            ),
+            correcao(
+                "corrige",
+                &format!(
+                    "perfis = {perfis}\nsetting = \"shader_cache\"\nruim = {{ igual = [0] }}\n"
+                ),
+            ),
+        ])
+    };
+    // Nos jogos, não há quem grave.
+    assert!(carregar(&cache(r#"["jogos"]"#)).is_ok());
+    for perfis in [r#"["global"]"#, r#"["global", "jogos"]"#] {
+        let e = erros(&cache(perfis));
+        assert!(e[0].to_string().contains("já grava"), "{e:?}");
+    }
+    // Também pelas settings que vão junto.
+    let e = erros(&arquivo(&[
+        regra(
+            "grava",
+            "global",
+            "[regra.aplicar]\nshader_cache = \"on\"\n",
+        ),
+        correcao(
+            "junto",
+            "perfis = [\"global\"]\nsetting = \"fxaa\"\nruim = { igual = [1] }\njunto = [\"shader_cache\"]\n",
+        ),
+    ]));
+    assert!(e[0].to_string().contains("já grava"), "{e:?}");
+}
+
+#[test]
+fn correcao_invalida() {
+    let fxaa = r#"perfis = ["global"]
+setting = "fxaa"
+ruim = { igual = [1] }"#;
+    let um = |extra: &str| erros(&arquivo(&[correcao("x", extra)]))[0].to_string();
+    assert!(carregar(&arquivo(&[correcao("x", fxaa)])).is_ok());
+    assert!(
+        carregar(&arquivo(&[correcao(
+            "x",
+            &format!("{fxaa}\ngravar = \"off\"")
+        )]))
+        .is_ok()
+    );
+    for (extra, trecho) in [
+        (format!("{fxaa}\ngravar = \"on\""), "entre os ruins"),
+        (format!("{fxaa}\ngravar = \"turbo\""), "não é um valor"),
+        (format!("{fxaa}\nmascara = 0"), "mascara"),
+        (format!("{fxaa}\njunto = [\"fxaa\"]"), "repetida"),
+        (format!("{fxaa}\njunto = [\"turbo\"]"), "não existe"),
+        (fxaa.replace("\"global\"", ""), "perfis"),
+        (fxaa.replace("[1]", "[]"), "lista vazia"),
+        (fxaa.replace("\"fxaa\"", "\"trim\""), "setting do driver"),
+        (fxaa.replace("\"fxaa\"", "\"limite_fps\""), "preferência"),
+        (
+            format!(
+                "{}\ngravar = \"off\"",
+                fxaa.replace("igual = [1]", "diferente_da_fabrica = 0")
+            ),
+            "só remove",
+        ),
+    ] {
+        let e = um(&extra);
+        assert!(e.contains(trecho), "{extra}: {e}");
+    }
+    // Duas decidindo pela mesma setting, e id repetido.
+    let e = erros(&arquivo(&[correcao("a", fxaa), correcao("b", fxaa)]));
+    assert!(e[0].to_string().contains("já decide"), "{e:?}");
+    let e = erros(&arquivo(&[correcao("a", fxaa), correcao("a", fxaa)]));
+    assert!(matches!(e[0], ErroRegra::RegraDuplicada { .. }), "{e:?}");
 }

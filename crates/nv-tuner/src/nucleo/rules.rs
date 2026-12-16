@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::nucleo::capabilities::Capabilities;
 use crate::nucleo::carga;
 use crate::nucleo::catalogo::{Catalogo, DefSetting, PreferenciaGovernante, VERSAO_SCHEMA};
+use crate::nucleo::correcoes::{self, CorrecaoBruta, CorrecaoDriver};
 use crate::nucleo::explicacao::{
     DLSS_AUSENTE, Falha, MotivoDeclarado, MotivoNaoAplicada, TipoMotivo, motivo_padrao,
 };
@@ -461,6 +462,8 @@ struct ArquivoRegras {
     versao_schema: u32,
     #[serde(default)]
     regra: Vec<RegraBruta>,
+    #[serde(default)]
+    correcao: Vec<CorrecaoBruta>,
 }
 
 impl carga::Versionado for ArquivoRegras {
@@ -532,6 +535,11 @@ pub enum ErroRegra {
         setting: String,
         esperado: &'static str,
     },
+    /// `[[correcao]]` inválida ou em conflito.
+    CorrecaoInvalida {
+        correcao: String,
+        mensagem: String,
+    },
 }
 
 impl fmt::Display for ErroRegra {
@@ -599,6 +607,9 @@ impl fmt::Display for ErroRegra {
                     "regra \"{regra}\": motivo_quando_nao_aplica inválido: {mensagem}"
                 )
             }
+            Self::CorrecaoInvalida { correcao, mensagem } => {
+                write!(f, "correção \"{correcao}\": {mensagem}")
+            }
         }
     }
 }
@@ -626,6 +637,8 @@ impl std::error::Error for ErrosRegras {}
 pub struct ConjuntoRegras {
     pub catalogo: Catalogo,
     pub regras: Vec<Rule>,
+    /// Correções do driver (só agem num valor gravado que faz mal).
+    pub correcoes: Vec<CorrecaoDriver>,
 }
 
 impl ConjuntoRegras {
@@ -634,6 +647,7 @@ impl ConjuntoRegras {
     pub fn carregar(catalogo: Catalogo, arquivos: &[(&str, &str)]) -> Result<Self, ErrosRegras> {
         let mut erros = Vec::new();
         let mut regras = Vec::new();
+        let mut correcoes = Vec::new();
         let mut ids = BTreeSet::new();
         for (arquivo, conteudo) in arquivos {
             let bruto: ArquivoRegras = match carga::ler(arquivo, conteudo) {
@@ -663,9 +677,25 @@ impl ConjuntoRegras {
                     regras.push(regra);
                 }
             }
+            for c in bruto.correcao {
+                // Regras e correções dividem os ids.
+                if !ids.insert(c.id.clone()) {
+                    erros.push(ErroRegra::RegraDuplicada {
+                        arquivo: (*arquivo).to_owned(),
+                        id: c.id.clone(),
+                    });
+                    continue;
+                }
+                correcoes.extend(correcoes::validar(&catalogo, arquivo, c, &mut erros));
+            }
         }
+        correcoes::conferir_conflitos(&correcoes, &regras, &mut erros);
         if erros.is_empty() {
-            Ok(Self { catalogo, regras })
+            Ok(Self {
+                catalogo,
+                regras,
+                correcoes,
+            })
         } else {
             Err(ErrosRegras(erros))
         }
