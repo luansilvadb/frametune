@@ -44,7 +44,7 @@ O app é um executável só, `nv-tuner.exe`:
 | `nucleo` | Settings, regras, preferências e avaliador |
 | `deteccao` | GPU e jogos instalados, só leitura |
 | `motor` | Plano, gravação conferida (driver, tela e ajustes do Windows) e Desfazer tudo |
-| `atualizacao` | Atualização assinada, conferida ao abrir |
+| `atualizacao` | Atualização conferida por tamanho e SHA-256, ao abrir |
 | `app` | Junta tudo para a janela e o `--aplicar` |
 | `janela` | Interface em GPUI |
 
@@ -67,8 +67,8 @@ cargo test --workspace --locked
 
 Os testes cobrem só o que protege o PC de quem usa: gravação no driver, na
 tela e no Windows (com a lista permitida), Desfazer tudo, a trava de jogo ou
-anticheat aberto, atualização assinada e a carga das regras e das tabelas de
-detecção embutidas. Teste novo só se proteger uma dessas coisas.
+anticheat aberto, conferência da atualização e a carga das regras e das tabelas
+de detecção embutidas. Teste novo só se proteger uma dessas coisas.
 Teste que precisa do driver NVIDIA ou de administrador é
 `#[ignore = "motivo"]`: o CI não tem GPU NVIDIA, e nada grava no DRS em teste
 não ignorado.
@@ -78,11 +78,17 @@ português do Brasil, com acentuação correta.
 
 ## Chave de assinatura
 
-A atualização automática só instala o que foi assinado com a chave Minisign do
-projeto. A pública fica em
+> **Nota (17/12/2026).** A partir da 0.17.1, o app não exige mais a assinatura.
+> Ela continua sendo gerada na 0.17.1 só para as versões até a 0.17.0 poderem
+> atualizar, e sai na 0.17.2
+> ([decisão 30](regras/direcao.md#manutenção)).
+
+Até a 0.17.0, a atualização automática só instala o que foi assinado com a
+chave Minisign do projeto. A pública fica em
 [`instalador/frametune-minisign.pub`](instalador/frametune-minisign.pub) e é
 embutida nos binários por `include_str!`; a secreta fica só no secret
-`NV_TUNER_MINISIGN_KEY` do Environment `release` e em backup offline.
+`NV_TUNER_MINISIGN_KEY` do Environment `release`, sem cópia que dê para
+recuperar.
 
 A chave oficial (ID `8F707ABC3095F8DE`), o Environment e o secret já existem.
 Os passos abaixo servem para recuperação (perda da chave) e rotação.
@@ -153,9 +159,9 @@ quem tem versão anterior instala essa à mão uma vez.
 
 - Guarde `nv-tuner-minisign.key` em **dois meios offline** (ex.: pendrive
   cifrado + cofre de senhas) e apague a cópia da máquina de trabalho.
-- **Sem a chave, nenhuma máquina instalada aceita atualizações.** Perdida a
-  chave, é preciso gerar outra, publicar uma versão com a pública nova e
-  **reinstalar à mão em todas as máquinas**.
+- **Sem a chave, nenhuma máquina na 0.17.0 ou anterior aceita atualizações.**
+  Perdida a chave, é preciso gerar outra, publicar uma versão com a pública nova
+  e **reinstalar à mão nessas máquinas**.
 - Vazamento: faça a rotação abaixo o quanto antes; não há revogação online.
 
 ### Rotação
@@ -183,7 +189,7 @@ minisign -Vm atualizacao.json -p frametune-minisign.pub
 O comentário confiável exibido deve ser `nv-tuner msi versao=X.Y.Z sha256=<hash>`
 (e `nv-tuner atualizacao formato=1 versao=X.Y.Z` para o manifesto). Com o
 repositório, `cargo run -p nvt-assinar -- verificar --dir <pasta com os cinco
-arquivos>` usa o mesmo verificador do app.
+arquivos>` confere as duas assinaturas de uma vez.
 
 ## Como lançar uma versão
 

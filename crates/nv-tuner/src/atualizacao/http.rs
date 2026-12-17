@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use nvt_atualizacao::politica::resolver_redirecionamento;
 use nvt_atualizacao::{ErroUrl, MAX_REDIRECIONAMENTOS, UrlPermitida};
 
-/// Prazo total de um pedido pequeno (manifesto, assinatura) — U-05.
+/// Prazo total de um pedido pequeno (o manifesto) — U-05.
 pub(crate) const PRAZO_PEQUENO: Duration = Duration::from_secs(60);
 /// Prazo total do download do MSI — U-05.
 pub(crate) const PRAZO_MSI: Duration = Duration::from_secs(10 * 60);

@@ -5,6 +5,12 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.17.1] - 2026-12-17
+
+- O app deixa de exigir assinatura para instalar atualizações.
+- O tamanho e o SHA-256 do instalador continuam sendo conferidos.
+- Quem pular esta versão precisa instalar a próxima à mão.
+
 ## [0.17.0] - 2026-12-16
 
 - O app corrige opções do driver NVIDIA deixadas ruins por guias e programas.
@@ -241,7 +247,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.17.0...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.17.1
 [0.17.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.17.0
 [0.16.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.16.0
 [0.15.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.15.0

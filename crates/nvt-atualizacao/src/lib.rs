@@ -21,7 +21,8 @@ mod teste;
 pub use chave::{CHAVE_OFICIAL, Chave, PUB_OFICIAL, chave_oficial_provisoria};
 pub use manifesto::{
     ErroVerificacao, Manifesto, comentario_manifesto, comentario_msi, gerar_manifesto_json,
-    nome_log, nome_msi, sha256_hex, url_msi, verificar_manifesto, verificar_manifesto_oficial,
+    ler_manifesto, nome_log, nome_msi, sha256_hex, url_msi, verificar_manifesto,
+    verificar_manifesto_oficial,
 };
 pub use politica::{ErroUrl, UrlPermitida, politica_url};
 pub use versao::Versao;

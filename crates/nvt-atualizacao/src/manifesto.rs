@@ -13,7 +13,8 @@ use crate::{LIMITE_ASSINATURA, LIMITE_MANIFESTO, LIMITE_MSI, PRODUTO};
 /// Único `formato` aceito.
 pub const FORMATO: u64 = 1;
 
-/// Manifesto já verificado e validado.
+/// Manifesto já validado; a origem só é provada quando vem de
+/// [`verificar_manifesto`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifesto {
     pub versao: Versao,
@@ -168,6 +169,47 @@ pub fn verificar_manifesto_oficial(
     verificar_manifesto(manifesto, assinatura, &chave)
 }
 
+/// Decodifica e valida o JSON do manifesto: limite de tamanho, sem BOM, só os
+/// campos esperados, formato, produto, versão, nome do MSI, tamanho e SHA-256.
+///
+/// **Não prova a origem do manifesto**: a confiança vem do HTTPS (com a lista
+/// de hosts permitidos) e da conta do GitHub que publica a release.
+pub fn ler_manifesto(manifesto: &[u8]) -> Result<Manifesto, ErroVerificacao> {
+    if manifesto.len() > LIMITE_MANIFESTO {
+        return Err(ErroVerificacao::ManifestoGrande);
+    }
+    if manifesto.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Err(ErroVerificacao::ManifestoMalformado("BOM".into()));
+    }
+    let b: Bruto = serde_json::from_slice(manifesto)
+        .map_err(|e| ErroVerificacao::ManifestoMalformado(e.to_string()))?;
+    if b.formato != FORMATO {
+        return Err(ErroVerificacao::FormatoDesconhecido(b.formato));
+    }
+    if b.produto != PRODUTO {
+        return Err(ErroVerificacao::ProdutoDiferente);
+    }
+    let versao: Versao = b
+        .versao
+        .parse()
+        .map_err(|_| ErroVerificacao::VersaoInvalida)?;
+    if b.msi != nome_msi(versao) {
+        return Err(ErroVerificacao::NomeMsiInvalido);
+    }
+    if !(1..=LIMITE_MSI).contains(&b.tamanho) {
+        return Err(ErroVerificacao::TamanhoInvalido);
+    }
+    if !sha_valido(&b.sha256) {
+        return Err(ErroVerificacao::Sha256Invalido);
+    }
+    Ok(Manifesto {
+        versao,
+        msi: b.msi,
+        tamanho: b.tamanho,
+        sha256: b.sha256,
+    })
+}
+
 /// Verifica a assinatura sobre os bytes recebidos e só então decodifica e valida (U-10).
 pub fn verificar_manifesto(
     manifesto: &[u8],
@@ -194,43 +236,15 @@ pub fn verificar_manifesto(
             _ => ErroVerificacao::AssinaturaInvalida,
         })?;
 
-    if manifesto.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return Err(ErroVerificacao::ManifestoMalformado("BOM".into()));
-    }
-    let b: Bruto = serde_json::from_slice(manifesto)
-        .map_err(|e| ErroVerificacao::ManifestoMalformado(e.to_string()))?;
-    if b.formato != FORMATO {
-        return Err(ErroVerificacao::FormatoDesconhecido(b.formato));
-    }
-    if b.produto != PRODUTO {
-        return Err(ErroVerificacao::ProdutoDiferente);
-    }
-    let versao: Versao = b
-        .versao
-        .parse()
-        .map_err(|_| ErroVerificacao::VersaoInvalida)?;
-    if b.msi != nome_msi(versao) {
-        return Err(ErroVerificacao::NomeMsiInvalido);
-    }
-    if !(1..=LIMITE_MSI).contains(&b.tamanho) {
-        return Err(ErroVerificacao::TamanhoInvalido);
-    }
-    if !sha_valido(&b.sha256) {
-        return Err(ErroVerificacao::Sha256Invalido);
-    }
-    let esperado = comentario_manifesto(versao);
+    let m = ler_manifesto(manifesto)?;
+    let esperado = comentario_manifesto(m.versao);
     if sig.trusted_comment() != esperado {
         return Err(ErroVerificacao::ComentarioDiferente {
             esperado,
             recebido: sig.trusted_comment().to_string(),
         });
     }
-    Ok(Manifesto {
-        versao,
-        msi: b.msi,
-        tamanho: b.tamanho,
-        sha256: b.sha256,
-    })
+    Ok(m)
 }
 
 #[cfg(test)]
@@ -394,6 +408,27 @@ mod testes {
         assert_eq!(
             verificar_manifesto(&m, &s, &p.chave()),
             Err(ErroVerificacao::VersaoInvalida)
+        );
+    }
+
+    #[test]
+    fn ler_manifesto_sem_assinatura() {
+        let m = ler_manifesto(json("0.1.0").as_bytes()).unwrap();
+        assert_eq!(m.versao, Versao::nova(0, 1, 0));
+        assert_eq!(m.msi, "nv-tuner-0.1.0-x64.msi");
+        assert_eq!(m.tamanho, 4_718_592);
+        assert_eq!(m.sha256, SHA);
+
+        // JSON válido (só espaços a mais), recusado apenas pelo limite.
+        let grande = json("0.1.0") + &" ".repeat(LIMITE_MANIFESTO);
+        assert_eq!(
+            ler_manifesto(grande.as_bytes()),
+            Err(ErroVerificacao::ManifestoGrande)
+        );
+        let invalido = json("0.1.0").replace("4718592", "0");
+        assert_eq!(
+            ler_manifesto(invalido.as_bytes()),
+            Err(ErroVerificacao::TamanhoInvalido)
         );
     }
 
