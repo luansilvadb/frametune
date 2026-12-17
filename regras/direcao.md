@@ -324,3 +324,6 @@ que guias e otimizadores estragam.
       administrador. O comando os roda antes de publicar.
     - **Custo aceito:** lançar uma versão depende do PC do dono, com Rust,
       .NET SDK e `gh`.
+32. **TCP Optimizer fica fora** (17/12/2026). Nada dele entra no FrameTune: ele
+    ajusta TCP, e os jogos competitivos conferidos usam UDP
+    ([detalhe](candidatos-ambiente.md#tcp-optimizer-17122026)).

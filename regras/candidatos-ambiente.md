@@ -52,7 +52,7 @@ MEXE** (neutro), **BIOS** (o app não grava; no máximo avisa), **NÃO ENTRA** e
 | 22 | DirectStorage / BypassIO | NÃO ENTRA | Não há ajuste a gravar | [Microsoft (BypassIO)](https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/bypassio) |
 | 23 | Driver NVMe nativo (`nvmedisk.sys`) | NÃO ENTRA | Sem suporte no cliente; há relato de dano | [GigXP](https://gigxp.com/windows-11-native-nvme-driver/) |
 | 24 | Desligar BitLocker | NÃO ENTRA | Sem medição em jogo; reduz a segurança; a volta é demorada | [Microsoft](https://techcommunity.microsoft.com/blog/windows-itpro-blog/announcing-hardware-accelerated-bitlocker/4474609) |
-| 25 | Interrupt Moderation da placa de rede | NÃO ENTRA | Sem medição em jogo | [Microsoft](https://learn.microsoft.com/en-us/windows-server/networking/technologies/network-subsystem/net-sub-performance-tuning-nics) |
+| 25 | Interrupt Moderation da placa de rede | NÃO ENTRA | Sem medição em jogo ([detalhe](#tcp-optimizer-17122026)) | [Microsoft](https://learn.microsoft.com/en-us/windows-server/networking/technologies/network-subsystem/net-sub-performance-tuning-nics) |
 | 26 | RSS e offloads | NÃO ENTRA | O padrão é o recomendado | [Microsoft](https://learn.microsoft.com/en-us/windows-server/networking/technologies/network-subsystem/net-sub-performance-tuning-nics) |
 | 27 | Energy Efficient Ethernet | NÃO ENTRA | Defeito de placas específicas; a solução é o driver | [Tom's Hardware](https://www.tomshardware.com/news/intel-patches-stuttering-ethernet-issues-but-its-just-a-workaround-for-now) (só título e trecho) |
 | 28 | Wi-Fi: busca de redes em segundo plano | NÃO ENTRA | Falta prova de que a API tira os picos no Windows 11; rever se o vigia voltar | [Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/wlanapi/ne-wlanapi-wlan_intf_opcode), [Jaisinghani](https://arxiv.org/pdf/1807.05523), [Moonlight #1839](https://github.com/moonlight-stream/moonlight-qt/issues/1839) |
@@ -89,6 +89,58 @@ em `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management`).
   trata do Windows NT 4.0 e diz que o valor só serve para L2 de mapeamento
   direto, que o Pentium II e os posteriores não têm.
 - Limite: busca por texto simples, válida para essa build.
+
+## TCP Optimizer (17/12/2026)
+
+**Nada do TCP Optimizer (SpeedGuide) entra no FrameTune.** Ele ajusta TCP, e os
+jogos competitivos conferidos usam UDP. Foram analisados o guia dele para jogos e
+o artigo Gaming Tweaks, do mesmo site ([decisão 32](direcao.md#manutenção)).
+
+| Ajuste | Veredito | Motivo | Fonte |
+|---|---|---|---|
+| `SystemResponsiveness` = 0 | NÃO ENTRA | Não muda nada: a Microsoft trata valores abaixo de 10 como 20, o padrão | [Microsoft](https://learn.microsoft.com/en-us/windows/win32/procthread/multimedia-class-scheduler-service) |
+| `TCPNoDelay` = 1 no registro da interface | NÃO ENTRA | O nome não aparece no `tcpip.sys` (pesquisa de 16/12); quem desliga o Nagle é o próprio programa, por socket | [linha 77](varredura-windows.md#retriagem-pela-régua-nova-16122026) |
+| `TcpAckFrequency` = 1 | NÃO ENTRA | É lido, mas só vale para TCP; a Microsoft não recomenda mudar sem estudo | [Microsoft](https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/registry-entry-control-tcp-acknowledgment-behavior) |
+| LSO e RSC desligados | NÃO ENTRA | São recursos de TCP e não mexem no tráfego UDP | — |
+| `NetworkThrottlingIndex` desligado | NÃO MEXE | Sem ganho comprovado em jogo; num teste independente, as DPCs do `ndis.sys` ficaram mais longas. Neutro pela [decisão 20](direcao.md#versão-0150): o app não grava nem devolve | [djdallmann](https://djdallmann.github.io/GamingPCSetup/CONTENT/RESEARCH/NETWORK) |
+| CTCP no lugar do CUBIC | NÃO ENTRA | O autor do TCP Optimizer diz, nos comentários do próprio guia, que os dois são parecidos em latência | [guia](https://web.archive.org/web/20260211013031/https://www.speedguide.net/faq/35.-what-are-the-best-tcp-optimizer-settings-for-gaming-474) |
+| ECN ligado | NÃO ENTRA | O artigo avisa que alguns jogos da EA com login não o suportam | [Gaming Tweaks](https://web.archive.org/web/20260817234410/https://www.speedguide.net/articles/gaming-tweaks-5812) |
+| Interrupt Moderation desligado | NÃO ENTRA | Sem medição em jogo e com custo de CPU | [abaixo](#interrupt-moderation) |
+
+**Limites:**
+
+- Não foi achado teste controlado do TCP Optimizer no Windows 11, nem a favor nem
+  contra.
+- O SpeedGuide recusou a leitura automática (403). Os dois textos foram lidos em
+  cópia do Internet Archive:
+  [guia](https://web.archive.org/web/20260211013031/https://www.speedguide.net/faq/35.-what-are-the-best-tcp-optimizer-settings-for-gaming-474)
+  e
+  [Gaming Tweaks](https://web.archive.org/web/20260817234410/https://www.speedguide.net/articles/gaming-tweaks-5812).
+- Nada foi medido pelo projeto.
+
+**O que reabre o assunto:** um teste sério com números, ou um jogo que use TCP,
+como alguns MMOs. No caso do jogo, só o `TcpAckFrequency` merece análise.
+
+### Interrupt Moderation
+
+**Desligar baixa a latência, mas custa CPU.** O ajuste só aparece no artigo
+Gaming Tweaks.
+
+- A [Microsoft](https://learn.microsoft.com/en-us/windows-server/networking/technologies/network-subsystem/net-sub-performance-tuning-nics)
+  e a [Intel](https://edc.intel.com/content/www/br/pt/design/products/ethernet/appnote-perf-tuning-guide-700-800-series-windows/%E2%80%8Binterrupt-moderation)
+  confirmam os dois efeitos. A Microsoft fala em microssegundos e diz que o
+  ajuste não reduz o tempo do pacote em trânsito.
+- Não foi achada medição em jogo.
+- Num [teste independente](https://djdallmann.github.io/GamingPCSetup/CONTENT/RESEARCH/NETWORK)
+  (Windows 10 1909, placa Intel Gigabit CT, TCP a mais de 900 Mbps por 30 s),
+  desligado gerou 2.650.000 interrupções e DPCs, contra 180.000 no nível médio. O
+  autor concluiu que o médio atrapalha menos o jogo.
+- Mudar costuma exigir reiniciar a placa de rede.
+
+**Exceção, como conserto e não como otimização:** há relato de placa Realtek
+2.5GbE travando sob carga com a opção ligada, resolvido ao desligar
+([fórum da Lenovo](https://forums.lenovo.com/t5/Gaming-Desktops/Lenovo-Legion-%E2%80%93-Realtek-Gaming-2-5GbE-freezes-under-network-load-when-Interrupt-Moderation-is-enable/m-p/10045108),
+lido só em resumo de busca).
 
 ## BIOS (checagem de pré-voo)
 
