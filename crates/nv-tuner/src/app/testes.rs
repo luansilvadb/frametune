@@ -6,9 +6,10 @@ use std::rc::Rc;
 
 use nvt_drs::{FaixaDinamica, ProfileRef};
 
-use super::{App, Recusa};
+use super::{App, Recusa, aplicar_na_vez};
 use crate::deteccao::processador::Processador;
 use crate::deteccao::smbios::{self, Smbios, exemplos};
+use crate::exclusao::{self, Nomes};
 use crate::motor::ambiente::testes::{BootFalso, EnergiaFalsa};
 use crate::motor::energia::{ALTO_DESEMPENHO, EQUILIBRADO, Fonte, Indice};
 use crate::motor::falso::DriverFalso;
@@ -178,6 +179,21 @@ fn gravados(n: usize) -> Result<Resultado, Recusa> {
         confirmadas: n,
         falhas: Vec::new(),
     })
+}
+
+/// Carregar e gravar o estado são do que `aplicar_na_vez` roda: com a janela
+/// aberta, ele não é nem chamado.
+#[test]
+fn com_a_janela_aberta_o_aplicar_nao_carrega_nem_grava_o_estado() {
+    let nome = |qual| format!(r"Global\FrameTune.Teste.{}.app.{qual}", std::process::id());
+    let (janela, aplicar) = (nome("janela"), nome("aplicar"));
+    let nomes = Nomes {
+        janela: &janela,
+        aplicar: &aplicar,
+    };
+    let _aberta = exclusao::publicar(nomes.janela).unwrap();
+    let r = aplicar_na_vez(&nomes, || panic!("leu o estado com a janela aberta"));
+    assert_eq!(r, (0, "adiado: janela do FrameTune aberta".to_owned()));
 }
 
 #[test]

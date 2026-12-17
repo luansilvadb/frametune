@@ -295,6 +295,10 @@ que guias e otimizadores estragam.
     Windows. A janela mostra o erro e também busca versão nova. A falha da
     tarefa do logon só fica no `aplicar.log`. Um aviso na tela foi considerado
     e ficou fora, porque o dano de uma falha é baixo.
+
+    Atualizado em 17/12/2026: depois de um driver novo, a reaplicação passa a
+    ser automática (decisão 33). Abrir o app continua sendo o jeito de ver erros
+    e de buscar versão nova.
 30. **Atualização sem assinatura** (17/12/2026). A atualização continua
     automática, por HTTPS, com tamanho e SHA-256 conferidos, mas deixa de exigir
     a assinatura Minisign.
@@ -327,3 +331,24 @@ que guias e otimizadores estragam.
 32. **TCP Optimizer fica fora** (17/12/2026). Nada dele entra no FrameTune: ele
     ajusta TCP, e os jogos competitivos conferidos usam UDP
     ([detalhe](candidatos-ambiente.md#tcp-optimizer-17122026)).
+33. **Reaplicar depois de um driver novo** (17/12/2026). A tarefa agendada, que
+    aplicava os ajustes só no logon, passa a rodar também cerca de 3 minutos
+    depois da instalação de um driver NVIDIA. O Windows registra essa
+    instalação, e é esse registro que dispara a tarefa. Ela passa a rodar também
+    em notebook na bateria. O `--plano`, modo de diagnóstico que só lê, passa a
+    listar quais ajustes do driver estão pendentes.
+
+    - **Travas:** com jogo aberto, com o app desligado pelo Desfazer tudo ou com
+      a janela do FrameTune aberta, ela não grava nada. Com jogo aberto ou com a
+      janela do FrameTune aberta, os ajustes ficam para o próximo logon ou para
+      a próxima abertura do app; depois do Desfazer tudo, só voltam quando o app
+      for religado.
+    - **Motivo:** instalar um driver pode apagar ajustes do perfil, e até aqui
+      eles só voltavam no logon ou ao abrir o app.
+    - **Observado:** numa atualização observada em 17/12/2026, da 621.40 para a
+      621.47, 10 dos 11 ajustes globais continuaram. Sumiu só o do shader cache,
+      cujo padrão de fábrica já é ligado, então não houve perda prática. Numa
+      instalação limpa a perda deve ser maior, mas isso não foi testado.
+    - **Não é o vigia** da decisão 21: nada fica em segundo plano.
+    - **MCP do NVIDIA App:** o servidor foi avaliado, e o app não depende dele,
+      porque só funcionaria com o NVIDIA App instalado e respondendo.

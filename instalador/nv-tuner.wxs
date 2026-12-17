@@ -4,7 +4,8 @@
 
   Instala um executável só (nv-tuner.exe), a pasta de dados com ACL própria e
   uma tarefa agendada que roda o nv-tuner.exe no modo aplicar (sem janela)
-  como SYSTEM a cada logon. Versões antigas (com serviço e agente) são removidas pelo MajorUpgrade.
+  como SYSTEM a cada logon e depois de instalar um driver NVIDIA. Versões antigas
+  (com serviço e agente) são removidas pelo MajorUpgrade.
   No fim de toda instalação que não seja remoção, abre o app para quem instalou.
 
   Variáveis de pré-processador (passadas pelo build-msi.ps1 com -d):
@@ -66,13 +67,16 @@
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/luansilvadb/frametune" />
 
     <!--
-      Tarefa no logon: nv-tuner.exe no modo aplicar, como SYSTEM, com privilégio
-      mais alto. Criada depois de instalar os arquivos (/F troca a de uma versão
-      anterior) e apagada só na desinstalação. Código de saída verificado na
-      criação; na remoção é ignorado (a tarefa pode já não existir).
+      Tarefa agendada: nv-tuner.exe no modo aplicar, como SYSTEM, com privilégio
+      mais alto, no logon e depois de instalar um driver NVIDIA, também na
+      bateria. Quem a registra é o próprio app, no modo criar-tarefa (tarefa.rs,
+      que usa o mesmo nome de NomeTarefa): a linha de comando do schtasks só
+      aceita um gatilho. Criada depois de instalar os arquivos (troca a de uma
+      versão anterior) e apagada só na desinstalação. Código de saída verificado
+      na criação; na remoção é ignorado (a tarefa pode já não existir).
     -->
     <SetProperty Id="CriarTarefa"
-                 Value="&quot;[System64Folder]schtasks.exe&quot; /Create /F /TN &quot;$(NomeTarefa)&quot; /SC ONLOGON /RU SYSTEM /RL HIGHEST /TR &quot;\&quot;[#NvTunerExe]\&quot; --aplicar&quot;"
+                 Value="&quot;[#NvTunerExe]&quot; --criar-tarefa"
                  Before="CriarTarefa"
                  Sequence="execute" />
     <CustomAction Id="CriarTarefa"
@@ -135,6 +139,11 @@
                   Icon="nvtuner.ico"
                   Advertise="yes" />
       </File>
+      <!--
+        XML temporário da criação da tarefa. O app o apaga; se o processo for
+        morto no meio, a sobra não pode segurar a pasta na desinstalação.
+      -->
+      <RemoveFile Id="SobraXmlTarefa" Name="nv-tuner-tarefa.xml" On="uninstall" />
     </Component>
 
     <ComponentGroup Id="Licencas" Directory="INSTALLFOLDER">

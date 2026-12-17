@@ -1,9 +1,10 @@
 # Segurança
 
 O FrameTune roda como administrador, grava no perfil do driver NVIDIA e
-instala uma tarefa agendada que roda como SYSTEM a cada logon, então problemas
-de segurança (escalada de privilégio pelo diretório `%ProgramData%\nv-tuner`,
-pela atualização ou pelo instalador, por exemplo) são levados a sério.
+instala uma tarefa agendada que roda como SYSTEM a cada logon e também depois
+da instalação de um driver NVIDIA, então problemas de segurança (escalada de
+privilégio pelo diretório `%ProgramData%\nv-tuner`, pela atualização ou pelo
+instalador, por exemplo) são levados a sério.
 
 ## Como reportar uma vulnerabilidade
 

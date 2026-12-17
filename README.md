@@ -45,6 +45,8 @@ Guias e programas também costumam deixar opções ruins no driver NVIDIA. O Fra
 - GPU integrada forçada num jogo, no notebook.
 - P-State 0 forçado, que prende a placa no desempenho máximo. Este vale depois de reiniciar o PC.
 
+Depois de instalar um driver NVIDIA, o FrameTune reaplica os ajustes sozinho em cerca de 3 minutos. Com um jogo ou o próprio FrameTune aberto, isso fica para o próximo logon ou para quando o app for aberto.
+
 ## Checagem de pré-voo
 
 Muita memória só chega à velocidade vendida com o XMP ou o EXPO ligado na BIOS. Com a opção desligada, ela roda mais devagar.

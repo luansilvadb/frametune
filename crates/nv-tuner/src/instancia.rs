@@ -4,7 +4,9 @@
 //! A trava é um mutex nomeado na sessão (`Local\`): outra conta do Windows
 //! logada ao mesmo tempo tem a própria janela. Quem segura o mutex é a
 //! instância elevada (a que mostra a janela); ele some quando ela fecha.
-//! Os modos sem janela (`--aplicar`, `--plano`, `--instalar`) não usam a trava.
+//! Esta trava é só da instância única, e os modos sem janela não a usam: a
+//! janela e o `--aplicar`, que roda na sessão 0, se entendem por
+//! [`nv_tuner::exclusao`].
 
 use std::time::Duration;
 

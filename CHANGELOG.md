@@ -9,6 +9,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 - As releases deixam de trazer arquivos de assinatura.
 - O app continua se atualizando sozinho ao abrir.
+- Os ajustes voltam sozinhos alguns minutos depois de instalar um driver NVIDIA.
+- Em notebook, os ajustes do logon também são aplicados na bateria.
 
 ## [0.17.1] - 2026-12-17
 

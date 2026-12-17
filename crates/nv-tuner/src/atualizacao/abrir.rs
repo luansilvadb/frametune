@@ -8,15 +8,14 @@
 //!   programa. Chama o `msiexec`, espera e, se a instalação não terminou bem,
 //!   reabre a versão que ficou instalada. No sucesso quem abre é o MSI.
 
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
-/// Nome da tarefa temporária. Diferente da tarefa de logon (`nv-tuner`).
+use crate::tarefa::{escapar_xml, registrar, schtasks};
+
+/// Nome da tarefa temporária. Diferente da que roda o `--aplicar`
+/// ([`crate::tarefa::NOME_TAREFA`]).
 pub const NOME_TAREFA: &str = "nv-tuner-abrir";
-
-/// Processo de console sem janela piscando.
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// SID de um usuário comum (`S-1-5-21-...`). Contas de serviço e qualquer
 /// outra coisa são recusadas.
@@ -28,21 +27,6 @@ pub fn sid_valido(sid: &str) -> bool {
         && resto
             .split('-')
             .all(|p| !p.is_empty() && p.len() <= 10 && p.bytes().all(|b| b.is_ascii_digit()))
-}
-
-fn escapar_xml(s: &str) -> String {
-    let mut r = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => r.push_str("&amp;"),
-            '<' => r.push_str("&lt;"),
-            '>' => r.push_str("&gt;"),
-            '"' => r.push_str("&quot;"),
-            '\'' => r.push_str("&apos;"),
-            _ => r.push(c),
-        }
-    }
-    r
 }
 
 /// XML da tarefa: sem gatilho, só sob demanda, na sessão interativa do
@@ -83,18 +67,6 @@ pub fn xml_tarefa(sid: &str, exe: &Path) -> String {
     )
 }
 
-fn schtasks(args: &[&std::ffi::OsStr]) -> bool {
-    let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
-        .join(r"System32\schtasks.exe");
-    Command::new(exe)
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 /// Abre este executável na sessão do usuário `sid`, como administrador se
 /// ele for um. Falhas são ignoradas: abrir é cortesia, não parte da instalação.
 pub fn abrir_para(sid: &str) {
@@ -105,25 +77,8 @@ pub fn abrir_para(sid: &str) {
         return;
     };
     let arquivo = crate::motor::estado::pasta_dados().join("abrir-tarefa.xml");
-    // UTF-16 LE com BOM, como o schtasks /XML espera.
-    let bytes: Vec<u8> = std::iter::once(0xFEFF_u16)
-        .chain(xml_tarefa(sid, &exe).encode_utf16())
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    if std::fs::write(&arquivo, bytes).is_err() {
-        return;
-    }
     let nome = std::ffi::OsStr::new(NOME_TAREFA);
-    let criada = schtasks(&[
-        "/Create".as_ref(),
-        "/TN".as_ref(),
-        nome,
-        "/XML".as_ref(),
-        arquivo.as_os_str(),
-        "/F".as_ref(),
-    ]);
-    let _ = std::fs::remove_file(&arquivo);
-    if criada {
+    if registrar(NOME_TAREFA, &xml_tarefa(sid, &exe), &arquivo).is_ok() {
         schtasks(&["/Run".as_ref(), "/TN".as_ref(), nome]);
         // Margem para o Agendador iniciar o processo antes de apagar.
         std::thread::sleep(std::time::Duration::from_secs(1));

@@ -112,7 +112,7 @@ impl Veredito {
                     .into()
             }
             Self::Otimizado => {
-                "O driver está com os ajustes recomendados. A cada logon o FrameTune confere de novo."
+                "O driver está com os ajustes recomendados. O FrameTune confere de novo a cada logon e depois de um driver novo."
                     .into()
             }
         }

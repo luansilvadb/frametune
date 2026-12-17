@@ -1,5 +1,6 @@
 //! O app: junta estado, detecção, motor e driver. Usado pela janela e pelo
-//! `nv-tuner --aplicar` (tarefa agendada no logon).
+//! `nv-tuner --aplicar` (tarefa agendada, no logon e depois de instalar um
+//! driver NVIDIA).
 //!
 //! Cada operação abre a NVAPI e uma sessão nova do driver e as fecha no fim.
 //! Com jogo ou anticheat aberto, nada é gravado.
@@ -10,11 +11,11 @@
 //! que falha é erro e nada é gravado.
 //!
 //! A tela (taxa de atualização e faixa dinâmica, [`motor::tela`]) só é
-//! ajustada pela janela, na sessão do usuário: a tarefa do logon roda como
+//! ajustada pela janela, na sessão do usuário: a tarefa agendada roda como
 //! SYSTEM, sem acesso aos modos de vídeo.
 //!
 //! Energia, boot e arquivo de paginação ([`motor::ambiente`]) são da máquina: a
-//! janela e a tarefa do logon os aplicam, com ou sem placa NVIDIA.
+//! janela e a tarefa agendada os aplicam, com ou sem placa NVIDIA.
 //!
 //! O XMP/EXPO desligado ([`crate::deteccao::xmp`]) é da BIOS: o painel só o
 //! informa. Não é ajuste pendente, porque o app não o aplica.
@@ -24,13 +25,16 @@ mod testes;
 
 use std::path::PathBuf;
 
+use nvt_drs::{ProfileRef, SettingValue};
+
 use crate::deteccao::xmp::{self, XmpDesligado};
+use crate::exclusao::{self, Adiado, Nomes};
 use crate::motor::ambiente::{self, AjusteAmbiente, OriginalAmbiente};
 use crate::motor::sistema::{self, AjusteSistema, Sistema, SistemaReal};
 use crate::motor::tela::{self, Tela};
 use crate::motor::varredura::Varredura;
 use crate::motor::{self, Diff, DriverStore, Estado, Maquina, MaquinaReal, Resultado};
-use crate::nucleo::{BaseJogos, ConjuntoRegras, Orientacao, Preferences};
+use crate::nucleo::{BaseJogos, Catalogo, ConjuntoRegras, Orientacao, Preferences};
 
 /// Por que uma operação não gravou nada.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +89,8 @@ pub struct Painel {
     /// Ajustes que o driver ainda não tem (global + jogos + correções +
     /// reversões + tela).
     pub pendentes: usize,
+    /// Ajustes do driver pendentes, já descritos (o `--plano` os lista).
+    pub driver: Vec<String>,
     /// Ajustes de tela pendentes, já descritos.
     pub tela: Vec<String>,
     /// Ajustes do Windows pendentes (e os que voltam ao original), descritos.
@@ -154,7 +160,8 @@ impl App {
                 p.sem_nvidia = true;
                 Ok(self.planejar_sem_driver(m, &v))
             }
-            Some(Ok(d)) => motor::planejar(&d, &self.regras, &self.base, &self.estado, &v.jogos),
+            Some(Ok(d)) => motor::planejar(&d, &self.regras, &self.base, &self.estado, &v.jogos)
+                .inspect(|diff| p.driver = descrever_driver(&d, &self.regras.catalogo, diff)),
             Some(Err(e)) => Err(Recusa::Driver(e).to_string()),
         };
         match diff {
@@ -244,7 +251,7 @@ impl App {
         self.aplicar_com(true)
     }
 
-    /// `sessao_usuario = false` (tarefa do logon, como SYSTEM): driver e
+    /// `sessao_usuario = false` (tarefa agendada, como SYSTEM): driver e
     /// ajustes do Windows em HKLM; a tela e o HKCU ficam para a janela.
     fn aplicar_com(&mut self, sessao_usuario: bool) -> Result<Resultado, Recusa> {
         self.aplicar_em(
@@ -421,6 +428,72 @@ fn driver_do_pc<M: Maquina>(m: &M) -> Option<Result<M::Driver<'_>, String>> {
     Some(driver)
 }
 
+/// Uma linha por pendência do driver que `diff` conta (mudanças, correções e
+/// reversões): onde, setting, valor atual e valor desejado. Só lê.
+fn descrever_driver<S: DriverStore>(driver: &S, catalogo: &Catalogo, diff: &Diff) -> Vec<String> {
+    // Pelo nome do valor no catálogo, quando ele tem um.
+    let valor = |id: u32, v: &SettingValue| match v {
+        SettingValue::Dword(n) => catalogo
+            .por_id(id)
+            .and_then(|d| d.nome_do_valor(*n))
+            .map_or_else(|| n.to_string(), str::to_owned),
+        outro => format!("{outro:?}"),
+    };
+    let atual = |id: u32, v: Option<&SettingValue>| {
+        v.map_or_else(|| "não definido".to_owned(), |v| valor(id, v))
+    };
+    const REMOVER: &str = "remover (volta ao padrão)";
+    let linha = |perfil: &ProfileRef, setting: &str, atual: String, desejado: String| {
+        let onde = match perfil {
+            ProfileRef::Base => "global",
+            ProfileRef::Named(n) => diff
+                .jogos
+                .iter()
+                .find(|j| j.perfil.eq_ignore_ascii_case(n))
+                .map_or(n.as_str(), |j| &j.nome),
+        };
+        format!("{onde}: {setting}: {atual} → {desejado}")
+    };
+
+    let mudancas = diff.mudancas.iter().map(|m| {
+        let id = m.mudanca.id;
+        let anterior = m.mudanca.valor_anterior.map(SettingValue::Dword);
+        linha(
+            &m.perfil,
+            &m.mudanca.setting,
+            atual(id, anterior.as_ref()),
+            valor(id, &SettingValue::Dword(m.mudanca.valor)),
+        )
+    });
+    let correcoes = diff.correcoes.iter().map(|c| {
+        linha(
+            &c.perfil,
+            &c.setting,
+            valor(c.id, &c.atual),
+            c.para.map_or_else(
+                || REMOVER.to_owned(),
+                |v| valor(c.id, &SettingValue::Dword(v)),
+            ),
+        )
+    });
+    let reversoes = diff.reverter.iter().map(|o| {
+        // O `diff` não traz o valor de agora do que volta ao original.
+        let lido = driver.ler_setting(&o.perfil, o.id).ok().flatten();
+        let nome = catalogo
+            .por_id(o.id)
+            .map_or_else(|| format!("0x{:08X}", o.id), |d| d.nome.clone());
+        linha(
+            &o.perfil,
+            &nome,
+            atual(o.id, lido.as_ref().map(|s| &s.value)),
+            o.valor
+                .as_ref()
+                .map_or_else(|| REMOVER.to_owned(), |v| valor(o.id, v)),
+        )
+    });
+    mudancas.chain(correcoes).chain(reversoes).collect()
+}
+
 fn preencher(p: &mut Painel, diff: &Diff) {
     let caps = &diff.capacidades;
     p.gpu = (!p.sem_nvidia).then(|| {
@@ -456,9 +529,30 @@ fn preencher(p: &mut Painel, diff: &Diff) {
 }
 
 /// `nv-tuner --aplicar`: aplica sem janela e registra o resultado em
-/// `%ProgramData%\nv-tuner\aplicar.log`. Devolve o código de saída.
+/// `%ProgramData%\nv-tuner\aplicar.log`. Devolve o código de saída. Com a
+/// janela aberta, em qualquer sessão, não lê nem grava o estado ([`exclusao`]).
 pub fn aplicar_sem_janela() -> i32 {
-    let (codigo, texto) = match App::carregar() {
+    let (codigo, texto) = aplicar_na_vez(&exclusao::NOMES, carregar_e_aplicar);
+    let linha = format!("{} {texto}\n", crate::versao_e_hora());
+    let pasta = motor::estado::pasta_dados();
+    let _ = std::fs::create_dir_all(&pasta);
+    let _ = std::fs::write(pasta.join("aplicar.log"), linha);
+    eprintln!("{texto}");
+    codigo
+}
+
+/// Roda `aplicar`, que carrega e grava o estado, só se for a vez do
+/// `--aplicar`; devolve o código de saída e o texto do registro.
+fn aplicar_na_vez(nomes: &Nomes, aplicar: impl FnOnce() -> (i32, String)) -> (i32, String) {
+    match exclusao::na_vez_do_aplicar(nomes, aplicar) {
+        Ok(r) => r,
+        Err(Adiado::JanelaAberta) => (0, "adiado: janela do FrameTune aberta".into()),
+        Err(Adiado::Mutex(e)) => (1, format!("adiado: mutex indisponível (erro {e})")),
+    }
+}
+
+fn carregar_e_aplicar() -> (i32, String) {
+    match App::carregar() {
         Err(e) => (1, format!("regras inválidas: {e}")),
         Ok(mut app) => match app.aplicar_com(false) {
             Ok(r) if r.falhas.is_empty() => {
@@ -477,13 +571,7 @@ pub fn aplicar_sem_janela() -> i32 {
             Err(r @ Recusa::JogoAberto(_)) => (0, format!("adiado: {r}")),
             Err(r) => (1, r.to_string()),
         },
-    };
-    let linha = format!("{} {texto}\n", crate::versao_e_hora());
-    let pasta = motor::estado::pasta_dados();
-    let _ = std::fs::create_dir_all(&pasta);
-    let _ = std::fs::write(pasta.join("aplicar.log"), linha);
-    eprintln!("{texto}");
-    codigo
+    }
 }
 
 /// `nv-tuner --plano`: só lê e mostra o estado, o plano e os jogos.
@@ -514,6 +602,9 @@ pub fn mostrar_plano() -> i32 {
         println!("ajustes globais: {}", p.ajustes_globais);
     }
     println!("pendentes: {}", p.pendentes);
+    for d in &p.driver {
+        println!("- driver: {d}");
+    }
     if !p.abertos.is_empty() {
         println!("jogos abertos: {}", p.abertos.join(", "));
     }

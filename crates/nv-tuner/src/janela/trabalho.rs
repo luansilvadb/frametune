@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use nv_tuner::app::{App, Painel, Recusa};
 use nv_tuner::atualizacao;
+use nv_tuner::exclusao;
 use nv_tuner::motor::Resultado;
 use nv_tuner::nucleo::Preferences;
 use nvt_atualizacao::Manifesto;
@@ -38,6 +39,10 @@ pub fn iniciar() -> (Sender<Comando>, Receiver<Evento>) {
     let (tx_cmd, rx_cmd) = channel::<Comando>();
     let (tx, rx) = channel::<Evento>();
     std::thread::spawn(move || {
+        // Um `--aplicar` em andamento termina antes de o estado ser lido: a
+        // janela o guarda em memória e o gravaria por cima do dele. Passado o
+        // limite, segue assim mesmo, para nunca ficar sem abrir.
+        exclusao::esperar_sumir(exclusao::NOMES.aplicar, exclusao::ESPERA_APLICAR);
         let mut app = match App::carregar() {
             Ok(a) => a,
             Err(e) => {

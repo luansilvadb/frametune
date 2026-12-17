@@ -4,12 +4,16 @@
 //! - [`deteccao`]: GPU, jogos instalados e fatos de cada jogo (somente leitura).
 //! - [`motor`]: plano contra o driver, gravação conferida e Desfazer tudo.
 //! - [`atualizacao`]: versão nova, procurada ao abrir o app.
+//! - [`tarefa`]: a tarefa agendada que roda o `--aplicar`.
+//! - [`exclusao`]: a janela e o `--aplicar` não mexem no estado juntos.
 
 pub mod app;
 pub mod atualizacao;
 pub mod deteccao;
+pub mod exclusao;
 pub mod motor;
 pub mod nucleo;
+pub mod tarefa;
 
 /// Versão do app e hora UTC atual, para os registros (`0.6.0 2026-12-02 13:45:00Z`).
 pub fn versao_e_hora() -> String {
