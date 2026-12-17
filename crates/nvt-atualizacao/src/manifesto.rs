@@ -1,20 +1,17 @@
-//! Manifesto `atualizacao.json` e sua assinatura Minisign (§6.1, §6.2, U-10..U-13).
+//! Manifesto `atualizacao.json` (§6.1).
 
 use std::fmt;
 
-use minisign_verify::{Error as ErroMinisign, Signature};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::chave::Chave;
 use crate::versao::Versao;
-use crate::{LIMITE_ASSINATURA, LIMITE_MANIFESTO, LIMITE_MSI, PRODUTO};
+use crate::{LIMITE_MANIFESTO, LIMITE_MSI, PRODUTO, URL_REPOSITORIO};
 
 /// Único `formato` aceito.
 pub const FORMATO: u64 = 1;
 
-/// Manifesto já validado; a origem só é provada quando vem de
-/// [`verificar_manifesto`].
+/// Manifesto já validado por [`ler_manifesto`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifesto {
     pub versao: Versao,
@@ -28,29 +25,17 @@ pub struct Manifesto {
 impl Manifesto {
     /// URL do MSI, derivada da versão (nunca lida do manifesto).
     pub fn url_msi(&self) -> String {
-        url_msi(self.versao)
+        format!(
+            "{URL_REPOSITORIO}/releases/download/v{}/{}",
+            self.versao,
+            nome_msi(self.versao)
+        )
     }
 }
 
-/// Motivo de recusa do manifesto ou da assinatura.
+/// Motivo de recusa do manifesto.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErroVerificacao {
-    /// A chave oficial ainda é o marcador provisório: recusa tudo.
-    ChaveProvisoria,
-    ChaveInvalida,
-    AssinaturaGrande,
-    AssinaturaMalformada,
-    /// Assinatura `Ed` (sem pré-hash): recusada (`allow_legacy=false`).
-    AssinaturaLegada,
-    /// Assinada por outra chave (id diferente).
-    ChaveDiferente,
-    /// Ed25519 não confere (dados, assinatura ou comentário confiável adulterados).
-    AssinaturaInvalida,
-    /// Comentário confiável diferente do esperado para o manifesto.
-    ComentarioDiferente {
-        esperado: String,
-        recebido: String,
-    },
     ManifestoGrande,
     /// JSON inválido, BOM, campo ausente/desconhecido ou tipo errado.
     ManifestoMalformado(String),
@@ -66,16 +51,6 @@ impl fmt::Display for ErroVerificacao {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use ErroVerificacao::*;
         match self {
-            ChaveProvisoria => f.write_str("chave oficial provisória: atualização desativada"),
-            ChaveInvalida => f.write_str("chave pública inválida"),
-            AssinaturaGrande => f.write_str("assinatura maior que o limite"),
-            AssinaturaMalformada => f.write_str("assinatura malformada"),
-            AssinaturaLegada => f.write_str("assinatura legada (sem pré-hash) recusada"),
-            ChaveDiferente => f.write_str("assinatura de outra chave"),
-            AssinaturaInvalida => f.write_str("assinatura inválida"),
-            ComentarioDiferente { esperado, recebido } => {
-                write!(f, "comentário confiável {recebido:?} ≠ {esperado:?}")
-            }
             ManifestoGrande => f.write_str("manifesto maior que o limite"),
             ManifestoMalformado(m) => write!(f, "manifesto malformado: {m}"),
             FormatoDesconhecido(n) => write!(f, "formato desconhecido ({n})"),
@@ -101,21 +76,10 @@ struct Bruto {
     sha256: String,
 }
 
-// Os três formatos abaixo continuam "nv-tuner" de propósito: as versões já
-// instaladas exigem exatamente estes textos e este nome de arquivo (ver
-// `PRODUTO`).
-
-/// Comentário confiável exato da assinatura do manifesto.
-pub fn comentario_manifesto(versao: Versao) -> String {
-    format!("nv-tuner atualizacao formato={FORMATO} versao={versao}")
-}
-
-/// Comentário confiável da assinatura do MSI.
-pub fn comentario_msi(versao: Versao, sha256: &str) -> String {
-    format!("nv-tuner msi versao={versao} sha256={sha256}")
-}
-
 /// `nv-tuner-<versao>-x64.msi`.
+///
+/// Continua "nv-tuner" de propósito: as versões já instaladas exigem exatamente
+/// este nome de arquivo (ver `PRODUTO`).
 pub fn nome_msi(versao: Versao) -> String {
     format!("nv-tuner-{versao}-x64.msi")
 }
@@ -125,30 +89,17 @@ pub fn nome_log(versao: Versao) -> String {
     format!("instalacao-{versao}.log")
 }
 
-/// URL do MSI derivada da versão.
-pub fn url_msi(versao: Versao) -> String {
-    format!(
-        "{}/releases/download/v{versao}/{}",
-        crate::url_base(),
-        nome_msi(versao)
-    )
-}
-
 /// SHA-256 em hexadecimal minúsculo.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-pub(crate) fn hex(b: &[u8]) -> String {
     use fmt::Write;
-    let mut s = String::with_capacity(b.len() * 2);
-    for x in b {
+    let mut s = String::with_capacity(64);
+    for x in Sha256::digest(bytes) {
         let _ = write!(s, "{x:02x}");
     }
     s
 }
 
-/// JSON canônico do manifesto (para `nvt-assinar manifesto`).
+/// JSON canônico do manifesto (usado pelo exemplo `manifesto`, na publicação).
 pub fn gerar_manifesto_json(versao: Versao, tamanho: u64, sha256: &str) -> String {
     format!(
         "{{\n  \"formato\": {FORMATO},\n  \"produto\": \"{PRODUTO}\",\n  \"versao\": \"{versao}\",\n  \"msi\": \"{}\",\n  \"tamanho\": {tamanho},\n  \"sha256\": \"{sha256}\"\n}}\n",
@@ -158,15 +109,6 @@ pub fn gerar_manifesto_json(versao: Versao, tamanho: u64, sha256: &str) -> Strin
 
 fn sha_valido(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// Verifica com a chave oficial (falha fechada com [`ErroVerificacao::ChaveProvisoria`]).
-pub fn verificar_manifesto_oficial(
-    manifesto: &[u8],
-    assinatura: &[u8],
-) -> Result<Manifesto, ErroVerificacao> {
-    let chave = Chave::oficial()?;
-    verificar_manifesto(manifesto, assinatura, &chave)
 }
 
 /// Decodifica e valida o JSON do manifesto: limite de tamanho, sem BOM, só os
@@ -210,47 +152,9 @@ pub fn ler_manifesto(manifesto: &[u8]) -> Result<Manifesto, ErroVerificacao> {
     })
 }
 
-/// Verifica a assinatura sobre os bytes recebidos e só então decodifica e valida (U-10).
-pub fn verificar_manifesto(
-    manifesto: &[u8],
-    assinatura: &[u8],
-    chave: &Chave,
-) -> Result<Manifesto, ErroVerificacao> {
-    if assinatura.len() > LIMITE_ASSINATURA {
-        return Err(ErroVerificacao::AssinaturaGrande);
-    }
-    if manifesto.len() > LIMITE_MANIFESTO {
-        return Err(ErroVerificacao::ManifestoGrande);
-    }
-    let texto_sig =
-        std::str::from_utf8(assinatura).map_err(|_| ErroVerificacao::AssinaturaMalformada)?;
-    let sig = Signature::decode(texto_sig).map_err(|_| ErroVerificacao::AssinaturaMalformada)?;
-    chave
-        .pk
-        .verify(manifesto, &sig, false)
-        .map_err(|e| match e {
-            ErroMinisign::UnexpectedAlgorithm | ErroMinisign::UnsupportedLegacyMode => {
-                ErroVerificacao::AssinaturaLegada
-            }
-            ErroMinisign::UnexpectedKeyId => ErroVerificacao::ChaveDiferente,
-            _ => ErroVerificacao::AssinaturaInvalida,
-        })?;
-
-    let m = ler_manifesto(manifesto)?;
-    let esperado = comentario_manifesto(m.versao);
-    if sig.trusted_comment() != esperado {
-        return Err(ErroVerificacao::ComentarioDiferente {
-            esperado,
-            recebido: sig.trusted_comment().to_string(),
-        });
-    }
-    Ok(m)
-}
-
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::teste::{assinar, par, para_legada};
 
     const SHA: &str = "3f2a9c0000000000000000000000000000000000000000000000000000000001";
 
@@ -258,21 +162,9 @@ mod testes {
         gerar_manifesto_json(v.parse().unwrap(), 4_718_592, SHA)
     }
 
-    fn assinado(corpo: &str, comentario: &str) -> (Vec<u8>, Vec<u8>) {
-        (
-            corpo.as_bytes().to_vec(),
-            assinar(par(), corpo.as_bytes(), comentario).into_bytes(),
-        )
-    }
-
     #[test]
     fn manifesto_valido() {
-        let p = par();
-        let (m, s) = assinado(
-            &json("0.1.0"),
-            "nv-tuner atualizacao formato=1 versao=0.1.0",
-        );
-        let r = verificar_manifesto(&m, &s, &p.chave()).unwrap();
+        let r = ler_manifesto(json("0.1.0").as_bytes()).unwrap();
         assert_eq!(r.versao, Versao::nova(0, 1, 0));
         assert_eq!(r.msi, "nv-tuner-0.1.0-x64.msi");
         assert_eq!(
@@ -282,92 +174,7 @@ mod testes {
     }
 
     #[test]
-    fn dados_trocados() {
-        let p = par();
-        let (_, s) = assinado(&json("0.1.0"), &comentario_manifesto(Versao::nova(0, 1, 0)));
-        let outro = json("0.1.0").replace("4718592", "4718593");
-        assert_eq!(
-            verificar_manifesto(outro.as_bytes(), &s, &p.chave()),
-            Err(ErroVerificacao::AssinaturaInvalida)
-        );
-    }
-
-    #[test]
-    fn comentario_de_outra_versao() {
-        let p = par();
-        let (m, s) = assinado(
-            &json("0.2.0"),
-            "nv-tuner atualizacao formato=1 versao=0.1.0",
-        );
-        assert!(matches!(
-            verificar_manifesto(&m, &s, &p.chave()),
-            Err(ErroVerificacao::ComentarioDiferente { .. })
-        ));
-    }
-
-    #[test]
-    fn comentario_confiavel_adulterado() {
-        let p = par();
-        let (m, s) = assinado(
-            &json("0.1.0"),
-            "nv-tuner atualizacao formato=1 versao=0.1.0",
-        );
-        let s = String::from_utf8(s)
-            .unwrap()
-            .replace("versao=0.1.0", "versao=0.1.1");
-        assert_eq!(
-            verificar_manifesto(&m, s.as_bytes(), &p.chave()),
-            Err(ErroVerificacao::AssinaturaInvalida)
-        );
-    }
-
-    #[test]
-    fn assinatura_legada_recusada() {
-        let p = par();
-        let (m, s) = assinado(&json("0.1.0"), &comentario_manifesto(Versao::nova(0, 1, 0)));
-        let leg = para_legada(std::str::from_utf8(&s).unwrap());
-        assert_eq!(
-            verificar_manifesto(&m, leg.as_bytes(), &p.chave()),
-            Err(ErroVerificacao::AssinaturaLegada)
-        );
-    }
-
-    #[test]
-    fn chave_errada() {
-        let (m, s) = assinado(&json("0.1.0"), &comentario_manifesto(Versao::nova(0, 1, 0)));
-        let outra = crate::teste::novo_par();
-        assert_eq!(
-            verificar_manifesto(&m, &s, &outra.chave()),
-            Err(ErroVerificacao::ChaveDiferente)
-        );
-    }
-
-    #[test]
-    fn assinatura_truncada_ausente_ou_grande() {
-        let p = par();
-        let (m, s) = assinado(&json("0.1.0"), &comentario_manifesto(Versao::nova(0, 1, 0)));
-        for sig in [&s[..s.len() / 2], &b""[..], &vec![b'a'; 5000][..]] {
-            assert!(verificar_manifesto(&m, sig, &p.chave()).is_err());
-        }
-    }
-
-    #[test]
-    fn chave_provisoria_recusa_tudo() {
-        let (m, s) = assinado(&json("0.1.0"), &comentario_manifesto(Versao::nova(0, 1, 0)));
-        if crate::chave_oficial_provisoria() {
-            assert_eq!(
-                verificar_manifesto_oficial(&m, &s),
-                Err(ErroVerificacao::ChaveProvisoria)
-            );
-        } else {
-            assert!(verificar_manifesto_oficial(&m, &s).is_err());
-        }
-    }
-
-    #[test]
     fn campos_fora_do_formato() {
-        let p = par();
-        let c = comentario_manifesto(Versao::nova(0, 1, 0));
         let base = json("0.1.0");
         type Caso = (String, fn(&ErroVerificacao) -> bool);
         let casos: Vec<Caso> = vec![
@@ -400,19 +207,18 @@ mod testes {
             }),
         ];
         for (corpo, ok) in casos {
-            let (m, s) = assinado(&corpo, &c);
-            let e = verificar_manifesto(&m, &s, &p.chave()).unwrap_err();
+            let e = ler_manifesto(corpo.as_bytes()).unwrap_err();
             assert!(ok(&e), "{corpo}: {e:?}");
         }
-        let (m, s) = assinado(&json("0.1.0").replace("0.1.0", "0.1"), &c);
+        let m = json("0.1.0").replace("0.1.0", "0.1");
         assert_eq!(
-            verificar_manifesto(&m, &s, &p.chave()),
+            ler_manifesto(m.as_bytes()),
             Err(ErroVerificacao::VersaoInvalida)
         );
     }
 
     #[test]
-    fn ler_manifesto_sem_assinatura() {
+    fn campos_lidos_e_limite_de_tamanho() {
         let m = ler_manifesto(json("0.1.0").as_bytes()).unwrap();
         assert_eq!(m.versao, Versao::nova(0, 1, 0));
         assert_eq!(m.msi, "nv-tuner-0.1.0-x64.msi");

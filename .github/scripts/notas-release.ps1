@@ -1,5 +1,5 @@
 ﻿# Monta título e notas de uma release: template + seção "## [X.Y.Z]" do CHANGELOG.md.
-# Usado pelo release.yml e para regenerar releases já publicadas.
+# Usado pelo instalador/publicar.ps1 e para regenerar releases já publicadas.
 # Escreve as notas em -Saida e imprime o título na saída padrão.
 param(
   [Parameter(Mandatory)] [string] $Tag,

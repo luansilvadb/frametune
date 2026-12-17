@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use nvt_atualizacao::{
-    LIMITE_MANIFESTO, LIMITE_MSI, Manifesto, Versao, ler_manifesto, nome_msi, politica_url,
-    sha256_hex, url_manifesto,
+    LIMITE_MANIFESTO, LIMITE_MSI, Manifesto, URL_MANIFESTO, Versao, ler_manifesto, nome_msi,
+    politica_url, sha256_hex,
 };
 
 use http::{ErroRede, Rede};
@@ -38,7 +38,7 @@ pub fn verificar() -> Result<Option<Manifesto>, String> {
 }
 
 fn verificar_com(rede: &impl Rede, instalada: Versao) -> Result<Option<Manifesto>, String> {
-    let url = politica_url(&url_manifesto()).map_err(|e| format!("URL recusada: {e:?}"))?;
+    let url = politica_url(URL_MANIFESTO).map_err(|e| format!("URL recusada: {e:?}"))?;
     let manifesto = match rede.obter(&url, LIMITE_MANIFESTO as u64) {
         Ok(r) => r.corpo,
         // Nenhuma release com atualizador ainda.
@@ -136,8 +136,8 @@ mod testes {
         assert!(e.starts_with("manifesto malformado"), "{e}");
     }
 
-    /// Só o manifesto está na fila da rede falsa: um segundo pedido (a
-    /// assinatura, por exemplo) falharia com status 599.
+    /// Só o manifesto está na fila da rede falsa: um segundo pedido falharia
+    /// com status 599.
     #[test]
     fn versao_maior_e_aceita_so_com_o_manifesto() {
         let nova: Versao = "1.2.4".parse().unwrap();

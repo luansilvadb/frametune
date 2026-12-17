@@ -54,10 +54,9 @@ no app ou no lançamento:
 | Crate | Papel |
 |---|---|
 | `nvt-drs` | NVAPI DRS |
-| `nvt-atualizacao` | Verificador do manifesto de atualização |
-| `nvt-assinar` | Assinatura das releases |
+| `nvt-atualizacao` | Leitor do manifesto de atualização |
 
-Antes de abrir o PR, rode (o CI roda o mesmo):
+Antes do commit, rode:
 
 ```powershell
 cargo fmt --all -- --check
@@ -70,156 +69,31 @@ tela e no Windows (com a lista permitida), Desfazer tudo, a trava de jogo ou
 anticheat aberto, conferência da atualização e a carga das regras e das tabelas
 de detecção embutidas. Teste novo só se proteger uma dessas coisas.
 Teste que precisa do driver NVIDIA ou de administrador é
-`#[ignore = "motivo"]`: o CI não tem GPU NVIDIA, e nada grava no DRS em teste
-não ignorado.
+`#[ignore = "motivo"]`, porque lê ou grava no PC de quem roda. Nada grava no
+DRS em teste não ignorado.
 
 Textos voltados ao usuário, documentação e mensagens de commit são em
 português do Brasil, com acentuação correta.
 
-## Chave de assinatura
-
-> **Nota (17/12/2026).** A partir da 0.17.1, o app não exige mais a assinatura.
-> Ela continua sendo gerada na 0.17.1 só para as versões até a 0.17.0 poderem
-> atualizar, e sai na 0.17.2
-> ([decisão 30](regras/direcao.md#manutenção)).
-
-Até a 0.17.0, a atualização automática só instala o que foi assinado com a
-chave Minisign do projeto. A pública fica em
-[`instalador/frametune-minisign.pub`](instalador/frametune-minisign.pub) e é
-embutida nos binários por `include_str!`; a secreta fica só no secret
-`NV_TUNER_MINISIGN_KEY` do Environment `release`, sem cópia que dê para
-recuperar.
-
-A chave oficial (ID `8F707ABC3095F8DE`), o Environment e o secret já existem.
-Os passos abaixo servem para recuperação (perda da chave) e rotação.
-
-### Gerar a chave (uma vez, máquina confiável, de preferência offline)
-
-```powershell
-# Fora do repositório; a ferramenta não sobrescreve arquivos existentes.
-cargo run -p nvt-assinar -- gerar-chave --publica C:\chave\nv-tuner-minisign.pub --secreta C:\chave\nv-tuner-minisign.key
-```
-
-A chave é gerada **sem senha** (o workflow assina sem interação); equivale a
-`minisign -G -W`.
-
-### Gravar o secret
-
-O `.key` tem duas linhas e o GitHub mascara os logs **por linha**. Grave **só a
-segunda linha** (base64): o `nvt-assinar assinar` aceita essa linha e remonta a
-chave.
-
-```powershell
-# GitHub CLI autenticado como mantenedor; a linha vai pelo pipe, sem eco no terminal.
-(Get-Content C:\chave\nv-tuner-minisign.key)[1] | gh secret set NV_TUNER_MINISIGN_KEY --env release --repo luansilvadb/frametune
-gh secret list --env release --repo luansilvadb/frametune   # mostra só nome e data
-```
-
-**Não** crie o secret no nível do repositório: só o job ligado ao Environment
-`release` pode lê-lo.
-
-### Environment, ruleset de tags e proteção da `main`
-
-O `release.yml` só entrega o secret depois de conferir, num job sem secret,
-que o commit da tag está na `main` com CI verde. O que sobra é quem consegue
-pôr código na `main` ou criar uma tag `v*`. Três configurações fecham isso:
-
-1. **Environment `release`**: *Settings → Environments*, com *Selected branches
-   and tags* e só a regra de **tag** `v*`. Hoje está **sem** revisores
-   obrigatórios (decisão do mantenedor, 2026-11-26); com eles, cada lançamento
-   esperaria a aprovação antes de o job `msi` ler o secret. Risco que fica:
-   quem puder criar uma tag `v*` num commit da `main` com CI verde publica uma
-   release assinada sem aprovação; o workflow sozinho não fecha isso, o que
-   protege é a conta do mantenedor e os itens 2 e 3. Pela CLI:
-
-   ```powershell
-   gh api -X PUT repos/luansilvadb/frametune/environments/release -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"
-   gh api -X POST repos/luansilvadb/frametune/environments/release/deployment-branch-policies -f name="v*" -f type=tag
-   ```
-
-2. **Ruleset de tags**: *Settings → Rules → Rulesets → New tag ruleset*, alvo
-   `v*`, com *Restrict creations*, *Restrict updates* e *Restrict deletions* e
-   só o mantenedor na lista de *bypass*.
-3. **Proteção da `main`**: *New branch ruleset*, alvo `main`, exigindo pull
-   request e o status do workflow `CI` e bloqueando *force push* e exclusão.
-
-### Publicar a chave pública
-
-```powershell
-Copy-Item C:\chave\nv-tuner-minisign.pub instalador\frametune-minisign.pub
-cargo test -p nvt-atualizacao   # a chave decodifica e não é a de teste
-git add instalador/frametune-minisign.pub
-git commit -m "Chave pública oficial de atualização"
-```
-
-A primeira versão lançada com essa chave é a primeira que aceita atualizações;
-quem tem versão anterior instala essa à mão uma vez.
-
-### Backup e perda
-
-- Guarde `nv-tuner-minisign.key` em **dois meios offline** (ex.: pendrive
-  cifrado + cofre de senhas) e apague a cópia da máquina de trabalho.
-- **Sem a chave, nenhuma máquina na 0.17.0 ou anterior aceita atualizações.**
-  Perdida a chave, é preciso gerar outra, publicar uma versão com a pública nova
-  e **reinstalar à mão nessas máquinas**.
-- Vazamento: faça a rotação abaixo o quanto antes; não há revogação online.
-
-### Rotação
-
-1. Gere a chave nova offline (`gerar-chave` em outra pasta) e faça backup.
-2. Publique a versão **N** assinada pela chave **antiga** (secret ainda antigo),
-   com a pública **nova** em `instalador/frametune-minisign.pub`.
-3. Com N já Latest, troque o secret pela linha base64 da chave nova; de N+1 em
-   diante o workflow assina com ela.
-4. Máquinas que pularem N continuam aceitando só a antiga: N é intermediária
-   obrigatória enquanto houver máquinas antigas. Se a chave antiga vazou, essas
-   máquinas precisam de reinstalação manual.
-
-### Verificação manual (usuários)
-
-Cada release traz `nv-tuner-X.Y.Z-x64.msi.minisig` e `atualizacao.json.minisig`.
-Com o [minisign](https://jedisct1.github.io/minisign/) oficial e o
-`instalador/frametune-minisign.pub` do repositório:
-
-```powershell
-minisign -Vm nv-tuner-X.Y.Z-x64.msi -p frametune-minisign.pub
-minisign -Vm atualizacao.json -p frametune-minisign.pub
-```
-
-O comentário confiável exibido deve ser `nv-tuner msi versao=X.Y.Z sha256=<hash>`
-(e `nv-tuner atualizacao formato=1 versao=X.Y.Z` para o manifesto). Com o
-repositório, `cargo run -p nvt-assinar -- verificar --dir <pasta com os cinco
-arquivos>` confere as duas assinaturas de uma vez.
-
 ## Como lançar uma versão
 
-O workflow [`release.yml`](.github/workflows/release.yml) cria a release quando
-uma tag `vX.Y.Z` chega ao GitHub:
+A versão é publicada do PC do dono, com um comando. O PC precisa de:
 
-- o job `verificar`, **sem** o secret, exige que o commit da tag esteja na
-  `main` com o `CI` de push verde (espera até 30 min), que a tag bata com o
-  `Cargo.toml` e seja **maior** que a Latest, a feature `laboratorio` desligada
-  e que a chave embutida **não** é a provisória;
-- o job `msi`, no Environment `release`, compila esse SHA exato, gera e assina
-  o MSI, cria a release em **rascunho**, baixa os arquivos e roda
-  `nvt-assinar verificar --dir`, anexa uma cópia do MSI com o nome
-  `FrameTune-X.Y.Z-x64.msi` (para quem baixa pela página) e só então publica
-  como **normal e Latest**.
-
-As notas saem de
-[`.github/release-notes-template.md`](.github/release-notes-template.md) + a
-seção da versão no [`CHANGELOG.md`](CHANGELOG.md). Cada máquina vê a versão
-nova na próxima vez que o app for aberto.
+- Rust stable (MSVC);
+- .NET SDK 8+;
+- `gh` conectado, com permissão de gravar no repositório.
 
 1. **CHANGELOG.** Renomeie `## [Não lançado]` para `## [X.Y.Z] - AAAA-MM-DD`,
-   crie um `## [Não lançado]` vazio acima e atualize os links do rodapé. Sem a
-   seção `## [X.Y.Z]`, o workflow falha antes de criar a release.
+   crie um `## [Não lançado]` vazio acima e atualize os links do rodapé.
 2. **Versão.** Suba `version` em `[workspace.package]` do `Cargo.toml` para
    `X.Y.Z` e rode `cargo build` para atualizar o `Cargo.lock`.
-3. **Commit** na `main` (por pull request, com CI verde).
-4. **Tag** num commit que já está na `main`: `git tag vX.Y.Z` e
-   `git push origin vX.Y.Z`. Tag em commit fora da `main` nunca publica.
-5. Acompanhe o workflow em *Actions* e confira a release publicada.
+3. **Commit** na `main` e `git push`.
+4. **Publicação.** Rode `instalador\publicar.ps1`. Para ensaiar antes, rode com
+   `-SemPublicar`, que faz tudo menos publicar.
+
+O script confere o repositório, a versão e o CHANGELOG, roda os testes, gera o
+MSI e o `atualizacao.json` e publica a release como Latest. Cada máquina vê a
+versão nova na próxima vez que o app for aberto.
 
 Redação do CHANGELOG (vale também para commits):
 
@@ -231,21 +105,14 @@ Redação do CHANGELOG (vale também para commits):
   ponto-e-vírgula, listas longas, subtítulos ou imagens.
 - O título da release é só `FrameTune vX.Y.Z`.
 
-### Se o workflow falhar depois do rascunho
+### Se o script falhar depois do rascunho
 
-A release fica em **rascunho** (nunca vira Latest, então nenhuma máquina a vê).
-Corrija a causa e, antes de reexecutar, apague o rascunho (a tag continua):
+Nenhum PC vê o rascunho. Apague-o e rode o script de novo:
 
 ```powershell
-gh release delete vX.Y.Z --repo luansilvadb/frametune --yes
-gh run rerun <id-da-execução> --repo luansilvadb/frametune
+gh release delete vX.Y.Z --yes
+instalador\publicar.ps1
 ```
-
-Se a correção exigir commit novo, apague também a tag
-(`gh release delete vX.Y.Z --repo luansilvadb/frametune --cleanup-tag --yes` e
-`git tag -d vX.Y.Z`) e crie-a de novo no commit corrigido. Nunca publique um
-rascunho à mão: a verificação e a espera do CI são o que garante o que as
-máquinas vão instalar.
 
 ## Licença
 

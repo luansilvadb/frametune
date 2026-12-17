@@ -308,3 +308,19 @@ que guias e otimizadores estragam.
     - **Risco aceito:** o SHA-256 vem do mesmo lugar que o MSI, então detecta
       download corrompido, não troca maliciosa. A proteção passa a ser a conta
       do GitHub, com verificação em duas etapas.
+
+    Atualizado em 17/12/2026: a 0.17.2 só é publicada depois que todos os PCs
+    estiverem na 0.17.1. O secret `NV_TUNER_MINISIGN_KEY` é apagado depois que
+    um PC passar sozinho da 0.17.1 para a 0.17.2.
+31. **Publicação deste PC, sem CI** (17/12/2026). A 0.17.2 tira o CI e o
+    workflow de release do GitHub. A versão passa a ser publicada do PC do dono
+    com um comando, `instalador\publicar.ps1`
+    ([como lançar](../CONTRIBUTING.md#como-lançar-uma-versão)).
+
+    - **Motivo:** o processo antigo levava cerca de 17 a 20 minutos por versão,
+      quase tudo compilação do zero e conferência repetida, e o projeto está em
+      manutenção para poucas pessoas.
+    - **O que fica:** os testes, porque o app grava no driver e no Windows como
+      administrador. O comando os roda antes de publicar.
+    - **Custo aceito:** lançar uma versão depende do PC do dono, com Rust,
+      .NET SDK e `gh`.
