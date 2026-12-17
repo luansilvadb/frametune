@@ -1,6 +1,7 @@
-//! Atualização ao abrir o app: consulta o manifesto assinado da release
-//! Latest no GitHub, baixa o MSI, confere tamanho e SHA-256 e chama o
-//! `msiexec` por uma cópia de espera do executável (ver [`abrir`]).
+//! Atualização ao abrir o app: consulta o manifesto da release Latest no
+//! GitHub, baixa o MSI, confere tamanho e SHA-256 e chama o `msiexec` por uma
+//! cópia de espera do executável (ver [`abrir`]). A confiança na origem vem do
+//! HTTPS, da lista de hosts permitidos e da conta do GitHub.
 //! Nada roda em segundo plano.
 
 pub mod abrir;
@@ -13,8 +14,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use nvt_atualizacao::{
-    LIMITE_ASSINATURA, LIMITE_MANIFESTO, LIMITE_MSI, Manifesto, Versao, nome_msi, politica_url,
-    sha256_hex, url_assinatura, url_manifesto, verificar_manifesto_oficial,
+    LIMITE_MANIFESTO, LIMITE_MSI, Manifesto, Versao, ler_manifesto, nome_msi, politica_url,
+    sha256_hex, url_manifesto,
 };
 
 use http::{ErroRede, Rede};
@@ -30,25 +31,21 @@ fn cliente() -> Result<impl Rede, String> {
     http::Cliente::nova(Arc::new(AtomicBool::new(false))).map_err(|e| e.to_string())
 }
 
-/// Versão nova publicada e assinada, se houver.
+/// Versão nova publicada, se houver.
 pub fn verificar() -> Result<Option<Manifesto>, String> {
     let rede = cliente()?;
     verificar_com(&rede, versao_instalada())
 }
 
 fn verificar_com(rede: &impl Rede, instalada: Versao) -> Result<Option<Manifesto>, String> {
-    let url = |u: String| politica_url(&u).map_err(|e| format!("URL recusada: {e:?}"));
-    let manifesto = match rede.obter(&url(url_manifesto())?, LIMITE_MANIFESTO as u64) {
+    let url = politica_url(&url_manifesto()).map_err(|e| format!("URL recusada: {e:?}"))?;
+    let manifesto = match rede.obter(&url, LIMITE_MANIFESTO as u64) {
         Ok(r) => r.corpo,
         // Nenhuma release com atualizador ainda.
         Err(ErroRede::NaoEncontrado) => return Ok(None),
         Err(e) => return Err(format!("consulta da versão: {e}")),
     };
-    let assinatura = rede
-        .obter(&url(url_assinatura())?, LIMITE_ASSINATURA as u64)
-        .map_err(|e| format!("consulta da assinatura: {e}"))?
-        .corpo;
-    let m = verificar_manifesto_oficial(&manifesto, &assinatura).map_err(|e| e.to_string())?;
+    let m = ler_manifesto(&manifesto).map_err(|e| e.to_string())?;
     Ok((m.versao > instalada).then_some(m))
 }
 
@@ -103,7 +100,7 @@ fn baixar(rede: &impl Rede, m: &Manifesto, pasta: &Path) -> Result<PathBuf, Stri
     let bytes = fs::read(&destino).map_err(erro)?;
     if n != m.tamanho || bytes.len() as u64 != m.tamanho || sha256_hex(&bytes) != m.sha256 {
         let _ = fs::remove_file(&destino);
-        return Err("o arquivo baixado não confere com o manifesto assinado".into());
+        return Err("o arquivo baixado não confere com o manifesto".into());
     }
     Ok(destino)
 }
@@ -111,6 +108,8 @@ fn baixar(rede: &impl Rede, m: &Manifesto, pasta: &Path) -> Result<PathBuf, Stri
 #[cfg(test)]
 mod testes {
     use std::io;
+
+    use nvt_atualizacao::gerar_manifesto_json;
 
     use super::http::{Cliente, FonteFalsa, RespostaBruta};
     use super::*;
@@ -131,9 +130,36 @@ mod testes {
     }
 
     #[test]
-    fn manifesto_sem_assinatura_valida_e_recusado() {
-        let r = rede(vec![resp(200, b"{}"), resp(200, b"lixo")]);
-        assert!(verificar_com(&r, versao_instalada()).is_err());
+    fn manifesto_malformado_e_recusado() {
+        let r = rede(vec![resp(200, b"{}")]);
+        let e = verificar_com(&r, versao_instalada()).unwrap_err();
+        assert!(e.starts_with("manifesto malformado"), "{e}");
+    }
+
+    /// Só o manifesto está na fila da rede falsa: um segundo pedido (a
+    /// assinatura, por exemplo) falharia com status 599.
+    #[test]
+    fn versao_maior_e_aceita_so_com_o_manifesto() {
+        let nova: Versao = "1.2.4".parse().unwrap();
+        let json = gerar_manifesto_json(nova, 9, &"0".repeat(64));
+        let r = rede(vec![resp(200, json.as_bytes())]);
+        let m = verificar_com(&r, "1.2.3".parse().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(m.versao, nova);
+    }
+
+    #[test]
+    fn versao_igual_ou_menor_nao_atualiza() {
+        for publicada in ["1.2.3", "1.2.2"] {
+            let json = gerar_manifesto_json(publicada.parse().unwrap(), 9, &"0".repeat(64));
+            let r = rede(vec![resp(200, json.as_bytes())]);
+            assert_eq!(
+                verificar_com(&r, "1.2.3".parse().unwrap()),
+                Ok(None),
+                "{publicada}"
+            );
+        }
     }
 
     #[test]

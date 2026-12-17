@@ -61,6 +61,8 @@ estão, no detalhe, em [`README.md`](README.md#princípios).
    21).
 9. **Sem NVIDIA** (0.15.0). O app aplica o que é do Windows e pula o driver. O
    driver da AMD é eixo futuro.
+
+   Atualizado em 17/12/2026: o driver da AMD sai dos planos (decisão 27).
 10. **Checagem de pré-voo da BIOS** (0.17.0). Detecta poucas coisas com ganho
     comprovado pela régua. XMP/EXPO é o principal candidato. Mostra uma linha
     de guia só quando acha o problema.
@@ -144,6 +146,15 @@ estão, no detalhe, em [`README.md`](README.md#princípios).
     | 0.16.0 | Checagem de pré-voo da BIOS (feita) |
     | 0.17.0 | Driver NVIDIA profundo pela régua nova |
 
+    Atualizado em 17/12/2026 (decisões 28 e 30): a 0.17.0 está feita. A 0.17.1
+    e a 0.17.2 tiram a assinatura das atualizações. Depois, manutenção.
+
+    | Versão | O que traz |
+    |---|---|
+    | 0.17.0 | Driver NVIDIA profundo pela régua nova (feita) |
+    | 0.17.1 | O app deixa de exigir a assinatura das atualizações |
+    | 0.17.2 | O lançamento deixa de assinar |
+
 ## Versão 0.15.0
 
 A retriagem está em
@@ -179,6 +190,8 @@ fabricante. Elas não têm item próprio: estão registradas nas decisões 2, 6 
     Alto desempenho, o timer resolution e o modo Melhor desempenho. A ordem
     passa a ser 0.15.0 Windows e app sem NVIDIA, 0.16.0 checagem de pré-voo da
     BIOS.
+
+    Atualizado em 17/12/2026: o vigia não é gatilho da manutenção (decisão 28).
 22. **X3D de dois CCDs volta ao Equilibrado a partir de qualquer plano**
     (16/12/2026), inclusive o do AtlasOS e os de fabricante. É uma aplicação da
     decisão 20: a AMD recomenda o Equilibrado, e o risco é documentado, porque o
@@ -256,3 +269,42 @@ que guias e otimizadores estragam.
       jogo. O NVML (limite de energia, clocks, overclock e undervolt) seria
       outro tipo de ajuste, com risco de instabilidade e régua própria, e fica
       fora por enquanto.
+
+## Manutenção
+
+27. **Para quem é** (17/12/2026). O FrameTune é para o dono e poucos
+    conhecidos. Não há trabalho de distribuição, e o driver da AMD sai dos
+    planos. Atualiza a decisão 9.
+28. **Manutenção** (17/12/2026). O projeto entra em manutenção na 0.17.2. Só
+    volta a ter trabalho por um destes gatilhos:
+
+    | Gatilho | O que se faz |
+    |---|---|
+    | Depois de atualizar o driver ou o Windows, o app mostra erro ou um ajuste que não se resolve ao aplicar | Corrigir e lançar 0.17.x |
+    | Um ajuste faz mal: piora num jogo, conflito com anticheat ou falha de segurança | Corrigir ou retirar, com prioridade |
+    | Alguém passa a usar hardware em que uma correção nunca foi conferida: placa com rBAR, notebook com duas GPUs, X3D de dois CCDs | Conferir nesse PC e só mexer no código se falhar |
+    | Aparece um ajuste novo já com as 2 fontes que a régua exige | Avaliar pela régua, sem rodada periódica de pesquisa |
+
+    Não são gatilhos: o vigia (decisão 21), o driver da AMD, recurso novo por
+    vontade de construir e atualização de dependência sem falha de segurança.
+
+    Motivo: as varreduras do Windows, do ambiente e do driver renderam um único
+    ajuste novo, as otimizações para jogos em janela.
+29. **Como se descobre que algo parou** (17/12/2026). Por hábito. Quem usa abre
+    o app depois de atualizar o driver NVIDIA ou de uma atualização grande do
+    Windows. A janela mostra o erro e também busca versão nova. A falha da
+    tarefa do logon só fica no `aplicar.log`. Um aviso na tela foi considerado
+    e ficou fora, porque o dano de uma falha é baixo.
+30. **Atualização sem assinatura** (17/12/2026). A atualização continua
+    automática, por HTTPS, com tamanho e SHA-256 conferidos, mas deixa de exigir
+    a assinatura Minisign.
+
+    - **Motivo:** a chave secreta só existe no secret do GitHub, sem cópia que o
+      dono possa recuperar, e ele preferiu não depender dela.
+    - **Em duas versões:** a 0.17.1 ainda sai assinada, porque a 0.17.0 e as
+      anteriores exigem, e o app dela já não pede assinatura. A 0.17.2 tira a
+      assinatura do lançamento. Cada PC precisa passar pela 0.17.1; quem pular
+      instala a seguinte à mão.
+    - **Risco aceito:** o SHA-256 vem do mesmo lugar que o MSI, então detecta
+      download corrompido, não troca maliciosa. A proteção passa a ser a conta
+      do GitHub, com verificação em duas etapas.

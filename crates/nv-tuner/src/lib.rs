@@ -3,7 +3,7 @@
 //! - [`nucleo`]: regras, catálogo de settings e avaliador (puro, sem E/S).
 //! - [`deteccao`]: GPU, jogos instalados e fatos de cada jogo (somente leitura).
 //! - [`motor`]: plano contra o driver, gravação conferida e Desfazer tudo.
-//! - [`atualizacao`]: versão nova assinada, conferida ao abrir o app.
+//! - [`atualizacao`]: versão nova, procurada ao abrir o app.
 
 pub mod app;
 pub mod atualizacao;
