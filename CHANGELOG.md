@@ -5,7 +5,7 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
-## [0.17.2] - 2026-12-17
+## [0.17.2] - 2026-12-23
 
 - As releases deixam de trazer arquivos de assinatura.
 - O app continua se atualizando sozinho ao abrir.
