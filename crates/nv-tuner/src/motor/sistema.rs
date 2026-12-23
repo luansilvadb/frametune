@@ -221,7 +221,7 @@ pub fn itens(texto: &str) -> Vec<(String, String)> {
 pub fn com_item(texto: &str, nome: &str, valor: &str) -> String {
     let mut v = itens(texto);
     match v.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(nome)) {
-        Some(x) => x.1 = valor.to_owned(),
+        Some(x) => valor.clone_into(&mut x.1),
         None => v.push((nome.to_owned(), valor.to_owned())),
     }
     montar(&v)

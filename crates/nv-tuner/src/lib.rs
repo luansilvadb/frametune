@@ -15,6 +15,11 @@ pub mod motor;
 pub mod nucleo;
 pub mod tarefa;
 
+/// Texto em UTF-16 terminado em zero, como as APIs do Windows pedem.
+pub fn largo(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
 /// Versão do app e hora UTC atual, para os registros (`0.6.0 2026-12-02 13:45:00Z`).
 pub fn versao_e_hora() -> String {
     let s = std::time::SystemTime::now()

@@ -326,6 +326,199 @@ impl carga::Versionado for ArquivoCatalogo {
 /// Versão do formato de `settings.toml` e dos arquivos de regras.
 pub const VERSAO_SCHEMA: u32 = 1;
 
+impl DefSistemaBruto {
+    fn montar(self) -> DefSetting {
+        DefSetting {
+            nome: self.nome,
+            id: 0,
+            descricao: self.descricao,
+            valores: self.valores,
+            faixa: None,
+            governada_por: Vec::new(),
+            registro: Some(DefRegistro {
+                raiz: self.raiz,
+                chave: self.chave,
+                valor: self.valor,
+                item: self.item,
+                por_jogo: self.por_jogo,
+                correcao: self.ruim.map(|ruim| Correcao {
+                    ruim,
+                    apagar: self.apagar,
+                }),
+            }),
+            ambiente: None,
+        }
+    }
+}
+
+impl DefAmbienteBruto {
+    fn montar(self) -> DefSetting {
+        DefSetting {
+            nome: self.nome,
+            id: 0,
+            descricao: self.descricao,
+            valores: BTreeMap::from([("padrao".to_owned(), 0)]),
+            faixa: None,
+            governada_por: Vec::new(),
+            registro: None,
+            ambiente: Some(self.alvo),
+        }
+    }
+}
+
+/// Settings aceitas e erros acumulados durante a carga do catálogo, uma seção
+/// do arquivo por vez.
+struct Montagem<'a> {
+    arquivo: &'a str,
+    settings: BTreeMap<String, DefSetting>,
+    erros: Vec<ErroRegra>,
+}
+
+impl Montagem<'_> {
+    fn erro(&mut self, setting: &str, mensagem: impl Into<String>) {
+        self.erros.push(ErroRegra::Catalogo {
+            arquivo: self.arquivo.to_owned(),
+            setting: setting.to_owned(),
+            mensagem: mensagem.into(),
+        });
+    }
+
+    /// Nome duplicado é erro, e a setting já registrada fica.
+    fn registrar(&mut self, def: DefSetting) {
+        if self.settings.contains_key(&def.nome) {
+            self.erro(&def.nome, "nome duplicado");
+        } else {
+            self.settings.insert(def.nome.clone(), def);
+        }
+    }
+
+    /// `[[setting]]`: settings do driver. Devolve o índice ID DRS → nome.
+    fn carregar_driver(&mut self, defs: Vec<DefSetting>) -> BTreeMap<u32, String> {
+        let mut ids: BTreeMap<u32, String> = BTreeMap::new();
+        for def in defs {
+            self.validar_driver(&def);
+            if let Some(outra) = ids.insert(def.id, def.nome.clone()) {
+                self.erro(
+                    &def.nome,
+                    format!("ID 0x{:08X} já usado pela setting \"{outra}\"", def.id),
+                );
+            }
+            self.registrar(def);
+        }
+        ids
+    }
+
+    /// `[[sistema]]`: valores do registro do Windows.
+    fn carregar_sistema(&mut self, brutos: Vec<DefSistemaBruto>) {
+        for b in brutos {
+            self.validar_sistema(&b);
+            self.registrar(b.montar());
+        }
+    }
+
+    /// `[[ambiente]]`: ajustes do Windows fora do registro.
+    fn carregar_ambiente(&mut self, brutos: Vec<DefAmbienteBruto>) {
+        let mut alvos = Vec::new();
+        for b in brutos {
+            self.validar_nome(&b.nome);
+            // Dois nomes para o mesmo lugar brigariam pelo original.
+            if alvos.contains(&b.alvo) {
+                self.erro(&b.nome, "`alvo` já usado por outro ajuste");
+            }
+            alvos.push(b.alvo);
+            self.registrar(b.montar());
+        }
+    }
+
+    fn validar_nome(&mut self, nome: &str) {
+        if !nome_valido(nome) {
+            self.erro(nome, "nome deve ser snake_case (a-z, 0-9, _)");
+        }
+    }
+
+    fn validar_nomes_de_valores(&mut self, setting: &str, valores: &BTreeMap<String, u32>) {
+        for nome in valores.keys() {
+            if !nome_valido(nome) {
+                self.erro(
+                    setting,
+                    format!("nome de valor \"{nome}\" deve ser snake_case"),
+                );
+            }
+        }
+    }
+
+    fn validar_driver(&mut self, def: &DefSetting) {
+        self.validar_nome(&def.nome);
+        if def.valores.is_empty() && def.faixa.is_none() {
+            self.erro(&def.nome, "precisa de `valores` ou `faixa`");
+        }
+        if let Some(f) = def.faixa
+            && f.min > f.max
+        {
+            self.erro(
+                &def.nome,
+                format!("faixa inválida: min {} > max {}", f.min, f.max),
+            );
+        }
+        self.validar_nomes_de_valores(&def.nome, &def.valores);
+    }
+
+    fn validar_sistema(&mut self, b: &DefSistemaBruto) {
+        self.validar_nome(&b.nome);
+        if b.valores.is_empty() {
+            self.erro(&b.nome, "precisa de `valores`");
+        }
+        self.validar_nomes_de_valores(&b.nome, &b.valores);
+        self.validar_lugar(b);
+        self.validar_correcao(b);
+    }
+
+    /// Lugar no registro: na lista permitida e bem formado.
+    fn validar_lugar(&mut self, b: &DefSistemaBruto) {
+        if !CHAVES_PERMITIDAS.iter().any(|(r, c, v)| {
+            *r == b.raiz && c.eq_ignore_ascii_case(&b.chave) && v.eq_ignore_ascii_case(&b.valor)
+        }) {
+            self.erro(
+                &b.nome,
+                format!(
+                    "lugar fora da lista permitida: {:?}\\{}\\{}",
+                    b.raiz, b.chave, b.valor
+                ),
+            );
+        }
+        if b.chave.contains(MARCADOR_EXE) != b.por_jogo {
+            self.erro(
+                &b.nome,
+                format!("{MARCADOR_EXE} na chave e `por_jogo = true` andam juntos"),
+            );
+        }
+        if b.valor.trim().is_empty()
+            || b.valor.eq_ignore_ascii_case("Debugger")
+            || b.item
+                .as_deref()
+                .is_some_and(|i| i.trim().is_empty() || i.contains([';', '=']))
+        {
+            self.erro(&b.nome, "valor ou item do registro inválido");
+        }
+    }
+
+    /// `ruim` e `apagar`: o que o ajuste corrige e como.
+    fn validar_correcao(&mut self, b: &DefSistemaBruto) {
+        if let Some(ruim) = &b.ruim {
+            // Gravar um valor ruim faria o app corrigir sem parar.
+            if let Some((nome, _)) = b.valores.iter().find(|(_, v)| ruim.pega(**v)) {
+                self.erro(&b.nome, format!("o valor \"{nome}\" está entre os ruins"));
+            }
+        } else if b.apagar {
+            self.erro(&b.nome, "`apagar` exige `ruim`");
+        }
+        if b.apagar && b.item.is_some() {
+            // Apagar levaria os outros itens junto.
+            self.erro(&b.nome, "`apagar` não vale para um `item`");
+        }
+    }
+}
+
 /// Catálogo validado.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Catalogo {
@@ -340,174 +533,27 @@ impl Catalogo {
         let lido =
             carga::ler::<ArquivoCatalogo>(arquivo, conteudo).map_err(|e| ErrosRegras(vec![e]))?;
         let bruto = lido.dados;
-        let mut erros = Vec::new();
+        let mut montagem = Montagem {
+            arquivo,
+            settings: BTreeMap::new(),
+            erros: Vec::new(),
+        };
         if let Some(encontrada) = lido.versao_errada {
-            erros.push(ErroRegra::VersaoSchema {
+            montagem.erros.push(ErroRegra::VersaoSchema {
                 arquivo: arquivo.to_owned(),
                 encontrada,
             });
         }
-        let mut settings = BTreeMap::new();
-        let mut ids: BTreeMap<u32, String> = BTreeMap::new();
-        for def in bruto.setting {
-            let erro = |mensagem: String| ErroRegra::Catalogo {
-                arquivo: arquivo.to_owned(),
-                setting: def.nome.clone(),
-                mensagem,
-            };
-            if !nome_valido(&def.nome) {
-                erros.push(erro("nome deve ser snake_case (a-z, 0-9, _)".into()));
-            }
-            if def.valores.is_empty() && def.faixa.is_none() {
-                erros.push(erro("precisa de `valores` ou `faixa`".into()));
-            }
-            if let Some(f) = def.faixa
-                && f.min > f.max
-            {
-                erros.push(erro(format!(
-                    "faixa inválida: min {} > max {}",
-                    f.min, f.max
-                )));
-            }
-            for nome in def.valores.keys() {
-                if !nome_valido(nome) {
-                    erros.push(erro(format!(
-                        "nome de valor \"{nome}\" deve ser snake_case"
-                    )));
-                }
-            }
-            if let Some(outra) = ids.insert(def.id, def.nome.clone()) {
-                erros.push(erro(format!(
-                    "ID 0x{:08X} já usado pela setting \"{outra}\"",
-                    def.id
-                )));
-            }
-            if settings.contains_key(&def.nome) {
-                erros.push(erro("nome duplicado".into()));
-                continue;
-            }
-            settings.insert(def.nome.clone(), def);
-        }
-        for b in bruto.sistema {
-            let erro = |mensagem: String| ErroRegra::Catalogo {
-                arquivo: arquivo.to_owned(),
-                setting: b.nome.clone(),
-                mensagem,
-            };
-            if !nome_valido(&b.nome) {
-                erros.push(erro("nome deve ser snake_case (a-z, 0-9, _)".into()));
-            }
-            if b.valores.is_empty() {
-                erros.push(erro("precisa de `valores`".into()));
-            }
-            for nome in b.valores.keys() {
-                if !nome_valido(nome) {
-                    erros.push(erro(format!(
-                        "nome de valor \"{nome}\" deve ser snake_case"
-                    )));
-                }
-            }
-            if !CHAVES_PERMITIDAS.iter().any(|(r, c, v)| {
-                *r == b.raiz && c.eq_ignore_ascii_case(&b.chave) && v.eq_ignore_ascii_case(&b.valor)
-            }) {
-                erros.push(erro(format!(
-                    "lugar fora da lista permitida: {:?}\\{}\\{}",
-                    b.raiz, b.chave, b.valor
-                )));
-            }
-            if b.chave.contains(MARCADOR_EXE) != b.por_jogo {
-                erros.push(erro(format!(
-                    "{MARCADOR_EXE} na chave e `por_jogo = true` andam juntos"
-                )));
-            }
-            if b.valor.trim().is_empty()
-                || b.valor.eq_ignore_ascii_case("Debugger")
-                || b.item
-                    .as_deref()
-                    .is_some_and(|i| i.trim().is_empty() || i.contains([';', '=']))
-            {
-                erros.push(erro("valor ou item do registro inválido".into()));
-            }
-            if let Some(ruim) = &b.ruim {
-                // Gravar um valor ruim faria o app corrigir sem parar.
-                if let Some((nome, _)) = b.valores.iter().find(|(_, v)| ruim.pega(**v)) {
-                    erros.push(erro(format!("o valor \"{nome}\" está entre os ruins")));
-                }
-            } else if b.apagar {
-                erros.push(erro("`apagar` exige `ruim`".into()));
-            }
-            if b.apagar && b.item.is_some() {
-                // Apagar levaria os outros itens junto.
-                erros.push(erro("`apagar` não vale para um `item`".into()));
-            }
-            if settings.contains_key(&b.nome) {
-                erros.push(erro("nome duplicado".into()));
-                continue;
-            }
-            settings.insert(
-                b.nome.clone(),
-                DefSetting {
-                    nome: b.nome,
-                    id: 0,
-                    descricao: b.descricao,
-                    valores: b.valores,
-                    faixa: None,
-                    governada_por: Vec::new(),
-                    registro: Some(DefRegistro {
-                        raiz: b.raiz,
-                        chave: b.chave,
-                        valor: b.valor,
-                        item: b.item,
-                        por_jogo: b.por_jogo,
-                        correcao: b.ruim.map(|ruim| Correcao {
-                            ruim,
-                            apagar: b.apagar,
-                        }),
-                    }),
-                    ambiente: None,
-                },
-            );
-        }
-        let mut alvos = Vec::new();
-        for b in bruto.ambiente {
-            let erro = |mensagem: &str| ErroRegra::Catalogo {
-                arquivo: arquivo.to_owned(),
-                setting: b.nome.clone(),
-                mensagem: mensagem.to_owned(),
-            };
-            if !nome_valido(&b.nome) {
-                erros.push(erro("nome deve ser snake_case (a-z, 0-9, _)"));
-            }
-            // Dois nomes para o mesmo lugar brigariam pelo original.
-            if alvos.contains(&b.alvo) {
-                erros.push(erro("`alvo` já usado por outro ajuste"));
-            }
-            alvos.push(b.alvo);
-            if settings.contains_key(&b.nome) {
-                erros.push(erro("nome duplicado"));
-                continue;
-            }
-            settings.insert(
-                b.nome.clone(),
-                DefSetting {
-                    nome: b.nome,
-                    id: 0,
-                    descricao: b.descricao,
-                    valores: BTreeMap::from([("padrao".to_owned(), 0)]),
-                    faixa: None,
-                    governada_por: Vec::new(),
-                    registro: None,
-                    ambiente: Some(b.alvo),
-                },
-            );
-        }
-        if erros.is_empty() {
+        let nomes_por_id = montagem.carregar_driver(bruto.setting);
+        montagem.carregar_sistema(bruto.sistema);
+        montagem.carregar_ambiente(bruto.ambiente);
+        if montagem.erros.is_empty() {
             Ok(Self {
-                settings,
-                nomes_por_id: ids,
+                settings: montagem.settings,
+                nomes_por_id,
             })
         } else {
-            Err(ErrosRegras(erros))
+            Err(ErrosRegras(montagem.erros))
         }
     }
 

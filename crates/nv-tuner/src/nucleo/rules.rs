@@ -715,6 +715,37 @@ pub(crate) fn id_valido(id: &str) -> bool {
         && !id.ends_with('-')
 }
 
+/// Confere o que regras e correções têm em comum: o id e os textos
+/// obrigatórios, dados como `(campo, valor)`.
+pub(super) fn validar_identificacao(
+    arquivo: &str,
+    id: &str,
+    textos: [(&'static str, &str); 3],
+    erros: &mut Vec<ErroRegra>,
+) {
+    if !id_valido(id) {
+        erros.push(ErroRegra::IdInvalido {
+            arquivo: arquivo.to_owned(),
+            id: id.to_owned(),
+        });
+    }
+    for (campo, valor) in textos {
+        if valor.trim().is_empty() {
+            erros.push(ErroRegra::CampoVazio {
+                regra: id.to_owned(),
+                campo,
+            });
+        }
+    }
+}
+
+fn condicao_invalida(regra: &str, mensagem: &str) -> ErroRegra {
+    ErroRegra::CondicaoInvalida {
+        regra: regra.to_owned(),
+        mensagem: mensagem.to_owned(),
+    }
+}
+
 fn validar_lista(
     regra: &str,
     campo: &str,
@@ -752,116 +783,25 @@ fn validar(
 ) -> Option<Rule> {
     let inicio = erros.len();
     let id = r.id.clone();
-    if !id_valido(&id) {
-        erros.push(ErroRegra::IdInvalido {
-            arquivo: arquivo.to_owned(),
-            id: id.clone(),
-        });
-    }
-    for (campo, valor) in [
-        ("descricao", &r.descricao),
-        ("motivo", &r.motivo),
-        ("evidencia", &r.evidencia),
-    ] {
-        if valor.trim().is_empty() {
-            erros.push(ErroRegra::CampoVazio {
-                regra: id.clone(),
-                campo,
-            });
-        }
-    }
+    validar_identificacao(
+        arquivo,
+        &id,
+        [
+            ("descricao", &r.descricao),
+            ("motivo", &r.motivo),
+            ("evidencia", &r.evidencia),
+        ],
+        erros,
+    );
     if r.aplicar.is_empty() {
         erros.push(ErroRegra::CampoVazio {
             regra: id.clone(),
             campo: "aplicar",
         });
     }
-
-    // Condições (listas na ordem do registro).
-    let q = &r.quando;
-    for (campo, lista, aceitos) in q.listas() {
-        validar_lista(&id, campo, lista, aceitos, erros);
-    }
-    let cond = |mensagem: &str| ErroRegra::CondicaoInvalida {
-        regra: id.clone(),
-        mensagem: mensagem.to_owned(),
-    };
-    if r.escopo == Escopo::Global && q.usa_fatos_de_jogo() {
-        erros.push(cond(
-            "condições `jogo_*` só valem em regras com escopo = \"por_jogo\"",
-        ));
-    }
-    if q.jogo_dlss == Some(false) && q.jogo_dlss_min.is_some() {
-        erros.push(cond(
-            "`jogo_dlss = false` contradiz `jogo_dlss_min` (a regra nunca casaria)",
-        ));
-    }
-
-    let motivos = validar_motivos(&id, q, r.motivo_quando_nao_aplica, erros);
-
-    // Ações.
-    let mut aplicar = BTreeMap::new();
-    for (setting, bruto) in r.aplicar {
-        let Some(def) = catalogo.get(&setting) else {
-            erros.push(ErroRegra::SettingDesconhecida {
-                regra: id.clone(),
-                setting,
-            });
-            continue;
-        };
-        // Ajuste do Windows: por jogo só em regra por jogo, global só em
-        // regra global. Os de `[[ambiente]]` são sempre da máquina.
-        let por_jogo = def
-            .registro
-            .as_ref()
-            .map(|r| r.por_jogo)
-            .or(def.ambiente.map(|_| false));
-        if let Some(por_jogo) = por_jogo {
-            let esperado = if por_jogo {
-                Escopo::PorJogo
-            } else {
-                Escopo::Global
-            };
-            if r.escopo != esperado {
-                erros.push(ErroRegra::EscopoInvalido {
-                    regra: id.clone(),
-                    setting: setting.clone(),
-                    esperado: if por_jogo { "por_jogo" } else { "global" },
-                });
-            }
-        }
-        if !def.governada_por.is_empty() && !def.governada_por.iter().any(|p| q.condiciona(*p)) {
-            let preferencias = def
-                .governada_por
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(" ou ");
-            erros.push(ErroRegra::SettingGovernada {
-                regra: id.clone(),
-                setting: setting.clone(),
-                preferencias,
-            });
-        }
-        let invalido = |valor: String| ErroRegra::ValorInvalido {
-            regra: id.clone(),
-            setting: setting.clone(),
-            valor,
-            aceitos: def.valores_aceitos(),
-        };
-        let valor = converter_valor(def, &bruto);
-        if let Some((mensagem, atendido)) = valor.as_ref().and_then(ValorAcao::requisito)
-            && !atendido(q)
-        {
-            erros.push(cond(mensagem));
-        }
-        match valor {
-            Some(v) => {
-                aplicar.insert(setting, v);
-            }
-            None => erros.push(invalido(bruto.to_string())),
-        }
-    }
+    validar_condicoes(&id, r.escopo, &r.quando, erros);
+    let motivos = validar_motivos(&id, &r.quando, r.motivo_quando_nao_aplica, erros);
+    let aplicar = validar_acoes(catalogo, &id, r.escopo, &r.quando, r.aplicar, erros);
 
     (erros.len() == inicio).then(|| Rule {
         id,
@@ -877,6 +817,134 @@ fn validar(
         motivos,
         arquivo: arquivo.to_owned(),
     })
+}
+
+/// Confere `quando`: as listas (na ordem do registro) e as combinações de
+/// condições que não fazem sentido.
+fn validar_condicoes(id: &str, escopo: Escopo, q: &Condicoes, erros: &mut Vec<ErroRegra>) {
+    for (campo, lista, aceitos) in q.listas() {
+        validar_lista(id, campo, lista, aceitos, erros);
+    }
+    if escopo == Escopo::Global && q.usa_fatos_de_jogo() {
+        erros.push(condicao_invalida(
+            id,
+            "condições `jogo_*` só valem em regras com escopo = \"por_jogo\"",
+        ));
+    }
+    if q.jogo_dlss == Some(false) && q.jogo_dlss_min.is_some() {
+        erros.push(condicao_invalida(
+            id,
+            "`jogo_dlss = false` contradiz `jogo_dlss_min` (a regra nunca casaria)",
+        ));
+    }
+}
+
+/// Valida as ações de `aplicar` e devolve as de valor aceito. Setting fora do
+/// catálogo não passa pelas outras conferências.
+fn validar_acoes(
+    catalogo: &Catalogo,
+    id: &str,
+    escopo: Escopo,
+    q: &Condicoes,
+    brutas: BTreeMap<String, toml::Value>,
+    erros: &mut Vec<ErroRegra>,
+) -> BTreeMap<String, ValorAcao> {
+    let mut aplicar = BTreeMap::new();
+    for (setting, bruto) in brutas {
+        let Some(def) = catalogo.get(&setting) else {
+            erros.push(ErroRegra::SettingDesconhecida {
+                regra: id.to_owned(),
+                setting,
+            });
+            continue;
+        };
+        conferir_escopo(id, escopo, &setting, def, erros);
+        conferir_governada(id, q, &setting, def, erros);
+        if let Some(valor) = validar_valor(id, q, &setting, def, &bruto, erros) {
+            aplicar.insert(setting, valor);
+        }
+    }
+    aplicar
+}
+
+/// Ajuste do Windows: por jogo só em regra por jogo, global só em regra
+/// global. Os de `[[ambiente]]` são sempre da máquina.
+fn conferir_escopo(
+    id: &str,
+    escopo: Escopo,
+    setting: &str,
+    def: &DefSetting,
+    erros: &mut Vec<ErroRegra>,
+) {
+    let por_jogo = def
+        .registro
+        .as_ref()
+        .map(|r| r.por_jogo)
+        .or(def.ambiente.map(|_| false));
+    if let Some(por_jogo) = por_jogo {
+        let esperado = if por_jogo {
+            Escopo::PorJogo
+        } else {
+            Escopo::Global
+        };
+        if escopo != esperado {
+            erros.push(ErroRegra::EscopoInvalido {
+                regra: id.to_owned(),
+                setting: setting.to_owned(),
+                esperado: if por_jogo { "por_jogo" } else { "global" },
+            });
+        }
+    }
+}
+
+/// Setting governada por preferência só em regra condicionada a ela.
+fn conferir_governada(
+    id: &str,
+    q: &Condicoes,
+    setting: &str,
+    def: &DefSetting,
+    erros: &mut Vec<ErroRegra>,
+) {
+    if !def.governada_por.is_empty() && !def.governada_por.iter().any(|p| q.condiciona(*p)) {
+        let preferencias = def
+            .governada_por
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ou ");
+        erros.push(ErroRegra::SettingGovernada {
+            regra: id.to_owned(),
+            setting: setting.to_owned(),
+            preferencias,
+        });
+    }
+}
+
+/// Converte o valor de uma ação e confere o que ele exige de `quando`; `None`
+/// (com erro) se a setting não aceita o valor.
+fn validar_valor(
+    id: &str,
+    q: &Condicoes,
+    setting: &str,
+    def: &DefSetting,
+    bruto: &toml::Value,
+    erros: &mut Vec<ErroRegra>,
+) -> Option<ValorAcao> {
+    let valor = converter_valor(def, bruto);
+    if let Some((mensagem, atendido)) = valor.as_ref().and_then(ValorAcao::requisito)
+        && !atendido(q)
+    {
+        erros.push(condicao_invalida(id, mensagem));
+    }
+    if valor.is_none() {
+        erros.push(ErroRegra::ValorInvalido {
+            regra: id.to_owned(),
+            setting: setting.to_owned(),
+            valor: bruto.to_string(),
+            aceitos: def.valores_aceitos(),
+        });
+    }
+    valor
 }
 
 /// Converte o valor bruto de `aplicar` para a setting `def`; `None` se

@@ -13,7 +13,7 @@ use std::iter;
 use serde::{Deserialize, Serialize};
 
 use crate::nucleo::catalogo::Catalogo;
-use crate::nucleo::rules::{ErroRegra, Escopo, Rule, id_valido};
+use crate::nucleo::rules::{ErroRegra, Escopo, Rule, validar_identificacao};
 
 /// Perfis em que uma correção procura o valor ruim.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -119,6 +119,102 @@ pub(crate) struct CorrecaoBruta {
     evidencia: String,
 }
 
+fn correcao_invalida(id: &str, mensagem: impl Into<String>) -> ErroRegra {
+    ErroRegra::CorrecaoInvalida {
+        correcao: id.to_owned(),
+        mensagem: mensagem.into(),
+    }
+}
+
+/// Confere o critério da correção: `perfis`, `ruim` e `mascara`.
+fn validar_criterio(id: &str, b: &CorrecaoBruta, mascara: u32, erros: &mut Vec<ErroRegra>) {
+    if b.perfis.is_empty() || b.perfis.iter().collect::<BTreeSet<_>>().len() != b.perfis.len() {
+        erros.push(correcao_invalida(
+            id,
+            "`perfis` precisa de itens, sem repetir",
+        ));
+    }
+    if matches!(&b.ruim, RuimDriver::Igual(l) if l.is_empty()) {
+        erros.push(correcao_invalida(
+            id,
+            "`ruim.igual` não pode ser lista vazia",
+        ));
+    }
+    if mascara == 0 {
+        erros.push(correcao_invalida(id, "`mascara` não pode ser 0"));
+    }
+}
+
+/// Resolve no catálogo a setting principal e as de `junto`, nessa ordem.
+fn validar_settings(
+    catalogo: &Catalogo,
+    id: &str,
+    b: &CorrecaoBruta,
+    erros: &mut Vec<ErroRegra>,
+) -> Vec<SettingCorrigida> {
+    let mut vistas = BTreeSet::new();
+    let mut settings = Vec::new();
+    for nome in iter::once(&b.setting).chain(&b.junto) {
+        let Some(def) = catalogo.get(nome) else {
+            erros.push(ErroRegra::SettingDesconhecida {
+                regra: id.to_owned(),
+                setting: nome.clone(),
+            });
+            continue;
+        };
+        if catalogo.eh_sistema(nome) {
+            erros.push(correcao_invalida(
+                id,
+                format!("\"{nome}\" não é uma setting do driver"),
+            ));
+        }
+        // A preferência grava o valor dela: a correção brigaria com ela.
+        if !def.governada_por.is_empty() {
+            erros.push(correcao_invalida(
+                id,
+                format!("\"{nome}\" é governada por preferência"),
+            ));
+        }
+        if !vistas.insert(nome) {
+            erros.push(correcao_invalida(id, format!("\"{nome}\" repetida")));
+        }
+        settings.push(SettingCorrigida {
+            nome: nome.clone(),
+            id: def.id,
+        });
+    }
+    settings
+}
+
+/// Traduz `gravar` no valor do catálogo e confere se ele combina com `ruim`.
+fn validar_gravar(
+    catalogo: &Catalogo,
+    id: &str,
+    b: &CorrecaoBruta,
+    erros: &mut Vec<ErroRegra>,
+) -> Option<u32> {
+    let gravar = b.gravar.as_ref().and_then(|nome| {
+        let v = catalogo
+            .get(&b.setting)
+            .and_then(|d| d.valores.get(nome))
+            .copied();
+        if v.is_none() {
+            erros.push(correcao_invalida(
+                id,
+                format!("`gravar` = \"{nome}\" não é um valor de \"{}\"", b.setting),
+            ));
+        }
+        v
+    });
+    if b.gravar.is_some() && matches!(b.ruim, RuimDriver::DiferenteDaFabrica(_)) {
+        erros.push(correcao_invalida(
+            id,
+            "`diferente_da_fabrica` só remove: a fábrica varia por perfil",
+        ));
+    }
+    gravar
+}
+
 /// Valida uma correção contra o catálogo.
 pub(crate) fn validar(
     catalogo: &Catalogo,
@@ -128,83 +224,20 @@ pub(crate) fn validar(
 ) -> Option<CorrecaoDriver> {
     let inicio = erros.len();
     let id = b.id.clone();
-    let erro = |mensagem: String| ErroRegra::CorrecaoInvalida {
-        correcao: id.clone(),
-        mensagem,
-    };
-    if !id_valido(&id) {
-        erros.push(ErroRegra::IdInvalido {
-            arquivo: arquivo.to_owned(),
-            id: id.clone(),
-        });
-    }
-    for (campo, valor) in [
-        ("descricao", &b.descricao),
-        ("motivo", &b.motivo),
-        ("evidencia", &b.evidencia),
-    ] {
-        if valor.trim().is_empty() {
-            erros.push(ErroRegra::CampoVazio {
-                regra: id.clone(),
-                campo,
-            });
-        }
-    }
-    if b.perfis.is_empty() || b.perfis.iter().collect::<BTreeSet<_>>().len() != b.perfis.len() {
-        erros.push(erro("`perfis` precisa de itens, sem repetir".into()));
-    }
-    if matches!(&b.ruim, RuimDriver::Igual(l) if l.is_empty()) {
-        erros.push(erro("`ruim.igual` não pode ser lista vazia".into()));
-    }
+    validar_identificacao(
+        arquivo,
+        &id,
+        [
+            ("descricao", &b.descricao),
+            ("motivo", &b.motivo),
+            ("evidencia", &b.evidencia),
+        ],
+        erros,
+    );
     let mascara = b.mascara.unwrap_or(u32::MAX);
-    if mascara == 0 {
-        erros.push(erro("`mascara` não pode ser 0".into()));
-    }
-
-    let mut vistas = BTreeSet::new();
-    let mut settings = Vec::new();
-    for nome in iter::once(&b.setting).chain(&b.junto) {
-        let Some(def) = catalogo.get(nome) else {
-            erros.push(ErroRegra::SettingDesconhecida {
-                regra: id.clone(),
-                setting: nome.clone(),
-            });
-            continue;
-        };
-        if catalogo.eh_sistema(nome) {
-            erros.push(erro(format!("\"{nome}\" não é uma setting do driver")));
-        }
-        // A preferência grava o valor dela: a correção brigaria com ela.
-        if !def.governada_por.is_empty() {
-            erros.push(erro(format!("\"{nome}\" é governada por preferência")));
-        }
-        if !vistas.insert(nome) {
-            erros.push(erro(format!("\"{nome}\" repetida")));
-        }
-        settings.push(SettingCorrigida {
-            nome: nome.clone(),
-            id: def.id,
-        });
-    }
-
-    let gravar = b.gravar.as_ref().and_then(|nome| {
-        let v = catalogo
-            .get(&b.setting)
-            .and_then(|d| d.valores.get(nome))
-            .copied();
-        if v.is_none() {
-            erros.push(erro(format!(
-                "`gravar` = \"{nome}\" não é um valor de \"{}\"",
-                b.setting
-            )));
-        }
-        v
-    });
-    if b.gravar.is_some() && matches!(b.ruim, RuimDriver::DiferenteDaFabrica(_)) {
-        erros.push(erro(
-            "`diferente_da_fabrica` só remove: a fábrica varia por perfil".into(),
-        ));
-    }
+    validar_criterio(&id, &b, mascara, erros);
+    let mut settings = validar_settings(catalogo, &id, &b, erros);
+    let gravar = validar_gravar(catalogo, &id, &b, erros);
 
     if erros.len() > inicio || settings.is_empty() {
         return None;

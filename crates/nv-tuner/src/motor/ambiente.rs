@@ -222,9 +222,42 @@ pub fn planejar<E: Energia, B: Boot, S: Sistema>(
         .filter_map(|m| cat.get(&m.setting)?.ambiente)
         .collect();
     let quer = |a| desejados.contains(&a);
-    let mut ajustes = Vec::new();
+    let mut ajustes = planejar_energia(energia, x3d_de_dois_ccds, &quer);
+    ajustes.extend(planejar_boot(boot, s, &quer));
+    ajustes.extend(planejar_paginacao(s, &quer));
 
+    let reverter = estado
+        .ambiente
+        .iter()
+        .filter(|o| !quer(o.alvo()))
+        .cloned()
+        .collect();
+    (ajustes, reverter)
+}
+
+/// Os índices de energia e, depois deles, a troca de plano.
+fn planejar_energia<E: Energia>(
+    energia: &E,
+    x3d_de_dois_ccds: bool,
+    quer: &impl Fn(AlvoAmbiente) -> bool,
+) -> Vec<AjusteAmbiente> {
     // Os índices se corrigem no plano que vai ficar ativo.
+    let (destino, troca) = plano_de_destino(energia, x3d_de_dois_ccds, quer);
+    let mut ajustes = Vec::new();
+    if let Some(p) = destino {
+        ajustes = planejar_indices(energia, p, quer);
+    }
+    ajustes.extend(troca);
+    ajustes
+}
+
+/// O plano de energia que vai ficar ativo (`None` = energia fora do plano ou
+/// plano ativo ilegível) e a troca para chegar a ele, se houver.
+fn plano_de_destino<E: Energia>(
+    energia: &E,
+    x3d_de_dois_ccds: bool,
+    quer: &impl Fn(AlvoAmbiente) -> bool,
+) -> (Option<Guid>, Option<AjusteAmbiente>) {
     let mut troca = None;
     let mut destino = None;
     if quer(AlvoAmbiente::CpuOcioso)
@@ -242,36 +275,51 @@ pub fn planejar<E: Energia, B: Boot, S: Sistema>(
             destino = Some(EQUILIBRADO);
         }
     }
-    if let Some(p) = destino {
-        for fonte in Fonte::TODAS {
-            let ler = |indice| energia.ler(p, indice, fonte).ok();
-            if quer(AlvoAmbiente::CpuOcioso) && ler(Indice::CpuOciosoDesligado) == Some(1) {
-                ajustes.push(AjusteAmbiente::Indice {
-                    plano: p,
-                    indice: Indice::CpuOciosoDesligado,
-                    fonte,
-                    de: 1,
-                    para: 0,
-                });
-            }
-            // 100 só faz mal onde não é o padrão do próprio plano.
-            if quer(AlvoAmbiente::EstacionamentoDeNucleos)
-                && ler(Indice::MinimoDeNucleos) == Some(100)
-                && let Some(padrao) = energia.padrao(p, Indice::MinimoDeNucleos, fonte)
-                && padrao < 100
-            {
-                ajustes.push(AjusteAmbiente::Indice {
-                    plano: p,
-                    indice: Indice::MinimoDeNucleos,
-                    fonte,
-                    de: 100,
-                    para: padrao,
-                });
-            }
+    (destino, troca)
+}
+
+/// Os índices do plano `p` a corrigir, na tomada e na bateria.
+fn planejar_indices<E: Energia>(
+    energia: &E,
+    p: Guid,
+    quer: &impl Fn(AlvoAmbiente) -> bool,
+) -> Vec<AjusteAmbiente> {
+    let mut ajustes = Vec::new();
+    for fonte in Fonte::TODAS {
+        let ler = |indice| energia.ler(p, indice, fonte).ok();
+        if quer(AlvoAmbiente::CpuOcioso) && ler(Indice::CpuOciosoDesligado) == Some(1) {
+            ajustes.push(AjusteAmbiente::Indice {
+                plano: p,
+                indice: Indice::CpuOciosoDesligado,
+                fonte,
+                de: 1,
+                para: 0,
+            });
+        }
+        // 100 só faz mal onde não é o padrão do próprio plano.
+        if quer(AlvoAmbiente::EstacionamentoDeNucleos)
+            && ler(Indice::MinimoDeNucleos) == Some(100)
+            && let Some(padrao) = energia.padrao(p, Indice::MinimoDeNucleos, fonte)
+            && padrao < 100
+        {
+            ajustes.push(AjusteAmbiente::Indice {
+                plano: p,
+                indice: Indice::MinimoDeNucleos,
+                fonte,
+                de: 100,
+                para: padrao,
+            });
         }
     }
-    ajustes.extend(troca);
+    ajustes
+}
 
+/// Os elementos do BCD que o plano quer apagar e que estão em "sim".
+fn planejar_boot<B: Boot, S: Sistema>(
+    boot: &B,
+    s: &S,
+    quer: &impl Fn(AlvoAmbiente) -> bool,
+) -> Vec<AjusteAmbiente> {
     let bcd: Vec<ElementoBcd> = [
         ElementoBcd::UsePlatformClock,
         ElementoBcd::UsePlatformTick,
@@ -284,29 +332,29 @@ pub fn planejar<E: Energia, B: Boot, S: Sistema>(
         && boot_liberado(s)
         && let Ok(lido) = boot.enumerar().and_then(|t| elementos(&t))
     {
-        ajustes.extend(
-            bcd.into_iter()
-                .filter(|e| lido.get(e.nome()).is_some_and(|v| sim(v)))
-                .map(|elemento| AjusteAmbiente::Bcd { elemento }),
-        );
+        return bcd
+            .into_iter()
+            .filter(|e| lido.get(e.nome()).is_some_and(|v| sim(v)))
+            .map(|elemento| AjusteAmbiente::Bcd { elemento })
+            .collect();
     }
+    Vec::new()
+}
 
+/// Volta ao arquivo gerenciado pelo sistema quem está sem arquivo de paginação.
+fn planejar_paginacao<S: Sistema>(
+    s: &S,
+    quer: &impl Fn(AlvoAmbiente) -> bool,
+) -> Option<AjusteAmbiente> {
     // Sem a chave, não é o Windows que se conhece: não mexe.
     if quer(AlvoAmbiente::ArquivoDePaginacao)
         && s.chave_existe(Raiz::Hklm, MEMORIA)
         && let Ok(de) = paginacao(s)
         && de.as_deref().is_none_or(|d| textos_multi(d).is_empty())
     {
-        ajustes.push(AjusteAmbiente::Paginacao { de });
+        return Some(AjusteAmbiente::Paginacao { de });
     }
-
-    let reverter = estado
-        .ambiente
-        .iter()
-        .filter(|o| !quer(o.alvo()))
-        .cloned()
-        .collect();
-    (ajustes, reverter)
+    None
 }
 
 /// Grava um ajuste e diz se a releitura o confirma.

@@ -46,6 +46,17 @@ struct Candidato {
     mudanca: SettingChange,
 }
 
+/// O que a avaliação acumula de uma etapa para a outra.
+#[derive(Default)]
+struct Avaliacao {
+    plan: Plan,
+    candidatos: BTreeMap<(Alvo, String), Vec<Candidato>>,
+    /// Explicação por jogo: motivos de regras por jogo que ficaram de fora.
+    nao_aplicadas: BTreeMap<String, Vec<RegraNaoAplicada>>,
+    /// Settings aplicadas por (jogo, regra).
+    aplicadas: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+}
+
 /// Gera o plano de configuração.
 pub fn avaliar(
     caps: &Capabilities,
@@ -53,14 +64,20 @@ pub fn avaliar(
     prefs: &Preferences,
     conjunto: &ConjuntoRegras,
 ) -> Plan {
-    let catalogo = &conjunto.catalogo;
-    let mut plan = Plan::default();
-    let mut candidatos: BTreeMap<(Alvo, String), Vec<Candidato>> = BTreeMap::new();
-    // Explicação por jogo: motivos de regras por jogo que ficaram de fora.
-    let mut nao_aplicadas: BTreeMap<String, Vec<RegraNaoAplicada>> = BTreeMap::new();
-    let mut nao = |alvo: &Alvo, regra: &str, motivo: MotivoNaoAplicada| {
+    let mut avaliacao = Avaliacao::default();
+    avaliacao.coletar_das_regras(caps, jogos, prefs, conjunto);
+    avaliacao.coletar_limite_fps(prefs, &conjunto.catalogo);
+    avaliacao.escolher_vencedores(&conjunto.catalogo);
+    avaliacao.montar_resumos(jogos);
+    avaliacao.plan
+}
+
+impl Avaliacao {
+    /// Registra, sem repetir, por que uma regra ficou de fora. Só alvo de jogo
+    /// tem explicação.
+    fn registrar_nao_aplicada(&mut self, alvo: &Alvo, regra: &str, motivo: MotivoNaoAplicada) {
         if let Alvo::Jogo(id) = alvo {
-            let lista = nao_aplicadas.entry(id.clone()).or_default();
+            let lista = self.nao_aplicadas.entry(id.clone()).or_default();
             let item = RegraNaoAplicada {
                 regra: regra.to_owned(),
                 motivo,
@@ -69,68 +86,115 @@ pub fn avaliar(
                 lista.push(item);
             }
         }
-    };
+    }
 
-    // Alvos montados uma vez, e não a cada regra.
-    let alvos_global: [(Alvo, Option<&GameFacts>); 1] = [(Alvo::Global, None)];
-    let alvos_jogos: Vec<(Alvo, Option<&GameFacts>)> = jogos
-        .iter()
-        .map(|j| (Alvo::Jogo(j.id.clone()), Some(j)))
-        .collect();
+    /// Passa cada regra pelos alvos do seu escopo e junta os candidatos.
+    fn coletar_das_regras(
+        &mut self,
+        caps: &Capabilities,
+        jogos: &[GameFacts],
+        prefs: &Preferences,
+        conjunto: &ConjuntoRegras,
+    ) {
+        // Alvos montados uma vez, e não a cada regra.
+        let alvos_global: [(Alvo, Option<&GameFacts>); 1] = [(Alvo::Global, None)];
+        let alvos_jogos: Vec<(Alvo, Option<&GameFacts>)> = jogos
+            .iter()
+            .map(|j| (Alvo::Jogo(j.id.clone()), Some(j)))
+            .collect();
 
-    for regra in &conjunto.regras {
-        let alvos: &[(Alvo, Option<&GameFacts>)] = match regra.escopo {
-            Escopo::Global => &alvos_global,
-            Escopo::PorJogo => &alvos_jogos,
-        };
-        for (alvo, jogo) in alvos.iter().map(|(a, j)| (a, *j)) {
-            // Mesmo critério de `Condicoes::casa`, avaliando as condições uma vez só.
-            if jogo.is_none() && regra.quando.usa_fatos_de_jogo() {
-                continue;
-            }
-            let falhas = regra.quando.falhas(caps, jogo, prefs);
-            if !falhas.is_empty() {
-                if jogo.is_some() {
-                    nao(alvo, &regra.id, regra.motivo_nao_casou(&falhas));
+        for regra in &conjunto.regras {
+            let alvos: &[(Alvo, Option<&GameFacts>)] = match regra.escopo {
+                Escopo::Global => &alvos_global,
+                Escopo::PorJogo => &alvos_jogos,
+            };
+            for (alvo, jogo) in alvos.iter().map(|(a, j)| (a, *j)) {
+                if !self.atende_condicoes(regra, caps, prefs, alvo, jogo) {
+                    continue;
                 }
-                continue;
-            }
-            let mudancas = resolver(regra, caps, catalogo, alvo, &mut plan.descartes);
-            if mudancas.is_empty() {
-                // Todas as ações descartadas (ex.: refresh − margem fora da faixa).
-                nao(
+                let mudancas = resolver(
+                    regra,
+                    caps,
+                    &conjunto.catalogo,
                     alvo,
-                    &regra.id,
-                    MotivoNaoAplicada::CondicaoNaoAtendida {
-                        condicao: "aplicar".into(),
-                        esperado: "valor aceito pelo catálogo".into(),
-                        encontrado: "fora da faixa".into(),
-                    },
+                    &mut self.plan.descartes,
                 );
-            }
-            if regra.status == Status::Experimental {
-                if !mudancas.is_empty() {
-                    nao(alvo, &regra.id, MotivoNaoAplicada::Experimental);
-                }
-                continue;
-            }
-            for (classe, mudanca) in mudancas {
-                let chave = (
-                    classe,
-                    u8::from(regra.escopo == Escopo::PorJogo),
-                    regra.quando.quantidade(),
-                    regra.prioridade,
-                    Reverse(regra.id.clone()),
-                );
-                candidatos
-                    .entry((alvo.clone(), mudanca.setting.clone()))
-                    .or_default()
-                    .push(Candidato { chave, mudanca });
+                self.adicionar_candidatos(regra, alvo, mudancas);
             }
         }
     }
 
-    if let Some(limite) = prefs.limite_fps {
+    /// Diz se as condições da regra valem para o alvo. Quando não valem para um
+    /// jogo, registra o motivo.
+    fn atende_condicoes(
+        &mut self,
+        regra: &Rule,
+        caps: &Capabilities,
+        prefs: &Preferences,
+        alvo: &Alvo,
+        jogo: Option<&GameFacts>,
+    ) -> bool {
+        // Mesmo critério de `Condicoes::casa`, avaliando as condições uma vez só.
+        if jogo.is_none() && regra.quando.usa_fatos_de_jogo() {
+            return false;
+        }
+        let falhas = regra.quando.falhas(caps, jogo, prefs);
+        if falhas.is_empty() {
+            return true;
+        }
+        if jogo.is_some() {
+            self.registrar_nao_aplicada(alvo, &regra.id, regra.motivo_nao_casou(&falhas));
+        }
+        false
+    }
+
+    /// Torna candidatas as mudanças de uma regra para o alvo, ou registra por
+    /// que ela ficou de fora.
+    fn adicionar_candidatos(
+        &mut self,
+        regra: &Rule,
+        alvo: &Alvo,
+        mudancas: Vec<(u8, SettingChange)>,
+    ) {
+        if mudancas.is_empty() {
+            // Todas as ações descartadas (ex.: refresh − margem fora da faixa).
+            self.registrar_nao_aplicada(
+                alvo,
+                &regra.id,
+                MotivoNaoAplicada::CondicaoNaoAtendida {
+                    condicao: "aplicar".into(),
+                    esperado: "valor aceito pelo catálogo".into(),
+                    encontrado: "fora da faixa".into(),
+                },
+            );
+        }
+        if regra.status == Status::Experimental {
+            if !mudancas.is_empty() {
+                self.registrar_nao_aplicada(alvo, &regra.id, MotivoNaoAplicada::Experimental);
+            }
+            return;
+        }
+        for (classe, mudanca) in mudancas {
+            let chave = (
+                classe,
+                u8::from(regra.escopo == Escopo::PorJogo),
+                regra.quando.quantidade(),
+                regra.prioridade,
+                Reverse(regra.id.clone()),
+            );
+            self.candidatos
+                .entry((alvo.clone(), mudanca.setting.clone()))
+                .or_default()
+                .push(Candidato { chave, mudanca });
+        }
+    }
+
+    /// Torna candidata a preferência `limite_fps`, ou registra o descarte se o
+    /// catálogo não aceitar o valor.
+    fn coletar_limite_fps(&mut self, prefs: &Preferences, catalogo: &Catalogo) {
+        let Some(limite) = prefs.limite_fps else {
+            return;
+        };
         match catalogo.get(SETTING_LIMITE_FPS) {
             Some(def) if def.aceita(limite) => {
                 let mudanca = SettingChange {
@@ -145,7 +209,7 @@ pub fn avaliar(
                     },
                     explicacao: format!("Limite de FPS escolhido pelo usuário: {limite}."),
                 };
-                candidatos
+                self.candidatos
                     .entry((Alvo::Global, def.nome.clone()))
                     .or_default()
                     .push(Candidato {
@@ -153,7 +217,7 @@ pub fn avaliar(
                         mudanca,
                     });
             }
-            def => plan.descartes.push(Descarte {
+            def => self.plan.descartes.push(Descarte {
                 regra: None,
                 alvo: Alvo::Global,
                 setting: Some(SETTING_LIMITE_FPS.to_owned()),
@@ -168,86 +232,116 @@ pub fn avaliar(
         }
     }
 
-    // Settings aplicadas por (jogo, regra).
-    let mut aplicadas: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
-    for ((alvo, setting), mut cands) in candidatos {
-        cands.sort_by(|a, b| b.chave.cmp(&a.chave));
-        let mut iter = cands.into_iter();
-        let Some(vencedor) = iter.next() else {
-            continue;
-        };
-        let nome_vencedor = descrever(&vencedor.mudanca.origem);
-        let id_vencedor = id_origem(&vencedor.mudanca.origem);
-        for perdedor in iter {
+    /// Resolve os conflitos: em cada par (alvo, setting), só o candidato de
+    /// maior chave entra no plano.
+    fn escolher_vencedores(&mut self, catalogo: &Catalogo) {
+        for ((alvo, setting), mut cands) in std::mem::take(&mut self.candidatos) {
+            cands.sort_by(|a, b| b.chave.cmp(&a.chave));
+            let mut iter = cands.into_iter();
+            let Some(vencedor) = iter.next() else {
+                continue;
+            };
+            self.descartar_perdedores(&alvo, &setting, &vencedor.mudanca.origem, iter);
+            self.incluir_no_plano(alvo, setting, vencedor.mudanca, catalogo);
+        }
+    }
+
+    /// Registra quem perdeu o conflito e para qual origem.
+    fn descartar_perdedores(
+        &mut self,
+        alvo: &Alvo,
+        setting: &str,
+        vencedor: &Origem,
+        perdedores: impl Iterator<Item = Candidato>,
+    ) {
+        let nome_vencedor = descrever(vencedor);
+        let id_vencedor = id_origem(vencedor);
+        for perdedor in perdedores {
             if let Some(r) = perdedor.mudanca.origem.regra() {
-                nao(
-                    &alvo,
+                self.registrar_nao_aplicada(
+                    alvo,
                     r,
                     MotivoNaoAplicada::ConflitoComRegraMaisEspecifica {
                         regra: id_vencedor.clone(),
                     },
                 );
             }
-            plan.descartes.push(Descarte {
+            self.plan.descartes.push(Descarte {
                 regra: perdedor.mudanca.origem.regra().map(str::to_owned),
                 alvo: alvo.clone(),
-                setting: Some(setting.clone()),
+                setting: Some(setting.to_owned()),
                 motivo: format!("conflito: suplantada por {nome_vencedor}"),
             });
         }
+    }
+
+    /// Põe a mudança vencedora na lista do plano que cabe ao alvo e ao destino
+    /// da setting (driver ou Windows).
+    fn incluir_no_plano(
+        &mut self,
+        alvo: Alvo,
+        setting: String,
+        mudanca: SettingChange,
+        catalogo: &Catalogo,
+    ) {
         let sistema = catalogo.eh_sistema(&setting);
         match alvo {
-            Alvo::Global if sistema => plan.sistema_global.push(vencedor.mudanca),
-            Alvo::Global => plan.global.push(vencedor.mudanca),
+            Alvo::Global if sistema => self.plan.sistema_global.push(mudanca),
+            Alvo::Global => self.plan.global.push(mudanca),
             Alvo::Jogo(id) => {
-                aplicadas
+                self.aplicadas
                     .entry(id.clone())
                     .or_default()
-                    .entry(id_vencedor)
+                    .entry(id_origem(&mudanca.origem))
                     .or_default()
                     .push(setting);
                 let lista = if sistema {
-                    &mut plan.sistema_por_jogo
+                    &mut self.plan.sistema_por_jogo
                 } else {
-                    &mut plan.por_jogo
+                    &mut self.plan.por_jogo
                 };
-                lista.entry(id).or_default().push(vencedor.mudanca);
+                lista.entry(id).or_default().push(mudanca);
             }
         }
     }
 
-    for j in jogos {
-        let proprias: HashSet<&str> = plan
-            .mudancas(&Alvo::Jogo(j.id.clone()))
-            .iter()
-            .map(|m| m.setting.as_str())
-            .collect();
-        let herda_do_global = plan
-            .global
-            .iter()
-            .filter(|m| !proprias.contains(m.setting.as_str()))
-            .map(|m| m.setting.clone())
-            .collect();
-        let mut nao_aplicadas = nao_aplicadas.remove(&j.id).unwrap_or_default();
-        nao_aplicadas.sort_by(|a, b| a.regra.cmp(&b.regra));
-        let aplicadas = aplicadas
-            .remove(&j.id)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(regra, settings)| RegraAplicada { regra, settings })
-            .collect();
-        plan.resumos.insert(
-            j.id.clone(),
-            ResumoJogo {
-                aplicadas,
-                nao_aplicadas,
-                herda_do_global,
-                orientacoes: j.orientacoes.clone(),
-            },
-        );
+    /// Monta a explicação de cada jogo. Exige o plano já completo, porque
+    /// `herda_do_global` depende dele.
+    fn montar_resumos(&mut self, jogos: &[GameFacts]) {
+        for j in jogos {
+            let proprias: HashSet<&str> = self
+                .plan
+                .mudancas(&Alvo::Jogo(j.id.clone()))
+                .iter()
+                .map(|m| m.setting.as_str())
+                .collect();
+            let herda_do_global = self
+                .plan
+                .global
+                .iter()
+                .filter(|m| !proprias.contains(m.setting.as_str()))
+                .map(|m| m.setting.clone())
+                .collect();
+            let mut nao_aplicadas = self.nao_aplicadas.remove(&j.id).unwrap_or_default();
+            nao_aplicadas.sort_by(|a, b| a.regra.cmp(&b.regra));
+            let aplicadas = self
+                .aplicadas
+                .remove(&j.id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(regra, settings)| RegraAplicada { regra, settings })
+                .collect();
+            self.plan.resumos.insert(
+                j.id.clone(),
+                ResumoJogo {
+                    aplicadas,
+                    nao_aplicadas,
+                    herda_do_global,
+                    orientacoes: j.orientacoes.clone(),
+                },
+            );
+        }
     }
-
-    plan
 }
 
 /// Valor calculado a partir do refresh (`(hz_piso, valor)`) e o texto que o

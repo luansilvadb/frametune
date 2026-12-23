@@ -23,6 +23,8 @@ use windows_sys::Win32::System::Threading::{
     CreateMutexExW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
 };
 
+use crate::largo;
+
 /// Nomes dos dois mutexes (outros nos testes, para não esbarrar num FrameTune
 /// aberto).
 pub struct Nomes<'a> {
@@ -56,10 +58,6 @@ impl Drop for Trava {
         // SAFETY: handle válido devolvido por CreateMutexExW e fechado só aqui.
         unsafe { CloseHandle(self.0) };
     }
-}
-
-fn largo(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
 }
 
 /// Cria o mutex, ou abre o que já existe, e o segura. Pede só `SYNCHRONIZE`:

@@ -407,14 +407,71 @@ pub fn aplicar<S: DriverStore>(
         return Ok(Resultado::default());
     }
     let mut r = Resultado::default();
-    let criar: Vec<&Jogo> = diff
-        .jogos
-        .iter()
-        .filter(|j| j.criar && diff.pendentes(&Alvo::Jogo(j.perfil.clone())) > 0)
-        .collect();
+    let criar = perfis_a_criar(diff);
 
     // 1. Originais, gravados antes de mexer no driver.
-    for m in &diff.mudancas {
+    registrar_originais(driver, estado, diff, &criar)?;
+    persistir(estado)?;
+
+    // 2. Perfis novos.
+    let sem_perfil = criar_perfis(driver, &criar, &mut r.falhas);
+
+    // 3. Gravações (só o que o catálogo permite).
+    let gravadas = gravar_mudancas(driver, catalogo, &diff.mudancas, &sem_perfil, &mut r.falhas);
+
+    // 4. Correções dos valores gravados que fazem mal.
+    let corrigidas = corrigir_valores(driver, catalogo, &diff.correcoes, &mut r.falhas);
+
+    // 5. Ajustes que saíram do plano voltam ao original.
+    let revertidos = voltar_fora_do_plano(driver, catalogo, &diff.reverter, &mut r.falhas);
+
+    // 6. Salva e confere relendo.
+    if !gravadas.is_empty() || !corrigidas.is_empty() || !revertidos.is_empty() || !criar.is_empty()
+    {
+        driver.salvar().map_err(txt)?;
+        driver.recarregar().map_err(txt)?;
+    }
+    conferir_gravadas(driver, gravadas, &mut r);
+    conferir_corrigidas(driver, corrigidas, &mut r);
+    conferir_revertidos(driver, estado, revertidos, &mut r);
+    persistir(estado)?;
+    Ok(r)
+}
+
+/// Jogos sem perfil que têm algo a gravar.
+fn perfis_a_criar(diff: &Diff) -> Vec<&Jogo> {
+    diff.jogos
+        .iter()
+        .filter(|j| j.criar && diff.pendentes(&Alvo::Jogo(j.perfil.clone())) > 0)
+        .collect()
+}
+
+/// Registra no estado o que havia antes do app: o valor de cada (perfil,
+/// setting) que ainda não está lá e os perfis que o app vai criar.
+fn registrar_originais<S: DriverStore>(
+    driver: &S,
+    estado: &mut Estado,
+    diff: &Diff,
+    criar: &[&Jogo],
+) -> Result<(), String> {
+    originais_das_mudancas(driver, estado, &diff.mudancas, criar)?;
+    originais_das_correcoes(driver, estado, &diff.correcoes)?;
+    for j in criar {
+        if !estado.criado_pelo_app(&j.perfil) {
+            estado.perfis_criados.push(j.perfil.clone());
+        }
+    }
+    Ok(())
+}
+
+/// Num perfil que ainda vai ser criado, não há valor anterior.
+fn originais_das_mudancas<S: DriverStore>(
+    driver: &S,
+    estado: &mut Estado,
+    mudancas: &[Mudanca],
+    criar: &[&Jogo],
+) -> Result<(), String> {
+    for m in mudancas {
         if estado.original(&m.perfil, m.mudanca.id).is_some() {
             continue;
         }
@@ -432,7 +489,16 @@ pub fn aplicar<S: DriverStore>(
             valor,
         });
     }
-    for c in &diff.correcoes {
+    Ok(())
+}
+
+/// Só há o que guardar se o valor a corrigir ainda está gravado.
+fn originais_das_correcoes<S: DriverStore>(
+    driver: &S,
+    estado: &mut Estado,
+    correcoes: &[CorrecaoPendente],
+) -> Result<(), String> {
+    for c in correcoes {
         if estado.original(&c.perfil, c.id).is_some() {
             continue;
         }
@@ -445,72 +511,100 @@ pub fn aplicar<S: DriverStore>(
             });
         }
     }
-    for j in &criar {
-        if !estado.criado_pelo_app(&j.perfil) {
-            estado.perfis_criados.push(j.perfil.clone());
-        }
-    }
-    persistir(estado)?;
+    Ok(())
+}
 
-    // 2. Perfis novos.
+/// Cria os perfis novos e devolve os que não puderam ser criados.
+fn criar_perfis<S: DriverStore>(
+    driver: &mut S,
+    criar: &[&Jogo],
+    falhas: &mut Vec<String>,
+) -> HashSet<String> {
     let mut sem_perfil: HashSet<String> = HashSet::new();
-    for j in &criar {
+    for j in criar {
         let feito = driver
             .criar_perfil(&j.perfil)
             .and_then(|()| driver.criar_aplicacao(&j.perfil, &j.exe));
         if let Err(e) = feito {
-            r.falhas.push(format!("criar o perfil “{}”: {e}", j.perfil));
+            falhas.push(format!("criar o perfil “{}”: {e}", j.perfil));
             sem_perfil.insert(j.perfil.clone());
         }
     }
+    sem_perfil
+}
 
-    // 3. Gravações (só o que o catálogo permite).
+/// Grava as mudanças, menos as dos perfis `sem_perfil`. Devolve as gravadas
+/// (perfil, id, valor), a conferir.
+fn gravar_mudancas<'a, S: DriverStore>(
+    driver: &mut S,
+    catalogo: &Catalogo,
+    mudancas: &'a [Mudanca],
+    sem_perfil: &HashSet<String>,
+    falhas: &mut Vec<String>,
+) -> Vec<(&'a ProfileRef, u32, u32)> {
     let mut gravadas: Vec<(&ProfileRef, u32, u32)> = Vec::new();
-    for m in &diff.mudancas {
+    for m in mudancas {
         if matches!(&m.perfil, ProfileRef::Named(n) if sem_perfil.contains(n)) {
             continue;
         }
         let (id, valor) = (m.mudanca.id, m.mudanca.valor);
         if !catalogo.por_id(id).is_some_and(|d| d.aceita(valor)) {
-            r.falhas
-                .push(format!("valor {valor} fora da lista para 0x{id:08X}"));
+            falhas.push(format!("valor {valor} fora da lista para 0x{id:08X}"));
             continue;
         }
         match driver.gravar_setting(&m.perfil, id, &SettingValue::Dword(valor)) {
             Ok(()) => gravadas.push((&m.perfil, id, valor)),
-            Err(e) => r.falhas.push(format!(
+            Err(e) => falhas.push(format!(
                 "{} em {}: {e}",
                 m.mudanca.setting,
                 nome_perfil(&m.perfil)
             )),
         }
     }
+    gravadas
+}
 
-    // 4. Correções dos valores gravados que fazem mal.
+/// Faz as correções e devolve as que mudaram algo, a conferir.
+fn corrigir_valores<'a, S: DriverStore>(
+    driver: &mut S,
+    catalogo: &Catalogo,
+    correcoes: &'a [CorrecaoPendente],
+    falhas: &mut Vec<String>,
+) -> Vec<&'a CorrecaoPendente> {
     let mut corrigidas: Vec<&CorrecaoPendente> = Vec::new();
-    for c in &diff.correcoes {
+    for c in correcoes {
         match correcao::corrigir(driver, catalogo, c) {
             Ok(true) => corrigidas.push(c),
             Ok(false) => {}
-            Err(e) => r.falhas.push(e),
+            Err(e) => falhas.push(e),
         }
     }
+    corrigidas
+}
 
-    // 5. Ajustes que saíram do plano voltam ao original.
+/// Volta ao original o que saiu do plano. Devolve os que voltaram, a conferir.
+fn voltar_fora_do_plano<'a, S: DriverStore>(
+    driver: &mut S,
+    catalogo: &Catalogo,
+    reverter: &'a [Original],
+    falhas: &mut Vec<String>,
+) -> Vec<&'a Original> {
     let mut revertidos: Vec<&Original> = Vec::new();
-    for o in &diff.reverter {
+    for o in reverter {
         match voltar(driver, catalogo, o) {
             Ok(()) => revertidos.push(o),
-            Err(e) => r.falhas.push(e),
+            Err(e) => falhas.push(e),
         }
     }
+    revertidos
+}
 
-    // 6. Salva e confere relendo.
-    if !gravadas.is_empty() || !corrigidas.is_empty() || !revertidos.is_empty() || !criar.is_empty()
-    {
-        driver.salvar().map_err(txt)?;
-        driver.recarregar().map_err(txt)?;
-    }
+/// Confere relendo o que foi gravado.
+fn conferir_gravadas<S: DriverStore>(
+    driver: &S,
+    gravadas: Vec<(&ProfileRef, u32, u32)>,
+    r: &mut Resultado,
+) {
     for (perfil, id, valor) in gravadas {
         let lido = driver
             .ler_setting(perfil, id)
@@ -526,6 +620,14 @@ pub fn aplicar<S: DriverStore>(
             ));
         }
     }
+}
+
+/// Confere relendo o que foi corrigido.
+fn conferir_corrigidas<S: DriverStore>(
+    driver: &S,
+    corrigidas: Vec<&CorrecaoPendente>,
+    r: &mut Resultado,
+) {
     for c in corrigidas {
         if correcao::confere(driver, c) {
             r.confirmadas += 1;
@@ -537,6 +639,16 @@ pub fn aplicar<S: DriverStore>(
             ));
         }
     }
+}
+
+/// Confere relendo o que voltou. O original só sai do estado quando a releitura
+/// confirma.
+fn conferir_revertidos<S: DriverStore>(
+    driver: &S,
+    estado: &mut Estado,
+    revertidos: Vec<&Original>,
+    r: &mut Resultado,
+) {
     for o in revertidos {
         if confere(driver, o) {
             r.confirmadas += 1;
@@ -551,8 +663,6 @@ pub fn aplicar<S: DriverStore>(
             ));
         }
     }
-    persistir(estado)?;
-    Ok(r)
 }
 
 /// Desfazer tudo: volta cada ajuste gravado pelo app ao original e desliga o

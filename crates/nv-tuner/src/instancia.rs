@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 
+use nv_tuner::largo;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE,
 };
@@ -23,10 +24,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const NOME_MUTEX: &str = "Local\\FrameTune.Janela";
 /// Classe das janelas do GPUI no Windows.
 const CLASSE_JANELA: &str = "Zed::Window";
-
-fn largo(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
 
 /// Trava da janela, presa enquanto o valor existir.
 pub struct Trava(HANDLE);

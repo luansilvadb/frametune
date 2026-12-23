@@ -237,6 +237,7 @@ fn erro_leitura(e: &io::Error) -> ErroRede {
 #[cfg(windows)]
 pub(crate) mod winhttp {
     use super::*;
+    use crate::largo;
     use core::ffi::c_void;
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError};
@@ -247,10 +248,6 @@ pub(crate) mod winhttp {
         pub(crate) fn nova(cancelar: Arc<AtomicBool>) -> Result<Self, ErroRede> {
             Ok(Cliente::com_transporte(WinHttp::abrir()?, cancelar))
         }
-    }
-
-    fn largo(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
     }
 
     fn falha(funcao: &'static str) -> ErroRede {

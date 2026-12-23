@@ -30,7 +30,7 @@ use nvt_drs::{ProfileRef, SettingValue};
 use crate::deteccao::xmp::{self, XmpDesligado};
 use crate::exclusao::{self, Adiado, Nomes};
 use crate::motor::ambiente::{self, AjusteAmbiente, OriginalAmbiente};
-use crate::motor::sistema::{self, AjusteSistema, Sistema, SistemaReal};
+use crate::motor::sistema::{self, AjusteSistema, OriginalSistema, Sistema, SistemaReal};
 use crate::motor::tela::{self, Tela};
 use crate::motor::varredura::Varredura;
 use crate::motor::{self, Diff, DriverStore, Estado, Maquina, MaquinaReal, Resultado};
@@ -105,6 +105,33 @@ pub struct Painel {
     /// XMP/EXPO desligado na BIOS: só informado, com ou sem placa NVIDIA,
     /// ligado ou desligado.
     pub xmp: Option<XmpDesligado>,
+}
+
+/// O que uma aplicação vai gravar, planejado por inteiro antes da primeira
+/// gravação.
+struct Pendencias {
+    diff: Diff,
+    /// Há ajuste de tela a gravar.
+    tela: bool,
+    sistema: Vec<AjusteSistema>,
+    sistema_reverter: Vec<OriginalSistema>,
+    ambiente: Vec<AjusteAmbiente>,
+    ambiente_reverter: Vec<OriginalAmbiente>,
+}
+
+impl Pendencias {
+    fn tem_sistema(&self) -> bool {
+        !self.sistema.is_empty() || !self.sistema_reverter.is_empty()
+    }
+
+    fn tem_ambiente(&self) -> bool {
+        !self.ambiente.is_empty() || !self.ambiente_reverter.is_empty()
+    }
+
+    /// Nada a gravar.
+    fn vazias(&self) -> bool {
+        self.diff.vazio() && !self.tela && !self.tem_sistema() && !self.tem_ambiente()
+    }
 }
 
 /// Estado carregado e regras embutidas.
@@ -265,6 +292,25 @@ impl App {
         m: &impl Maquina,
         sis: &mut impl Sistema,
     ) -> Result<Resultado, Recusa> {
+        let v = self.varrer_liberado(m)?;
+        // `None` = sem placa NVIDIA.
+        let mut driver = driver_do_pc(m).transpose().map_err(Recusa::Driver)?;
+        let diff = self.planejar_diff(m, driver.as_ref(), &v)?;
+        // A tela usa a NVAPI, e só a sessão do usuário a ajusta.
+        let mut tela_real = match driver {
+            Some(_) if sis.hkcu_do_usuario() => m.tela(),
+            _ => None,
+        };
+        let pendencias = self.planejar_pendencias(m, sis, diff, tela_real.as_ref())?;
+        if pendencias.vazias() {
+            return Ok(Resultado::default());
+        }
+        self.conferir_jogos(m, &v)?;
+        self.gravar_pendencias(m, sis, driver.as_mut(), tela_real.as_mut(), &pendencias)
+    }
+
+    /// A varredura, se o app está ligado e não há jogo aberto.
+    fn varrer_liberado(&self, m: &impl Maquina) -> Result<Varredura, Recusa> {
         if !self.estado.ligado {
             return Err(Recusa::Desligado);
         }
@@ -272,20 +318,32 @@ impl App {
         if !v.abertos.is_empty() {
             return Err(Recusa::JogoAberto(v.abertos));
         }
-        // `None` = sem placa NVIDIA.
-        let mut driver = driver_do_pc(m).transpose().map_err(Recusa::Driver)?;
-        let diff = match &driver {
+        Ok(v)
+    }
+
+    /// O plano contra o driver; sem ele, só o do Windows.
+    fn planejar_diff<S: DriverStore>(
+        &self,
+        m: &impl Maquina,
+        driver: Option<&S>,
+        v: &Varredura,
+    ) -> Result<Diff, Recusa> {
+        match driver {
             Some(d) => motor::planejar(d, &self.regras, &self.base, &self.estado, &v.jogos)
-                .map_err(Recusa::Driver)?,
-            None => self.planejar_sem_driver(m, &v),
-        };
-        // A tela usa a NVAPI, e só a sessão do usuário a ajusta.
-        let mut tela_real = match driver {
-            Some(_) if sis.hkcu_do_usuario() => m.tela(),
-            _ => None,
-        };
+                .map_err(Recusa::Driver),
+            None => Ok(self.planejar_sem_driver(m, v)),
+        }
+    }
+
+    /// Junta ao plano do driver o que falta na tela e no Windows. Só lê.
+    fn planejar_pendencias<T: Tela>(
+        &self,
+        m: &impl Maquina,
+        sis: &impl Sistema,
+        diff: Diff,
+        tela_real: Option<&T>,
+    ) -> Result<Pendencias, Recusa> {
         let tela_pendente = tela_real
-            .as_ref()
             .and_then(|t| t.ler())
             .is_some_and(|l| !tela::planejar(&l).is_empty());
         let (ajustes, reverter) = sistema::planejar(
@@ -297,41 +355,59 @@ impl App {
             diff.capacidades.hags,
         )
         .map_err(Recusa::Outro)?;
-        let sistema_pendente = !ajustes.is_empty() || !reverter.is_empty();
         let (ambiente, ambiente_reverter) = self.planejar_ambiente(m, sis, &diff);
-        let ambiente_pendente = !ambiente.is_empty() || !ambiente_reverter.is_empty();
-        if diff.vazio() && !tela_pendente && !sistema_pendente && !ambiente_pendente {
-            return Ok(Resultado::default());
-        }
-        self.conferir_jogos(m, &v)?;
+        Ok(Pendencias {
+            diff,
+            tela: tela_pendente,
+            sistema: ajustes,
+            sistema_reverter: reverter,
+            ambiente,
+            ambiente_reverter,
+        })
+    }
+
+    /// Grava o que está pendente: driver, tela, registro e ambiente, nesta
+    /// ordem.
+    fn gravar_pendencias<D: DriverStore, T: Tela>(
+        &mut self,
+        m: &impl Maquina,
+        sis: &mut impl Sistema,
+        driver: Option<&mut D>,
+        tela_real: Option<&mut T>,
+        p: &Pendencias,
+    ) -> Result<Resultado, Recusa> {
         let caminho = self.caminho.clone();
         let mut r = Resultado::default();
-        if let Some(d) = driver.as_mut().filter(|_| !diff.vazio()) {
-            r = motor::aplicar(d, &self.regras.catalogo, &mut self.estado, &diff, |e| {
+        if let Some(d) = driver.filter(|_| !p.diff.vazio()) {
+            r = motor::aplicar(d, &self.regras.catalogo, &mut self.estado, &p.diff, |e| {
                 e.salvar(&caminho)
             })
             .map_err(Recusa::Outro)?;
         }
-        if let Some(t) = tela_real.as_mut().filter(|_| tela_pendente) {
+        if let Some(t) = tela_real.filter(|_| p.tela) {
             let t = tela::aplicar(t, &mut self.estado, |e| e.salvar(&caminho))
                 .map_err(Recusa::Outro)?;
             r.somar(t);
         }
-        if sistema_pendente {
-            let s = sistema::aplicar(sis, &mut self.estado, &ajustes, &reverter, |e| {
-                e.salvar(&caminho)
-            })
+        if p.tem_sistema() {
+            let s = sistema::aplicar(
+                sis,
+                &mut self.estado,
+                &p.sistema,
+                &p.sistema_reverter,
+                |e| e.salvar(&caminho),
+            )
             .map_err(Recusa::Outro)?;
             r.somar(s);
         }
-        if ambiente_pendente {
+        if p.tem_ambiente() {
             let a = ambiente::aplicar(
                 &mut m.energia(),
                 &mut m.boot(),
                 sis,
                 &mut self.estado,
-                &ambiente,
-                &ambiente_reverter,
+                &p.ambiente,
+                &p.ambiente_reverter,
                 |e| e.salvar(&caminho),
             )
             .map_err(Recusa::Outro)?;

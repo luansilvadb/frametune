@@ -100,87 +100,126 @@ pub(super) fn detectar_verificado<E>(
 ) -> Result<Vec<FatoAnticheat>, E> {
     let mut out = Vec::new();
     for e in &tabela().anticheat {
-        let mut fortes = Vec::new();
-        let mut medias = Vec::new();
-
-        if e.metadata_riot && exige_vanguard {
-            fortes.push("metadata Riot: dependencies.vanguard = true".to_string());
-        }
-        for p in &e.pastas {
-            if let Some(d) = listagem
-                .pastas
-                .iter()
-                .find(|d| d.rsplit('\\').next() == Some(p.as_str()))
-            {
-                medias.push(format!("pasta {d}"));
-            }
-        }
-        for a in &listagem.arquivos {
-            let hit = e.arquivos.iter().any(|x| x.eq_ignore_ascii_case(&a.nome))
-                || e.prefixos_arquivo
-                    .iter()
-                    .any(|x| a.nome.starts_with(x.as_str()))
-                || e.sufixos_arquivo
-                    .iter()
-                    .any(|x| a.nome.ends_with(x.as_str()));
-            if hit {
-                medias.push(format!("arquivo {}", a.rel));
-            }
-        }
+        let (mut fortes, medias) = indicios_na_pasta(e, listagem, exige_vanguard);
         if let Some(dd) = &e.descricao_dll {
-            for a in listagem
-                .arquivos
-                .iter()
-                .filter(|a| a.nome.eq_ignore_ascii_case(&dd.arquivo))
-            {
-                if let Ok(v) = ler(&a.caminho)?.and_then(|bytes| pe::versao_de_bytes(&bytes)) {
-                    let texto = format!(
-                        "{} {}",
-                        v.descricao.unwrap_or_default(),
-                        v.produto.unwrap_or_default()
-                    );
-                    if texto.to_lowercase().contains(dd.contem.as_str()) {
-                        fortes.push(format!("{} (VERSIONINFO: {})", a.rel, texto.trim()));
-                    }
-                }
-            }
+            fortes.extend(dlls_confirmadas(dd, listagem, ler)?);
         }
         if fortes.is_empty() && medias.is_empty() {
             continue;
         }
-
-        let mut sistema = Vec::new();
-        let mut kernel_sistema = false;
-        for s in &e.servicos {
-            if let Some(sv) = servicos.exato(s) {
-                kernel_sistema |= sv.e_kernel();
-                sistema.push(format!("serviço {}", sv.nome));
-            }
-        }
-        for p in &e.prefixos_servico {
-            let drivers: Vec<_> = servicos.com_prefixo(p).collect();
-            if !drivers.is_empty() {
-                kernel_sistema |= drivers.iter().any(|d| d.e_kernel());
-                sistema.push(format!("{} drivers {p}*", drivers.len()));
-            }
-        }
-
-        let confianca = if !fortes.is_empty() || !sistema.is_empty() {
-            Confianca::Alta
-        } else {
-            Confianca::Media
-        };
-        let mut evidencias = fortes;
-        evidencias.extend(medias.into_iter().take(5));
-        evidencias.extend(sistema);
-        out.push(FatoAnticheat {
-            nome: e.nome.clone(),
-            kernel: e.kernel || kernel_sistema,
-            confianca,
-            evidencias,
-        });
+        out.push(fato_reforcado(e, fortes, medias, servicos));
     }
     Ok(out)
+}
+
+/// Indícios do metadado do launcher e dos nomes na pasta: os fortes e os médios.
+fn indicios_na_pasta(
+    e: &Entrada,
+    listagem: &Listagem,
+    exige_vanguard: bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut fortes = Vec::new();
+    let mut medias = Vec::new();
+
+    if e.metadata_riot && exige_vanguard {
+        fortes.push("metadata Riot: dependencies.vanguard = true".to_string());
+    }
+    for p in &e.pastas {
+        if let Some(d) = listagem
+            .pastas
+            .iter()
+            .find(|d| d.rsplit('\\').next() == Some(p.as_str()))
+        {
+            medias.push(format!("pasta {d}"));
+        }
+    }
+    for a in &listagem.arquivos {
+        if arquivo_conhecido(e, &a.nome) {
+            medias.push(format!("arquivo {}", a.rel));
+        }
+    }
+    (fortes, medias)
+}
+
+/// `nome` bate com um arquivo, prefixo ou sufixo do anticheat?
+fn arquivo_conhecido(e: &Entrada, nome: &str) -> bool {
+    e.arquivos.iter().any(|x| x.eq_ignore_ascii_case(nome))
+        || e.prefixos_arquivo
+            .iter()
+            .any(|x| nome.starts_with(x.as_str()))
+        || e.sufixos_arquivo.iter().any(|x| nome.ends_with(x.as_str()))
+}
+
+/// Indícios fortes das DLLs cujo VERSIONINFO cita o anticheat. O erro de `ler`
+/// volta para quem chamou; o de PE só descarta a DLL.
+fn dlls_confirmadas<E>(
+    dd: &DescricaoDll,
+    listagem: &Listagem,
+    ler: &mut impl FnMut(&std::path::Path) -> Result<Result<Vec<u8>, pe::ErroPe>, E>,
+) -> Result<Vec<String>, E> {
+    let mut fortes = Vec::new();
+    for a in listagem
+        .arquivos
+        .iter()
+        .filter(|a| a.nome.eq_ignore_ascii_case(&dd.arquivo))
+    {
+        if let Ok(v) = ler(&a.caminho)?.and_then(|bytes| pe::versao_de_bytes(&bytes)) {
+            let texto = format!(
+                "{} {}",
+                v.descricao.unwrap_or_default(),
+                v.produto.unwrap_or_default()
+            );
+            if texto.to_lowercase().contains(dd.contem.as_str()) {
+                fortes.push(format!("{} (VERSIONINFO: {})", a.rel, texto.trim()));
+            }
+        }
+    }
+    Ok(fortes)
+}
+
+/// Os serviços do sistema que reforçam o anticheat: as evidências e se algum é
+/// driver de kernel.
+fn servicos_presentes(e: &Entrada, servicos: &ServicosSistema) -> (Vec<String>, bool) {
+    let mut sistema = Vec::new();
+    let mut kernel_sistema = false;
+    for s in &e.servicos {
+        if let Some(sv) = servicos.exato(s) {
+            kernel_sistema |= sv.e_kernel();
+            sistema.push(format!("serviço {}", sv.nome));
+        }
+    }
+    for p in &e.prefixos_servico {
+        let drivers: Vec<_> = servicos.com_prefixo(p).collect();
+        if !drivers.is_empty() {
+            kernel_sistema |= drivers.iter().any(|d| d.e_kernel());
+            sistema.push(format!("{} drivers {p}*", drivers.len()));
+        }
+    }
+    (sistema, kernel_sistema)
+}
+
+/// Monta o fato de um anticheat já indicado, com o reforço dos serviços.
+fn fato_reforcado(
+    e: &Entrada,
+    fortes: Vec<String>,
+    medias: Vec<String>,
+    servicos: &ServicosSistema,
+) -> FatoAnticheat {
+    let (sistema, kernel_sistema) = servicos_presentes(e, servicos);
+    let confianca = if !fortes.is_empty() || !sistema.is_empty() {
+        Confianca::Alta
+    } else {
+        Confianca::Media
+    };
+    let mut evidencias = fortes;
+    evidencias.extend(medias.into_iter().take(5));
+    evidencias.extend(sistema);
+    FatoAnticheat {
+        nome: e.nome.clone(),
+        kernel: e.kernel || kernel_sistema,
+        confianca,
+        evidencias,
+    }
 }
 
 #[cfg(test)]

@@ -391,13 +391,47 @@ pub fn analisar_com_lista_de_processos(
         return Ok((AnaliseJogo::EmExecucao { exes }, None));
     }
 
-    let raiz = jogo.pasta_instalacao();
-    let conhecidos: HashSet<_> = exes_conhecidos_do_jogo(jogo, exes_conhecidos)
-        .into_iter()
-        .map(|n| n.to_lowercase())
-        .collect();
-    let verificar = |vigiados: &HashSet<String>| {
-        let lista = fonte
+    let analise = AnaliseProtegida {
+        jogo,
+        servicos,
+        fonte,
+        raiz: jogo.pasta_instalacao(),
+        xbox: jogo.launcher == crate::deteccao::Launcher::Xbox,
+        conhecidos: exes_conhecidos_do_jogo(jogo, exes_conhecidos)
+            .into_iter()
+            .map(|n| n.to_lowercase())
+            .collect(),
+    };
+    let resultado = if analise.xbox {
+        analise.analisar_xbox(pasta)
+    } else {
+        analise.analisar_comum(pasta)
+    };
+    match resultado {
+        Ok(resultado) => Ok(resultado),
+        Err(Interrupcao::EmExecucao(exes)) => Ok((AnaliseJogo::EmExecucao { exes }, None)),
+        Err(Interrupcao::Adiada(motivo)) => Err(motivo),
+    }
+}
+
+/// O que os passos de [`analisar_com_lista_de_processos`] consultam, depois que
+/// a lista inicial não mostrou o jogo em execução.
+struct AnaliseProtegida<'a, F: crate::deteccao::FonteProcessos + ?Sized> {
+    jogo: &'a DetectedGame,
+    servicos: &'a ServicosSistema,
+    fonte: &'a F,
+    /// Pasta de instalação.
+    raiz: &'a std::path::Path,
+    xbox: bool,
+    /// Nomes de exe já conhecidos do jogo, em minúsculas.
+    conhecidos: HashSet<String>,
+}
+
+impl<F: crate::deteccao::FonteProcessos + ?Sized> AnaliseProtegida<'_, F> {
+    /// Relê a lista de processos e interrompe se algum exe vigiado está aberto.
+    fn verificar(&self, vigiados: &HashSet<String>) -> Result<(), Interrupcao> {
+        let lista = self
+            .fonte
             .ler()
             .map_err(|e| Interrupcao::Adiada(AnaliseAdiada::ProcessosIndisponiveis(e)))?;
         let mut exes: Vec<_> = lista
@@ -412,131 +446,174 @@ pub fn analisar_com_lista_de_processos(
         } else {
             Err(Interrupcao::EmExecucao(exes))
         }
-    };
+    }
 
-    let mut analisar = || {
-        let xbox = jogo.launcher == crate::deteccao::Launcher::Xbox;
-        let mut listar = || {
-            let (listagem, falhou) = arquivos::listar_limitado(raiz, raiz);
-            let mut vigiados: HashSet<String> = listagem
-                .arquivos
-                .iter()
-                .filter(|a| a.nome.ends_with(".exe"))
-                .map(|a| a.nome.clone())
-                .collect();
-            let completa = !falhou
-                && (!listagem.truncada || arquivos::coletar_exes(raiz, xbox, &mut vigiados));
-            *pasta = Some(ExesDaPasta::new(&listagem, &vigiados, completa));
-            if !completa {
-                return Err(listagem_incompleta());
-            }
-            vigiados.extend(conhecidos.iter().cloned());
-            Ok((listagem, vigiados))
-        };
-        let abrir = |caminho: &std::path::Path, vigiados: &HashSet<String>| {
-            let pai = caminho.parent().ok_or_else(listagem_incompleta)?;
-            let _guardas =
-                arquivos::proteger_diretorios(raiz, pai).map_err(|_| listagem_incompleta())?;
-            match std::fs::symlink_metadata(caminho) {
-                Ok(m) if arquivos::ponto_de_reanalise(&m) || !m.is_file() => {
-                    return Err(listagem_incompleta());
-                }
-                Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(listagem_incompleta()),
-            }
-            verificar(vigiados)?;
-            let arquivo = match pe::abrir(caminho) {
-                Ok(a) => a,
-                Err(e) => return Ok(Err(e)),
-            };
-            let dados = arquivo.metadata().map_err(|_| listagem_incompleta())?;
-            if arquivos::ponto_de_reanalise(&dados) || !dados.is_file() {
-                return Err(listagem_incompleta());
-            }
-            Ok(Ok(arquivo))
-        };
-        let analisar_pasta =
-            |resolvido: &DetectedGame, listagem: &Listagem, vigiados: &HashSet<_>| {
-                analisar_listagem_verificada(
-                    resolvido,
-                    listagem,
-                    servicos,
-                    |caminho| chave_exe_verificado(resolvido.pasta_instalacao(), caminho),
-                    |caminho| {
-                        Ok(abrir(caminho, vigiados)?
-                            .map_err(|e| pe::ErroPe::Io(e.to_string()))
-                            .and_then(|arquivo| pe::ler_aberto(arquivo, caminho)))
-                    },
-                )
-                .map(|fatos| AnaliseJogo::Analisado(Box::new(fatos)))
-            };
-        if xbox {
-            // A guarda da instalação também cobre o caminho até a raiz Content.
-            let _guarda =
-                arquivos::proteger_diretorios(raiz, raiz).map_err(|_| listagem_incompleta())?;
-            let (listagem_raiz, mut vigiados) = listar()?;
-            for pasta in [raiz.join("Content"), raiz.to_path_buf()] {
-                let _guarda = match arquivos::proteger_diretorios(raiz, &pasta) {
-                    Ok(g) => g,
-                    Err(e)
-                        if pasta != raiz
-                            && matches!(
-                                e.kind(),
-                                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                            ) =>
-                    {
-                        continue;
-                    }
-                    Err(_) => return Err(listagem_incompleta()),
-                };
-                let content;
-                let listagem = if pasta == raiz {
-                    &listagem_raiz
-                } else {
-                    let (listagem, falhou) = arquivos::listar_limitado(raiz, &pasta);
-                    if falhou {
-                        return Err(listagem_incompleta());
-                    }
-                    vigiados.extend(
-                        listagem
-                            .arquivos
-                            .iter()
-                            .filter(|a| a.nome.ends_with(".exe"))
-                            .map(|a| a.nome.clone()),
-                    );
-                    content = listagem;
-                    &content
-                };
-                verificar(&vigiados)?;
-                let caminho = pasta.join("MicrosoftGame.config");
-                let metadados = abrir(&caminho, &vigiados)?
-                    .ok()
-                    .and_then(|arquivo| std::io::read_to_string(arquivo).ok())
-                    .map(|xml| {
-                        crate::deteccao::launchers::xbox::jogo_do_config(jogo, pasta.clone(), &xml)
-                    });
-                if metadados.is_none() && pasta != raiz {
-                    continue;
-                }
-                let resolvido = metadados.as_ref().unwrap_or(jogo);
-                vigiados.extend(
-                    exes_conhecidos_do_jogo(resolvido, &[] as &[String])
-                        .into_iter()
-                        .map(|nome| nome.to_lowercase()),
-                );
-                return Ok((analisar_pasta(resolvido, listagem, &vigiados)?, metadados));
-            }
-            unreachable!("a raiz da instalação sempre é verificada")
+    /// Enumera a instalação, entrega os exes vistos em `exes_da_pasta` e devolve
+    /// a listagem com os nomes a vigiar.
+    fn listar(
+        &self,
+        exes_da_pasta: &mut Option<ExesDaPasta>,
+    ) -> Result<(Listagem, HashSet<String>), Interrupcao> {
+        let (listagem, falhou) = arquivos::listar_limitado(self.raiz, self.raiz);
+        let mut vigiados: HashSet<String> = listagem
+            .arquivos
+            .iter()
+            .filter(|a| a.nome.ends_with(".exe"))
+            .map(|a| a.nome.clone())
+            .collect();
+        let completa = !falhou
+            && (!listagem.truncada || arquivos::coletar_exes(self.raiz, self.xbox, &mut vigiados));
+        *exes_da_pasta = Some(ExesDaPasta::new(&listagem, &vigiados, completa));
+        if !completa {
+            return Err(listagem_incompleta());
         }
-        let (listagem, vigiados) = listar()?;
-        verificar(&vigiados)?;
-        Ok((analisar_pasta(jogo, &listagem, &vigiados)?, None))
-    };
-    match analisar() {
-        Ok(resultado) => Ok(resultado),
-        Err(Interrupcao::EmExecucao(exes)) => Ok((AnaliseJogo::EmExecucao { exes }, None)),
-        Err(Interrupcao::Adiada(motivo)) => Err(motivo),
+        vigiados.extend(self.conhecidos.iter().cloned());
+        Ok((listagem, vigiados))
+    }
+
+    /// Abre um arquivo da instalação, relendo os processos antes. O `Err` de
+    /// dentro é a falha ao abrir só este arquivo.
+    fn abrir(
+        &self,
+        caminho: &std::path::Path,
+        vigiados: &HashSet<String>,
+    ) -> Result<std::io::Result<std::fs::File>, Interrupcao> {
+        let pai = caminho.parent().ok_or_else(listagem_incompleta)?;
+        let _guardas =
+            arquivos::proteger_diretorios(self.raiz, pai).map_err(|_| listagem_incompleta())?;
+        match std::fs::symlink_metadata(caminho) {
+            Ok(m) if arquivos::ponto_de_reanalise(&m) || !m.is_file() => {
+                return Err(listagem_incompleta());
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(listagem_incompleta()),
+        }
+        self.verificar(vigiados)?;
+        let arquivo = match pe::abrir(caminho) {
+            Ok(a) => a,
+            Err(e) => return Ok(Err(e)),
+        };
+        let dados = arquivo.metadata().map_err(|_| listagem_incompleta())?;
+        if arquivos::ponto_de_reanalise(&dados) || !dados.is_file() {
+            return Err(listagem_incompleta());
+        }
+        Ok(Ok(arquivo))
+    }
+
+    /// Levanta os fatos de `listagem`, lendo cada arquivo por [`Self::abrir`].
+    fn analisar_pasta(
+        &self,
+        resolvido: &DetectedGame,
+        listagem: &Listagem,
+        vigiados: &HashSet<String>,
+    ) -> Result<AnaliseJogo, Interrupcao> {
+        analisar_listagem_verificada(
+            resolvido,
+            listagem,
+            self.servicos,
+            |caminho| chave_exe_verificado(resolvido.pasta_instalacao(), caminho),
+            |caminho| {
+                Ok(self
+                    .abrir(caminho, vigiados)?
+                    .map_err(|e| pe::ErroPe::Io(e.to_string()))
+                    .and_then(|arquivo| pe::ler_aberto(arquivo, caminho)))
+            },
+        )
+        .map(|fatos| AnaliseJogo::Analisado(Box::new(fatos)))
+    }
+
+    /// Análise fora do Xbox: a instalação inteira de uma vez.
+    fn analisar_comum(
+        &self,
+        exes_da_pasta: &mut Option<ExesDaPasta>,
+    ) -> Result<(AnaliseJogo, Option<DetectedGame>), Interrupcao> {
+        let (listagem, vigiados) = self.listar(exes_da_pasta)?;
+        self.verificar(&vigiados)?;
+        Ok((self.analisar_pasta(self.jogo, &listagem, &vigiados)?, None))
+    }
+
+    /// Análise do Xbox: tenta a pasta `Content` e depois a raiz.
+    fn analisar_xbox(
+        &self,
+        exes_da_pasta: &mut Option<ExesDaPasta>,
+    ) -> Result<(AnaliseJogo, Option<DetectedGame>), Interrupcao> {
+        // A guarda da instalação também cobre o caminho até a raiz Content.
+        let _guarda = arquivos::proteger_diretorios(self.raiz, self.raiz)
+            .map_err(|_| listagem_incompleta())?;
+        let (listagem_raiz, mut vigiados) = self.listar(exes_da_pasta)?;
+        for pasta in [self.raiz.join("Content"), self.raiz.to_path_buf()] {
+            if let Some(resultado) =
+                self.analisar_pasta_xbox(pasta, &listagem_raiz, &mut vigiados)?
+            {
+                return Ok(resultado);
+            }
+        }
+        unreachable!("a raiz da instalação sempre é verificada")
+    }
+
+    /// Analisa `pasta` (a `Content` ou a raiz) de um jogo do Xbox; `None` passa
+    /// para a próxima. Os exes a vigiar se acumulam em `vigiados`.
+    fn analisar_pasta_xbox(
+        &self,
+        pasta: PathBuf,
+        listagem_raiz: &Listagem,
+        vigiados: &mut HashSet<String>,
+    ) -> Result<Option<(AnaliseJogo, Option<DetectedGame>)>, Interrupcao> {
+        let raiz = self.raiz;
+        let _guarda = match arquivos::proteger_diretorios(raiz, &pasta) {
+            Ok(g) => g,
+            Err(e)
+                if pasta != raiz
+                    && matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+            {
+                return Ok(None);
+            }
+            Err(_) => return Err(listagem_incompleta()),
+        };
+        let content;
+        let listagem = if pasta == raiz {
+            listagem_raiz
+        } else {
+            let (listagem, falhou) = arquivos::listar_limitado(raiz, &pasta);
+            if falhou {
+                return Err(listagem_incompleta());
+            }
+            vigiados.extend(
+                listagem
+                    .arquivos
+                    .iter()
+                    .filter(|a| a.nome.ends_with(".exe"))
+                    .map(|a| a.nome.clone()),
+            );
+            content = listagem;
+            &content
+        };
+        self.verificar(vigiados)?;
+        let caminho = pasta.join("MicrosoftGame.config");
+        let metadados = self
+            .abrir(&caminho, vigiados)?
+            .ok()
+            .and_then(|arquivo| std::io::read_to_string(arquivo).ok())
+            .map(|xml| {
+                crate::deteccao::launchers::xbox::jogo_do_config(self.jogo, pasta.clone(), &xml)
+            });
+        if metadados.is_none() && pasta != raiz {
+            return Ok(None);
+        }
+        let resolvido = metadados.as_ref().unwrap_or(self.jogo);
+        vigiados.extend(
+            exes_conhecidos_do_jogo(resolvido, &[] as &[String])
+                .into_iter()
+                .map(|nome| nome.to_lowercase()),
+        );
+        Ok(Some((
+            self.analisar_pasta(resolvido, listagem, vigiados)?,
+            metadados,
+        )))
     }
 }
 

@@ -2,12 +2,9 @@
 //! administrador. O manifesto do GPUI é `asInvoker`, então a janela se reabre
 //! com "Executar como administrador" quando precisa.
 
+use nv_tuner::largo;
 use windows_sys::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-fn largo(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
 
 /// O processo atual tem token de administrador (elevado).
 pub fn administrador() -> bool {

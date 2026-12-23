@@ -574,6 +574,94 @@ fn nome_do(caminho: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Acrescenta `arquivos` na ordem; um caminho que já entrou não entra de novo.
+fn incluir<'a>(
+    out: &mut Vec<CandidatoExe>,
+    arquivos: impl IntoIterator<Item = &'a Arquivo>,
+    motivo: MotivoExe,
+    confianca: Confianca,
+) {
+    for a in arquivos {
+        if !out.iter().any(|c| c.caminho == a.caminho) {
+            out.push(CandidatoExe {
+                caminho: a.caminho.clone(),
+                tamanho: a.tamanho,
+                motivo,
+                confianca,
+            });
+        }
+    }
+}
+
+/// O exe indicado pelo launcher, se está na pasta e pode ser o jogo.
+fn exe_do_launcher<'a>(
+    exes: &[&'a Arquivo],
+    exe_indicado: Option<&Path>,
+    chave: &impl Fn(&Path) -> String,
+) -> Option<&'a Arquivo> {
+    let alvo = chave(exe_indicado.filter(|i| !indicado_nao_e_jogo(i))?);
+    exes.iter().copied().find(|a| chave(&a.caminho) == alvo)
+}
+
+/// Os `*-Win64-Shipping.exe` da Unreal, o maior primeiro.
+fn unreal_por_tamanho<'a>(exes: &[&'a Arquivo]) -> Vec<&'a Arquivo> {
+    let mut ue: Vec<&Arquivo> = (exes.iter().copied())
+        .filter(|a| e_unreal_shipping(a))
+        .collect();
+    ue.sort_by_key(|a| std::cmp::Reverse(a.tamanho));
+    ue
+}
+
+/// Os exes ao lado de `UnityPlayer.dll`, na ordem da listagem.
+fn exes_unity<'a>(listagem: &Listagem, exes: &[&'a Arquivo]) -> Vec<&'a Arquivo> {
+    let unity_dirs = dirs_unity(listagem);
+    (exes.iter().copied())
+        .filter(|a| !excluido(a) && !nao_e_jogo(&a.nome) && unity_dirs.contains(&dir_rel(a)))
+        .collect()
+}
+
+/// O exe sugerido pelo launcher, se está na pasta e a sugestão é aceita.
+fn exe_da_sugestao<'a>(
+    exes: &[&'a Arquivo],
+    exe_sugerido: Option<&Path>,
+    chave: &impl Fn(&Path) -> String,
+) -> Option<&'a Arquivo> {
+    let alvo = chave(exe_sugerido?);
+    (exes.iter().copied()).find(|a| chave(&a.caminho) == alvo && sugestao_aceita(a))
+}
+
+/// Pelo nome, o exe vai para depois dos outros na escolha por tamanho.
+fn rebaixado(a: &Arquivo) -> bool {
+    let s = stem(&a.nome);
+    // O DOSBox maior que o resto é o jogo.
+    let generico = !e_dosbox(&a.nome) && SO_SEM_OUTRO.contains(&s);
+    nome_de_cliente(s) || nao_e_jogo(&a.nome) || generico || versao_trial(s)
+}
+
+/// Os exes fora das exclusões em dois grupos, os normais e os rebaixados pelo
+/// nome, cada um do maior para o menor.
+fn por_tamanho<'a>(exes: &[&'a Arquivo]) -> (Vec<&'a Arquivo>, Vec<&'a Arquivo>) {
+    let mut resto: Vec<&Arquivo> = (exes.iter().copied()).filter(|a| !excluido(a)).collect();
+    resto.sort_by_key(|a| (std::cmp::Reverse(a.tamanho), e_dosbox(&a.nome)));
+    let maior = resto.iter().find(|a| !rebaixado(a)).map(|a| a.tamanho);
+    let java_do_jogo = |a: &Arquivo| e_java(&a.nome) && Some(a.tamanho) > maior;
+    let (mut clientes, normais): (Vec<&Arquivo>, Vec<_>) = resto
+        .into_iter()
+        .partition(|a| rebaixado(a) && !java_do_jogo(a));
+    // O que nunca é o jogo, por último.
+    clientes.sort_by_key(|a| (nao_e_jogo(&a.nome), !e_runtime(&a.nome)));
+    (normais, clientes)
+}
+
+/// Os exes de `engine` que podem ser o jogo, o maior primeiro.
+fn engine_por_tamanho<'a>(exes: &[&'a Arquivo]) -> Vec<&'a Arquivo> {
+    let mut engine: Vec<&Arquivo> = (exes.iter().copied())
+        .filter(|a| so_na_pasta_engine(a) && !nome_excluido(stem(&a.nome)) && !nao_e_jogo(&a.nome))
+        .collect();
+    engine.sort_by_key(|a| std::cmp::Reverse(a.tamanho));
+    engine
+}
+
 /// Lista candidatos em ordem de preferência (o primeiro é o exe principal provável).
 pub fn candidatos(listagem: &Listagem, exe_indicado: Option<&Path>) -> Vec<CandidatoExe> {
     candidatos_com_chave(
@@ -597,79 +685,35 @@ pub(super) fn candidatos_com_chave(
         .iter()
         .filter(|a| a.nome.ends_with(".exe"))
         .collect();
-    let mut out: Vec<CandidatoExe> = Vec::new();
-    let mut push = |a: &Arquivo, motivo, confianca| {
-        if !out.iter().any(|c| c.caminho == a.caminho) {
-            out.push(CandidatoExe {
-                caminho: a.caminho.clone(),
-                tamanho: a.tamanho,
-                motivo,
-                confianca,
-            });
-        }
-    };
-
-    if let Some(ind) = exe_indicado.filter(|i| !indicado_nao_e_jogo(i)) {
-        let alvo = chave(ind);
-        if let Some(a) = exes.iter().find(|a| chave(&a.caminho) == alvo) {
-            push(a, MotivoExe::Launcher, Confianca::Alta);
-        }
-    }
-
-    let mut ue: Vec<&&Arquivo> = exes.iter().filter(|a| e_unreal_shipping(a)).collect();
-    ue.sort_by_key(|a| std::cmp::Reverse(a.tamanho));
-    for a in ue {
-        push(a, MotivoExe::UnrealShipping, Confianca::Alta);
-    }
-
-    let unity_dirs = dirs_unity(listagem);
-    for a in &exes {
-        if !excluido(a) && !nao_e_jogo(&a.nome) && unity_dirs.contains(&dir_rel(a)) {
-            push(a, MotivoExe::Unity, Confianca::Alta);
-        }
-    }
-
-    if let Some(sug) = exe_sugerido {
-        let alvo = chave(sug);
-        if let Some(a) = (exes.iter()).find(|a| chave(&a.caminho) == alvo && sugestao_aceita(a)) {
-            push(a, MotivoExe::Sugerido, Confianca::Media);
-        }
-    }
-
-    let mut resto: Vec<&&Arquivo> = exes.iter().filter(|a| !excluido(a)).collect();
-    resto.sort_by_key(|a| (std::cmp::Reverse(a.tamanho), e_dosbox(&a.nome)));
-    let rebaixado = |a: &Arquivo| {
-        let s = stem(&a.nome);
-        // O DOSBox maior que o resto é o jogo.
-        let generico = !e_dosbox(&a.nome) && SO_SEM_OUTRO.contains(&s);
-        nome_de_cliente(s) || nao_e_jogo(&a.nome) || generico || versao_trial(s)
-    };
-    let maior = resto.iter().find(|a| !rebaixado(a)).map(|a| a.tamanho);
-    let java_do_jogo = |a: &Arquivo| e_java(&a.nome) && Some(a.tamanho) > maior;
-    let (mut clientes, normais): (Vec<&&Arquivo>, Vec<_>) = resto
-        .into_iter()
-        .partition(|a| rebaixado(a) && !java_do_jogo(a));
-    // O que nunca é o jogo, por último.
-    clientes.sort_by_key(|a| (nao_e_jogo(&a.nome), !e_runtime(&a.nome)));
-    for a in normais {
-        push(a, MotivoExe::Tamanho, Confianca::Media);
-    }
-    let (nunca, clientes): (Vec<&&Arquivo>, Vec<_>) = clientes
+    let (normais, rebaixados) = por_tamanho(&exes);
+    let (nunca, clientes): (Vec<&Arquivo>, Vec<_>) = rebaixados
         .into_iter()
         .partition(|a| nao_e_jogo(&a.nome) && !e_runtime(&a.nome));
-    for a in clientes {
-        push(a, MotivoExe::TamanhoNomeDeCliente, Confianca::Baixa);
-    }
+
+    let mut out = Vec::new();
+    let launcher = exe_do_launcher(&exes, exe_indicado, &chave);
+    incluir(&mut out, launcher, MotivoExe::Launcher, Confianca::Alta);
+    let unreal = unreal_por_tamanho(&exes);
+    incluir(&mut out, unreal, MotivoExe::UnrealShipping, Confianca::Alta);
+    let unity = exes_unity(listagem, &exes);
+    incluir(&mut out, unity, MotivoExe::Unity, Confianca::Alta);
+    let sugerido = exe_da_sugestao(&exes, exe_sugerido, &chave);
+    incluir(&mut out, sugerido, MotivoExe::Sugerido, Confianca::Media);
+    incluir(&mut out, normais, MotivoExe::Tamanho, Confianca::Media);
+    incluir(
+        &mut out,
+        clientes,
+        MotivoExe::TamanhoNomeDeCliente,
+        Confianca::Baixa,
+    );
     // Sob `engine`, antes só do que nunca é o jogo.
-    let mut engine: Vec<&&Arquivo> = (exes.iter())
-        .filter(|a| so_na_pasta_engine(a) && !nome_excluido(stem(&a.nome)) && !nao_e_jogo(&a.nome))
-        .collect();
-    engine.sort_by_key(|a| std::cmp::Reverse(a.tamanho));
-    for a in engine {
-        push(a, MotivoExe::PastaEngine, Confianca::Baixa);
-    }
-    for a in nunca {
-        push(a, MotivoExe::TamanhoNomeDeCliente, Confianca::Baixa);
-    }
+    let engine = engine_por_tamanho(&exes);
+    incluir(&mut out, engine, MotivoExe::PastaEngine, Confianca::Baixa);
+    incluir(
+        &mut out,
+        nunca,
+        MotivoExe::TamanhoNomeDeCliente,
+        Confianca::Baixa,
+    );
     out
 }
