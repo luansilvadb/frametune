@@ -97,15 +97,7 @@ pub fn varrer(base: &BaseJogos) -> Varredura {
     };
     let servicos = ServicosSistema::ler();
     for j in &rel.jogos {
-        let mut pasta = None;
-        match analisar_com_lista_de_processos(
-            j,
-            &servicos,
-            &[],
-            &processos,
-            &ProcessosDoSistema,
-            &mut pasta,
-        ) {
+        match analisar_com_lista_de_processos(j, &servicos, &[], &processos, &ProcessosDoSistema) {
             Ok((AnaliseJogo::Analisado(t), resolvido)) => {
                 match entrada_de(resolvido.as_ref().unwrap_or(j), &t) {
                     Some(e) => v.jogos.push(e),

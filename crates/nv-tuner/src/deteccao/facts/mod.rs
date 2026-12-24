@@ -14,7 +14,7 @@ use crate::deteccao::registro::ServicosSistema;
 use arquivos::{Arquivo, Listagem};
 
 pub use anticheat::FatoAnticheat;
-pub use exe::{CandidatoExe, ExesDaPasta, MotivoExe, indicado_nao_e_jogo, nao_e_jogo};
+pub use exe::{CandidatoExe, MotivoExe, indicado_nao_e_jogo, nao_e_jogo};
 pub use pe::ErroPe;
 
 /// Grau de confiança de um fato detectado.
@@ -368,16 +368,12 @@ pub enum AnaliseAdiada {
 
 /// Usa a lista inicial para evitar tocar na pasta de um jogo conhecido em
 /// execução. Enumera metadados e renova a lista antes de abrir cada arquivo.
-///
-/// `pasta` recebe os exes enumerados, mesmo que a análise pare depois; fica como
-/// está se nada foi enumerado.
 pub fn analisar_com_lista_de_processos(
     jogo: &DetectedGame,
     servicos: &ServicosSistema,
     exes_conhecidos: &[String],
     processos: &[crate::deteccao::Processo],
     fonte: &(impl crate::deteccao::FonteProcessos + ?Sized),
-    pasta: &mut Option<ExesDaPasta>,
 ) -> Result<(AnaliseJogo, Option<DetectedGame>), AnaliseAdiada> {
     let nomes: Vec<_> = processos.iter().map(|p| p.nome.as_str()).collect();
     let exes = jogo_em_execucao(jogo, exes_conhecidos, &nomes);
@@ -397,9 +393,9 @@ pub fn analisar_com_lista_de_processos(
             .collect(),
     };
     let resultado = if analise.xbox {
-        analise.analisar_xbox(pasta)
+        analise.analisar_xbox()
     } else {
-        analise.analisar_comum(pasta)
+        analise.analisar_comum()
     };
     match resultado {
         Ok(resultado) => Ok(resultado),
@@ -442,12 +438,8 @@ impl<F: crate::deteccao::FonteProcessos + ?Sized> AnaliseProtegida<'_, F> {
         }
     }
 
-    /// Enumera a instalação, entrega os exes vistos em `exes_da_pasta` e devolve
-    /// a listagem com os nomes a vigiar.
-    fn listar(
-        &self,
-        exes_da_pasta: &mut Option<ExesDaPasta>,
-    ) -> Result<(Listagem, HashSet<String>), Interrupcao> {
+    /// Enumera a instalação e devolve a listagem com os nomes a vigiar.
+    fn listar(&self) -> Result<(Listagem, HashSet<String>), Interrupcao> {
         let (listagem, falhou) = arquivos::listar_limitado(self.raiz, self.raiz);
         let mut vigiados: HashSet<String> = listagem
             .arquivos
@@ -457,7 +449,6 @@ impl<F: crate::deteccao::FonteProcessos + ?Sized> AnaliseProtegida<'_, F> {
             .collect();
         let completa = !falhou
             && (!listagem.truncada || arquivos::coletar_exes(self.raiz, self.xbox, &mut vigiados));
-        *exes_da_pasta = Some(ExesDaPasta::new(&listagem, &vigiados, completa));
         if !completa {
             return Err(listagem_incompleta());
         }
@@ -518,24 +509,18 @@ impl<F: crate::deteccao::FonteProcessos + ?Sized> AnaliseProtegida<'_, F> {
     }
 
     /// Análise fora do Xbox: a instalação inteira de uma vez.
-    fn analisar_comum(
-        &self,
-        exes_da_pasta: &mut Option<ExesDaPasta>,
-    ) -> Result<(AnaliseJogo, Option<DetectedGame>), Interrupcao> {
-        let (listagem, vigiados) = self.listar(exes_da_pasta)?;
+    fn analisar_comum(&self) -> Result<(AnaliseJogo, Option<DetectedGame>), Interrupcao> {
+        let (listagem, vigiados) = self.listar()?;
         self.verificar(&vigiados)?;
         Ok((self.analisar_pasta(self.jogo, &listagem, &vigiados)?, None))
     }
 
     /// Análise do Xbox: tenta a pasta `Content` e depois a raiz.
-    fn analisar_xbox(
-        &self,
-        exes_da_pasta: &mut Option<ExesDaPasta>,
-    ) -> Result<(AnaliseJogo, Option<DetectedGame>), Interrupcao> {
+    fn analisar_xbox(&self) -> Result<(AnaliseJogo, Option<DetectedGame>), Interrupcao> {
         // A guarda da instalação também cobre o caminho até a raiz Content.
         let _guarda = arquivos::proteger_diretorios(self.raiz, self.raiz)
             .map_err(|_| listagem_incompleta())?;
-        let (listagem_raiz, mut vigiados) = self.listar(exes_da_pasta)?;
+        let (listagem_raiz, mut vigiados) = self.listar()?;
         for pasta in [self.raiz.join("Content"), self.raiz.to_path_buf()] {
             if let Some(resultado) =
                 self.analisar_pasta_xbox(pasta, &listagem_raiz, &mut vigiados)?

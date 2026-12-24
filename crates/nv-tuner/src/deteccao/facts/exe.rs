@@ -3,7 +3,6 @@
 //! O cruzamento com o DRS (passo 2 do documento) é feito depois, na integração
 //! com `nvt-drs`; aqui ficam o metadado do launcher e as heurísticas locais.
 
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::Confianca;
@@ -221,8 +220,9 @@ const NAO_SAO_JOGO: &[&str] = &[
 /// tem outro.
 const RUNTIMES: &[&str] = &["java", "javaw", "python", "pythonw"];
 
-/// Nomes exatos (minúsculos, sem `.exe`) que só são vigiados quando não há outro
-/// que possa ser o jogo: auxiliares de nome genérico e o que roda programa alheio.
+/// Nomes exatos (minúsculos, sem `.exe`) que só são o exe principal quando não
+/// há outro que possa ser o jogo: auxiliares de nome genérico e o que roda
+/// programa alheio.
 const SO_SEM_OUTRO: &[&str] = &[
     "launcher",
     "editor",
@@ -231,24 +231,6 @@ const SO_SEM_OUTRO: &[&str] = &[
     "modkit",
     "dosbox",
     "dotnet",
-];
-
-/// Trechos de [`NOMES_EXCLUIDOS`] que não tiram da vigilância: há jogos com eles.
-const NAO_CORTAM: &[&str] = &["crash", "launcher"];
-
-/// Trechos que não são o jogo nem como último recurso da vigilância: relatórios
-/// de falha, instaladores e anticheats.
-const NUNCA_POR_TRECHO: &[&str] = &[
-    "crashreport",
-    "crashpad",
-    "crashhandler",
-    "setup",
-    "installer",
-    "unins",
-    "redist",
-    "easyanticheat",
-    "beservice",
-    "battleye",
 ];
 
 /// `nome` (com ou sem `.exe`) é de um programa que nunca é o jogo?
@@ -272,113 +254,6 @@ fn e_runtime(nome: &str) -> bool {
 /// `nome` (minúsculo) sem `.exe`.
 fn stem(nome: &str) -> &str {
     nome.strip_suffix(".exe").unwrap_or(nome)
-}
-
-/// O que um exe da pasta pode ser, do mais para o menos provável.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Papel {
-    Candidato,
-    /// [`SO_SEM_OUTRO`].
-    SoSemOutro,
-    /// Excluído por trecho ou por pasta.
-    Excluido,
-    /// [`RUNTIMES`].
-    Runtime,
-    Nunca,
-}
-
-fn papel(nome: &str, shipping: bool, pasta_excluida: bool) -> Papel {
-    let s = stem(nome);
-    if e_runtime(nome) {
-        Papel::Runtime
-    } else if nao_e_jogo(nome) {
-        Papel::Nunca
-    } else if SO_SEM_OUTRO.contains(&s) {
-        Papel::SoSemOutro
-    } else if shipping {
-        Papel::Candidato
-    } else if NUNCA_POR_TRECHO.iter().any(|x| s.contains(x)) {
-        Papel::Nunca
-    } else if pasta_excluida
-        || (NOMES_EXCLUIDOS.iter()).any(|x| !NAO_CORTAM.contains(x) && s.contains(x))
-    {
-        Papel::Excluido
-    } else {
-        Papel::Candidato
-    }
-}
-
-/// Um exe da pasta, pelo nome (minúsculo).
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ExeVisto {
-    nome: String,
-    /// Unreal Shipping ou ao lado de `UnityPlayer.dll`.
-    forte: bool,
-    papel: Papel,
-    /// `None` = visto só pelo nome (fora da listagem limitada).
-    tamanho: Option<u64>,
-}
-
-/// Nomes de exe além dos quais a pasta conta como não listada por inteiro.
-const EXES_MAX: usize = 512;
-
-/// Nomes (minúsculos) dos exes da pasta de um jogo, só pela enumeração: nenhum
-/// arquivo é aberto.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ExesDaPasta {
-    /// Um por nome, os fortes primeiro.
-    exes: Vec<ExeVisto>,
-    /// A pasta foi listada por inteiro.
-    pub completa: bool,
-}
-
-impl ExesDaPasta {
-    pub(super) fn new(listagem: &Listagem, nomes: &HashSet<String>, completa: bool) -> Self {
-        let unity = dirs_unity(listagem);
-        let mut arquivos: Vec<&Arquivo> = (listagem.arquivos.iter())
-            .filter(|a| a.nome.ends_with(".exe"))
-            .collect();
-        arquivos.sort_by_key(|a| a.pastas().count());
-        let na_listagem: HashSet<&str> = arquivos.iter().map(|a| a.nome.as_str()).collect();
-        // Os de fora da listagem limitada, só pelo nome.
-        let mut fundos: Vec<&String> = nomes
-            .iter()
-            .filter(|n| !na_listagem.contains(n.as_str()))
-            .collect();
-        fundos.sort_unstable();
-        let vistos = arquivos.into_iter().map(|a| {
-            let shipping = e_unreal_shipping(a);
-            ExeVisto {
-                nome: a.nome.clone(),
-                forte: !nao_e_jogo(&a.nome) && (shipping || unity.contains(&dir_rel(a))),
-                papel: papel(&a.nome, shipping, em_pasta_excluida(a)),
-                tamanho: Some(a.tamanho),
-            }
-        });
-        let fundos = fundos.into_iter().map(|n| ExeVisto {
-            nome: n.clone(),
-            forte: false,
-            papel: papel(n, false, false),
-            tamanho: None,
-        });
-        // Nome repetido: vale o arquivo que mais pode ser o jogo.
-        let mut exes: Vec<ExeVisto> = Vec::new();
-        let mut indices = HashMap::new();
-        for e in vistos.chain(fundos) {
-            let i = *indices.entry(e.nome.clone()).or_insert(exes.len());
-            let Some(ja) = exes.get_mut(i) else {
-                exes.push(e);
-                continue;
-            };
-            ja.forte |= e.forte;
-            ja.papel = ja.papel.min(e.papel);
-            ja.tamanho = ja.tamanho.max(e.tamanho);
-        }
-        exes.sort_by_key(|e| !e.forte);
-        let completa = completa && exes.len() <= EXES_MAX;
-        exes.truncate(EXES_MAX);
-        Self { exes, completa }
-    }
 }
 
 /// Pastas cujo conteúdo nunca é o exe do jogo.
