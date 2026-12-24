@@ -93,19 +93,6 @@ impl Plan {
         }
     }
 
-    /// Busca a mudança de uma setting num alvo.
-    pub fn mudanca(&self, alvo: &Alvo, setting: &str) -> Option<&SettingChange> {
-        self.mudancas(alvo).iter().find(|m| m.setting == setting)
-    }
-
-    /// Ajustes do Windows de um alvo.
-    pub fn sistema(&self, alvo: &Alvo) -> &[SettingChange] {
-        match alvo {
-            Alvo::Global => &self.sistema_global,
-            Alvo::Jogo(id) => self.sistema_por_jogo.get(id).map_or(&[], Vec::as_slice),
-        }
-    }
-
     /// Verdadeiro se o plano não altera nada.
     pub fn vazio(&self) -> bool {
         self.global.is_empty()

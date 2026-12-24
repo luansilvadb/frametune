@@ -14,7 +14,7 @@ use crate::deteccao::registro::ServicosSistema;
 use arquivos::{Arquivo, Listagem};
 
 pub use anticheat::FatoAnticheat;
-pub use exe::{CandidatoExe, ExesDaPasta, MotivoExe, indicado_nao_e_jogo, nao_e_jogo, roda_outro};
+pub use exe::{CandidatoExe, ExesDaPasta, MotivoExe, indicado_nao_e_jogo, nao_e_jogo};
 pub use pe::ErroPe;
 
 /// Grau de confiança de um fato detectado.
@@ -75,12 +75,6 @@ pub struct FatosDlss {
     pub streamline_versao: Option<String>,
     /// Módulos `sl.*.dll` encontrados (ex.: "reflex", "dlss_g").
     pub streamline_modulos: Vec<String>,
-}
-
-impl FatosDlss {
-    pub fn presente(&self) -> bool {
-        self.super_resolution.is_some()
-    }
 }
 
 /// Fatos completos de um jogo.

@@ -590,14 +590,6 @@ impl Catalogo {
         ids.sort_unstable();
         ids
     }
-
-    pub fn len(&self) -> usize {
-        self.settings.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.settings.is_empty()
-    }
 }
 
 /// `snake_case` ASCII: começa com letra, só `a-z`, `0-9` e `_`.

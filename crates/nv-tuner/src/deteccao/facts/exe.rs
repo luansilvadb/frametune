@@ -265,13 +265,6 @@ fn e_dosbox(nome: &str) -> bool {
     stem(nome) == "dosbox"
 }
 
-/// Como exe principal, `nome` roda programa alheio: o jogo também pode ser outro
-/// exe da pasta.
-pub fn roda_outro(nome: &str) -> bool {
-    let nome = nome.to_lowercase();
-    e_runtime(&nome) || e_dosbox(&nome)
-}
-
 fn e_runtime(nome: &str) -> bool {
     RUNTIMES.contains(&stem(nome))
 }
@@ -324,17 +317,6 @@ struct ExeVisto {
     papel: Papel,
     /// `None` = visto só pelo nome (fora da listagem limitada).
     tamanho: Option<u64>,
-}
-
-impl ExeVisto {
-    fn de_launcher(&self) -> bool {
-        self.nome.contains("launcher")
-    }
-
-    /// Pode ser o jogo e não é de launcher.
-    fn de_jogo(&self) -> bool {
-        self.papel == Papel::Candidato && !self.de_launcher()
-    }
 }
 
 /// Nomes de exe além dos quais a pasta conta como não listada por inteiro.
@@ -396,63 +378,6 @@ impl ExesDaPasta {
         let completa = completa && exes.len() <= EXES_MAX;
         exes.truncate(EXES_MAX);
         Self { exes, completa }
-    }
-
-    pub fn contem(&self, nome: &str) -> bool {
-        let nome = nome.to_lowercase();
-        self.exes.iter().any(|e| e.nome == nome)
-    }
-
-    /// O exe indicado pelo launcher, se basta vigiar só ele: é candidato normal,
-    /// não é launcher e é maior que todo outro que pode ser o jogo.
-    fn indicado_basta(&self, indicado: &str) -> Option<String> {
-        let indicado = indicado.to_lowercase();
-        let e = (self.exes.iter())
-            .find(|e| e.nome == indicado && e.de_jogo() && !nome_de_cliente(stem(&e.nome)))?;
-        let mut outros = (self.exes.iter()).filter(|x| x.de_jogo() && x.nome != e.nome);
-        let maior = outros.all(|x| !x.forte && x.tamanho.is_some() && x.tamanho < e.tamanho);
-        (self.completa && maior).then_some(indicado)
-    }
-
-    /// Java maior que todo outro que pode ser o jogo.
-    fn java_do_jogo(&self) -> impl Iterator<Item = &ExeVisto> {
-        let maior = (self.exes.iter())
-            .filter(|e| e.de_jogo())
-            .filter_map(|e| e.tamanho)
-            .max();
-        (self.exes.iter()).filter(move |e| e_java(&e.nome) && e.tamanho > maior)
-    }
-
-    /// O que vigiar para saber se o jogo está aberto: só os fortes (estes e os
-    /// que `curado` reconhece) ou, sem nenhum, todos os que podem ser o jogo. Um
-    /// launcher não basta sozinho: sem outro, entram os de nome genérico, os
-    /// excluídos por trecho ou pasta e os runtimes. O `indicado` pelo launcher
-    /// basta se é o maior. Numa pasta só com o que nunca é o jogo, nada.
-    pub fn a_vigiar(&self, indicado: Option<&str>, curado: impl Fn(&str) -> bool) -> Vec<String> {
-        if let Some(i) = indicado.and_then(|i| self.indicado_basta(i)) {
-            return vec![i];
-        }
-        let candidato = |e: &&ExeVisto| e.papel == Papel::Candidato;
-        let mut v: Vec<&ExeVisto> = (self.exes.iter())
-            .filter(|e| (e.forte && candidato(e)) || curado(&e.nome))
-            .collect();
-        let tem_jogo = |v: &[&ExeVisto]| v.iter().any(|e| !e.de_launcher());
-        if !tem_jogo(&v) {
-            // O trecho não tira o único forte.
-            let forte_excluido = |e: &ExeVisto| e.forte && e.papel == Papel::Excluido;
-            v.extend((self.exes.iter()).filter(|e| candidato(e) || forte_excluido(e)));
-            v.extend(self.java_do_jogo());
-        }
-        if !tem_jogo(&v) {
-            v.extend(self.exes.iter().filter(|e| match e.papel {
-                Papel::SoSemOutro | Papel::Excluido => true,
-                Papel::Runtime => self.completa,
-                Papel::Candidato | Papel::Nunca => false,
-            }));
-        }
-        let mut nomes = HashSet::new();
-        v.retain(|e| nomes.insert(&e.nome));
-        v.into_iter().map(|e| e.nome.clone()).collect()
     }
 }
 
@@ -660,16 +585,6 @@ fn engine_por_tamanho<'a>(exes: &[&'a Arquivo]) -> Vec<&'a Arquivo> {
         .collect();
     engine.sort_by_key(|a| std::cmp::Reverse(a.tamanho));
     engine
-}
-
-/// Lista candidatos em ordem de preferência (o primeiro é o exe principal provável).
-pub fn candidatos(listagem: &Listagem, exe_indicado: Option<&Path>) -> Vec<CandidatoExe> {
-    candidatos_com_chave(
-        listagem,
-        exe_indicado,
-        None,
-        crate::deteccao::model::pasta_canonica,
-    )
 }
 
 /// `exe_sugerido`: o que o launcher executa sem provar que é o jogo

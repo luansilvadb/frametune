@@ -111,11 +111,6 @@ impl DetectedGame {
         self.app_id.as_deref()?.parse().ok()
     }
 
-    /// Identificador do jogo no launcher (appid, AppName, produto Riot...).
-    pub fn id_launcher(&self) -> Option<&str> {
-        self.app_id.as_deref()
-    }
-
     /// Chave de deduplicação (pasta canônica).
     pub fn chave(&self) -> String {
         pasta_canonica(&self.pasta)

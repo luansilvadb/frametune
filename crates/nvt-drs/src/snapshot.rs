@@ -1,7 +1,6 @@
 //! Snapshot das settings gravadas pelo usuário e plano de restauração.
 //!
-//! [`capture`] só lê. [`restore_plan`] é puro (compara dois snapshots). [`apply_restore`]
-//! altera a sessão e chama [`Session::save`], que grava no disco.
+//! [`capture`] só lê. [`restore_plan`] é puro (compara dois snapshots).
 
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::drs::{Session, SettingValue};
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 /// Versão do formato JSON.
 pub const SNAPSHOT_FORMAT: u32 = 1;
@@ -64,23 +63,6 @@ pub struct Snapshot {
     pub profiles: Vec<ProfileSnapshot>,
     /// Executáveis pedidos que não pertencem a nenhum perfil.
     pub missing_applications: Vec<String>,
-}
-
-impl Snapshot {
-    pub fn to_json(&self) -> Result<String> {
-        serde_json::to_string_pretty(self).map_err(|e| Error::Snapshot(e.to_string()))
-    }
-
-    pub fn from_json(s: &str) -> Result<Self> {
-        let snap: Self = serde_json::from_str(s).map_err(|e| Error::Snapshot(e.to_string()))?;
-        if snap.format != SNAPSHOT_FORMAT {
-            return Err(Error::Snapshot(format!(
-                "formato {} não suportado (esperado {SNAPSHOT_FORMAT})",
-                snap.format
-            )));
-        }
-        Ok(snap)
-    }
 }
 
 /// Captura o perfil base e os perfis dos executáveis `exes` (somente leitura).
@@ -277,62 +259,6 @@ pub fn restore_plan(target: &Snapshot, current: &Snapshot) -> RestorePlan {
         }
     }
     RestorePlan { ops }
-}
-
-/// Aplica o plano na sessão e grava (`DRS_SaveSettings`). Se o driver recusar por
-/// privilégio, [`Session::save`] devolve [`Error::PrivilegeRequired`] e nada chega ao disco
-/// (no 621.40 ele grava mesmo sem administrador). Para no primeiro erro, sem gravar.
-pub fn apply_restore(session: &Session<'_>, plan: &RestorePlan) -> Result<()> {
-    // Cache de handles só desta chamada. O handle vale enquanto a sessão viver (ver
-    // `drs::Profile`); nenhuma operação do plano apaga perfil nem recarrega a sessão.
-    // Um nome só entra no cache depois de achado, e `CreateProfile` só aparece para nome
-    // ausente (a busca anterior teria falhado e abortado), então o cache nunca fica velho.
-    let mut cache: HashMap<Option<String>, crate::drs::Profile<'_>> = HashMap::new();
-    let mut perfil = |r: &ProfileRef| -> Result<crate::drs::Profile<'_>> {
-        let chave = match r {
-            ProfileRef::Base => None,
-            ProfileRef::Named(n) => Some(n.clone()),
-        };
-        if let Some(&p) = cache.get(&chave) {
-            return Ok(p);
-        }
-        let p = match r {
-            ProfileRef::Base => session.base_profile()?,
-            ProfileRef::Named(n) => session.find_profile_by_name(n)?.ok_or(Error::Nvapi {
-                function: "NvAPI_DRS_FindProfileByName",
-                status: crate::error::Status::ProfileNotFound,
-                message: format!("perfil “{n}” não encontrado"),
-            })?,
-        };
-        cache.insert(chave, p);
-        Ok(p)
-    };
-    for op in &plan.ops {
-        match op {
-            RestoreOp::CreateProfile { name } => {
-                session.create_profile(name)?;
-            }
-            RestoreOp::CreateApplication { profile, exe } => {
-                session.create_application(perfil(profile)?, exe, None)?;
-            }
-            RestoreOp::Set { profile, id, value } => {
-                session.set_setting(perfil(profile)?, *id, value)?;
-            }
-            RestoreOp::Reset {
-                profile,
-                id,
-                predefined_valid,
-            } => {
-                let p = perfil(profile)?;
-                if *predefined_valid {
-                    session.restore_setting_default(p, *id)?;
-                } else {
-                    session.delete_setting(p, *id)?;
-                }
-            }
-        }
-    }
-    session.save()
 }
 
 /// Segundos Unix para ISO 8601 UTC (algoritmo `civil_from_days` de Howard Hinnant).

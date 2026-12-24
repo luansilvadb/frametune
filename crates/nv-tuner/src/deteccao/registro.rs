@@ -35,13 +35,6 @@ pub fn texto(hive: Hive, caminho: &str, valor: &str, lacunas: &Lacunas) -> Optio
     lacunas.ler(format_args!(r"{caminho}\{valor}"), k.get_value(valor))
 }
 
-/// Lê um valor DWORD.
-pub fn dword(hive: Hive, caminho: &str, valor: &str) -> Option<u32> {
-    abrir(hive, caminho, &Lacunas::default())?
-        .get_value::<u32, _>(valor)
-        .ok()
-}
-
 /// Nomes das subchaves (vazio se a chave não existir).
 pub fn subchaves(hive: Hive, caminho: &str, lacunas: &Lacunas) -> Vec<String> {
     abrir(hive, caminho, lacunas)

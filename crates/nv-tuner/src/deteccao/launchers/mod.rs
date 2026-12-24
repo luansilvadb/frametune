@@ -41,9 +41,6 @@ pub struct RelatorioVarredura {
     /// Jogos deduplicados por pasta canônica.
     pub jogos: Vec<DetectedGame>,
     pub falhas: Vec<FalhaScanner>,
-    /// O que não deu para ler e pode esconder um jogo. O app não usa; quem
-    /// precisa saber que um jogo não está instalado, sim.
-    pub lacunas: Vec<String>,
 }
 
 /// Resultado de um scanner: jogos ou erro em texto.
@@ -184,6 +181,5 @@ pub fn varrer_tudo() -> RelatorioVarredura {
     RelatorioVarredura {
         jogos: deduplicar(jogos),
         falhas,
-        lacunas: ctx.lacunas.tomar(),
     }
 }

@@ -89,7 +89,7 @@ impl FonteProcessos for ProcessosDoSistema {
     }
 }
 
-/// Fonte fixa para testes; [`ProcessosFalsos::falhando`] simula falha da
+/// Fonte fixa para testes; [`ProcessosFalsos::falha`] simula falha da
 /// leitura.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProcessosFalsos {
@@ -108,14 +108,6 @@ impl ProcessosFalsos {
                 .map(|(i, n)| Processo::new(*n, i as u32 + 1, 0))
                 .collect(),
             falha: false,
-        }
-    }
-
-    /// Fonte cuja leitura sempre falha.
-    pub fn falhando() -> Self {
-        Self {
-            lista: Vec::new(),
-            falha: true,
         }
     }
 }

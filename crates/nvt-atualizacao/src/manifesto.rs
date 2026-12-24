@@ -84,11 +84,6 @@ pub fn nome_msi(versao: Versao) -> String {
     format!("nv-tuner-{versao}-x64.msi")
 }
 
-/// `instalacao-<versao>.log`.
-pub fn nome_log(versao: Versao) -> String {
-    format!("instalacao-{versao}.log")
-}
-
 /// SHA-256 em hexadecimal minúsculo.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use fmt::Write;

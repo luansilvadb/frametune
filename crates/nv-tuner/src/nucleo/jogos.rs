@@ -68,9 +68,6 @@ enum_nomeado! {
 }
 
 impl Orientacao {
-    /// Todos os códigos conhecidos.
-    pub const TODAS: [Self; 1] = Self::VARIANTES;
-
     /// Código usado no TOML e no IPC.
     pub const fn codigo(self) -> &'static str {
         self.nome_variante()
@@ -95,18 +92,6 @@ pub struct JogoCurado {
     #[serde(default)]
     pub orientacoes: Vec<Orientacao>,
     pub evidencia: String,
-}
-
-impl JogoCurado {
-    /// `true` se `exe` (nome ou caminho) é um dos executáveis do jogo, sem
-    /// diferenciar maiúsculas.
-    pub fn tem_executavel(&self, exe: &str) -> bool {
-        let nome = nome_arquivo(exe);
-        let chave = chave_exe(nome);
-        self.executaveis
-            .iter()
-            .any(|e| e.eq_ignore_ascii_case(nome) || chave_exe(e) == chave)
-    }
 }
 
 #[derive(Deserialize)]
@@ -214,8 +199,6 @@ struct Indices {
     por_exe: HashMap<String, Vec<usize>>,
     /// Id -> primeira posição com esse id.
     por_id: HashMap<String, usize>,
-    /// AppID da Steam -> posições em `jogos`, em ordem crescente.
-    por_appid: HashMap<u32, Vec<usize>>,
     /// Resultado de [`BaseJogos::processos_vigiados`].
     vigiados: BTreeSet<String>,
 }
@@ -230,9 +213,6 @@ impl Indices {
                 if lista.last() != Some(&i) {
                     lista.push(i);
                 }
-            }
-            if let Some(appid) = j.steam_appid {
-                ind.por_appid.entry(appid).or_default().push(i);
             }
             ind.vigiados.extend(
                 j.executaveis
@@ -314,16 +294,6 @@ impl BaseJogos {
         self.indices.por_id.get(id).map(|&i| &self.jogos[i])
     }
 
-    /// Jogos com o AppID da Steam informado, na ordem da base.
-    pub fn jogos_por_appid(&self, steam_appid: u32) -> impl Iterator<Item = &JogoCurado> {
-        self.indices
-            .por_appid
-            .get(&steam_appid)
-            .into_iter()
-            .flatten()
-            .map(|&i| &self.jogos[i])
-    }
-
     /// Jogo da base para um exe detectado (nome ou caminho; sem diferenciar
     /// maiúsculas). Se o jogo curado tem `steam_appid` e o chamador informou
     /// um AppID diferente, não casa.
@@ -347,11 +317,6 @@ impl BaseJogos {
     /// Como [`BaseJogos::processos_vigiados`], sem copiar o conjunto.
     pub fn processos_vigiados_ref(&self) -> &BTreeSet<String> {
         &self.indices.vigiados
-    }
-
-    /// Base sem nenhum jogo (todo jogo fica fora da base).
-    pub fn vazia() -> Self {
-        Self::nova(Vec::new())
     }
 }
 

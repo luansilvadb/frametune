@@ -79,21 +79,6 @@ pub fn classificar_publisher(e: &EntradaDesinstalacao, lacunas: &Lacunas) -> Opt
     Some(DetectedGame::new(launcher, nome, caminho(pasta)).with_app_id(e.chave.clone()))
 }
 
-/// EA app: `...\Electronic Arts\<jogo>\Install Dir` e `...\EA Games\<jogo>`, mais `Uninstall`.
-pub fn ea(
-    entradas: &[EntradaDesinstalacao],
-    lacunas: &Lacunas,
-) -> Result<Vec<DetectedGame>, String> {
-    let mut out = ea_registro(lacunas);
-    out.extend(
-        entradas
-            .iter()
-            .filter_map(|e| classificar_publisher(e, lacunas))
-            .filter(|j| j.launcher == Launcher::Ea),
-    );
-    Ok(out)
-}
-
 /// Parte do scanner da EA que lê só as chaves próprias do registro.
 fn ea_registro(lacunas: &Lacunas) -> Vec<DetectedGame> {
     let mut out = Vec::new();
@@ -128,6 +113,7 @@ fn do_launcher(classificados: &[DetectedGame], launcher: Launcher) -> Vec<Detect
 }
 
 /// EA app pelo contexto (a classificação por publisher é feita uma vez só).
+/// Lê `...\Electronic Arts\<jogo>\Install Dir` e `...\EA Games\<jogo>`, mais `Uninstall`.
 pub(crate) fn ea_ctx(ctx: &Contexto) -> Result<Vec<DetectedGame>, String> {
     let mut out = ea_registro(&ctx.lacunas);
     out.extend(do_launcher(ctx.por_publisher(), Launcher::Ea));
@@ -135,18 +121,7 @@ pub(crate) fn ea_ctx(ctx: &Contexto) -> Result<Vec<DetectedGame>, String> {
 }
 
 /// Battle.net pelo contexto.
+/// Melhor esforço pelas entradas com `Publisher = Blizzard Entertainment`.
 pub(crate) fn battlenet_ctx(ctx: &Contexto) -> Result<Vec<DetectedGame>, String> {
     Ok(do_launcher(ctx.por_publisher(), Launcher::BattleNet))
-}
-
-/// Battle.net: melhor esforço pelas entradas com `Publisher = Blizzard Entertainment`.
-pub fn battlenet(
-    entradas: &[EntradaDesinstalacao],
-    lacunas: &Lacunas,
-) -> Result<Vec<DetectedGame>, String> {
-    Ok(entradas
-        .iter()
-        .filter_map(|e| classificar_publisher(e, lacunas))
-        .filter(|j| j.launcher == Launcher::BattleNet)
-        .collect())
 }

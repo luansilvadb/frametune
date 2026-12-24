@@ -81,17 +81,6 @@ pub struct FatoAnticheat {
 ///
 /// Serviço sozinho não é atribuído ao jogo (não diz qual jogo o instalou); ele só
 /// reforça um indício encontrado na pasta ou no metadado.
-pub fn detectar(
-    listagem: &Listagem,
-    exige_vanguard: bool,
-    servicos: &ServicosSistema,
-) -> Vec<FatoAnticheat> {
-    detectar_verificado(listagem, exige_vanguard, servicos, &mut |caminho| {
-        Ok::<_, std::convert::Infallible>(pe::ler_compartilhado(caminho))
-    })
-    .unwrap_or_else(|impossivel| match impossivel {})
-}
-
 pub(super) fn detectar_verificado<E>(
     listagem: &Listagem,
     exige_vanguard: bool,

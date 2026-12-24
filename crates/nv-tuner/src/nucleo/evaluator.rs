@@ -134,7 +134,7 @@ impl Avaliacao {
         alvo: &Alvo,
         jogo: Option<&GameFacts>,
     ) -> bool {
-        // Mesmo critério de `Condicoes::casa`, avaliando as condições uma vez só.
+        // Regra global com fatos de jogo não casa; as condições são avaliadas uma vez só.
         if jogo.is_none() && regra.quando.usa_fatos_de_jogo() {
             return false;
         }

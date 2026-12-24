@@ -123,10 +123,6 @@ pub fn varrer_dir(riot: &Path, lacunas: &Lacunas) -> Result<Vec<DetectedGame>, S
     Ok(out)
 }
 
-pub fn varrer(lacunas: &Lacunas) -> Result<Vec<DetectedGame>, String> {
-    varrer_em(&super::program_data(), lacunas)
-}
-
 /// Varre a partir de um `ProgramData` informado.
 pub(crate) fn varrer_em(
     program_data: &Path,

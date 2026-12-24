@@ -10,7 +10,7 @@ pub mod politica;
 pub mod versao;
 
 pub use manifesto::{
-    ErroVerificacao, Manifesto, gerar_manifesto_json, ler_manifesto, nome_log, nome_msi, sha256_hex,
+    ErroVerificacao, Manifesto, gerar_manifesto_json, ler_manifesto, nome_msi, sha256_hex,
 };
 pub use politica::{ErroUrl, UrlPermitida, politica_url};
 pub use versao::Versao;

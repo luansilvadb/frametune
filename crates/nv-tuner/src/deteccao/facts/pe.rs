@@ -186,11 +186,6 @@ fn tabela(pe: &PeFile<'_>, dir_idx: usize, out: &mut Imports) {
     }
 }
 
-/// Lê imports e delay-imports de um exe.
-pub fn imports(caminho: &Path) -> Result<Imports, ErroPe> {
-    imports_de_bytes(&ler_compartilhado(caminho)?)
-}
-
 pub(super) fn imports_de_bytes(bytes: &[u8]) -> Result<Imports, ErroPe> {
     let pe = PeFile::from_bytes(bytes).map_err(formato)?;
     let mut out = Imports::default();
@@ -241,10 +236,6 @@ pub struct Versao {
     pub versao: Option<String>,
     pub descricao: Option<String>,
     pub produto: Option<String>,
-}
-
-pub fn versao(caminho: &Path) -> Result<Versao, ErroPe> {
-    versao_de_bytes(&ler_compartilhado(caminho)?)
 }
 
 pub(super) fn versao_de_bytes(bytes: &[u8]) -> Result<Versao, ErroPe> {

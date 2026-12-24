@@ -321,14 +321,6 @@ impl Condicoes {
         }
     }
 
-    /// Avalia as condições. `jogo` é `None` para regras globais.
-    pub fn casa(&self, caps: &Capabilities, jogo: Option<&GameFacts>, prefs: &Preferences) -> bool {
-        if jogo.is_none() && self.usa_fatos_de_jogo() {
-            return false;
-        }
-        self.falhas(caps, jogo, prefs).is_empty()
-    }
-
     /// Condições que não casam, na ordem usada para explicar: fatos do jogo,
     /// Tensor Cores, arquitetura, demais capacidades e preferências. Vazia =
     /// a regra casa. Com `jogo = None`, condições `jogo_*` são ignoradas.
