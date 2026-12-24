@@ -5,6 +5,10 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 
 ## [Não lançado]
 
+## [0.17.3] - 2026-12-24
+
+- Código sem uso sai do app, sem mudar o funcionamento.
+
 ## [0.17.2] - 2026-12-23
 
 - As releases deixam de trazer arquivos de assinatura.
@@ -254,7 +258,8 @@ Cada seção vira a nota da release no GitHub. Regras de redação no [CONTRIBUT
 - Interface em GPUI com restauração do estado original.
 - Instalador MSI.
 
-[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.17.2...HEAD
+[Não lançado]: https://github.com/luansilvadb/frametune/compare/v0.17.3...HEAD
+[0.17.3]: https://github.com/luansilvadb/frametune/releases/tag/v0.17.3
 [0.17.2]: https://github.com/luansilvadb/frametune/releases/tag/v0.17.2
 [0.17.1]: https://github.com/luansilvadb/frametune/releases/tag/v0.17.1
 [0.17.0]: https://github.com/luansilvadb/frametune/releases/tag/v0.17.0
